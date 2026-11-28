@@ -57,200 +57,200 @@ import org.junit.jupiter.params.provider.ValueSource;
  */
 class HadoopYarnFrontDoorsTest {
 
-    private static MiniYARNCluster yarn;
-    private static YarnClient yarnClient;
-    private static String rmWebAddress;
+  private static MiniYARNCluster yarn;
+  private static YarnClient yarnClient;
+  private static String rmWebAddress;
 
-    @TempDir Path dir;
+  @TempDir Path dir;
 
-    @BeforeAll
-    static void startYarn() throws Exception {
-        YarnConfiguration conf = new YarnConfiguration();
-        conf.set(YarnConfiguration.RM_WEBAPP_ADDRESS, "127.0.0.1:0");
-        conf.set(YarnConfiguration.NM_WEBAPP_ADDRESS, "127.0.0.1:0");
-        conf.setBoolean(YarnConfiguration.NM_PMEM_CHECK_ENABLED, false);
-        conf.setBoolean(YarnConfiguration.NM_VMEM_CHECK_ENABLED, false);
-        conf.setInt(YarnConfiguration.RM_SCHEDULER_MINIMUM_ALLOCATION_MB, 128);
-        conf.setInt(YarnConfiguration.NM_PMEM_MB, 2048);
+  @BeforeAll
+  static void startYarn() throws Exception {
+    YarnConfiguration conf = new YarnConfiguration();
+    conf.set(YarnConfiguration.RM_WEBAPP_ADDRESS, "127.0.0.1:0");
+    conf.set(YarnConfiguration.NM_WEBAPP_ADDRESS, "127.0.0.1:0");
+    conf.setBoolean(YarnConfiguration.NM_PMEM_CHECK_ENABLED, false);
+    conf.setBoolean(YarnConfiguration.NM_VMEM_CHECK_ENABLED, false);
+    conf.setInt(YarnConfiguration.RM_SCHEDULER_MINIMUM_ALLOCATION_MB, 128);
+    conf.setInt(YarnConfiguration.NM_PMEM_MB, 2048);
 
-        yarn = new MiniYARNCluster("aegis-yarn-test", 1, 1, 1);
-        yarn.init(conf);
-        yarn.start();
+    yarn = new MiniYARNCluster("aegis-yarn-test", 1, 1, 1);
+    yarn.init(conf);
+    yarn.start();
 
-        Configuration startedConf = yarn.getConfig();
-        rmWebAddress = startedConf.get(YarnConfiguration.RM_WEBAPP_ADDRESS);
+    Configuration startedConf = yarn.getConfig();
+    rmWebAddress = startedConf.get(YarnConfiguration.RM_WEBAPP_ADDRESS);
 
-        yarnClient = YarnClient.createYarnClient();
-        yarnClient.init(startedConf);
-        yarnClient.start();
+    yarnClient = YarnClient.createYarnClient();
+    yarnClient.init(startedConf);
+    yarnClient.start();
 
-        io.github.vaquarkhan.aegis.validation.frontdoor.RunRecord.engineInProcess(
-                "Apache Hadoop YARN runs inside the test JVM as a `MiniYARNCluster` (1 ResourceManager, "
-                        + "1 NodeManager) with its ResourceManager REST endpoint on `"
-                        + rmWebAddress
-                        + "`: the same `/ws/v1/cluster` REST API a standalone or HA YARN cluster serves. "
-                        + "Per front door, the test submits a real sleeping application via `YarnClient`, "
-                        + "which `yarn_kill_app` then transitions to `KILLED`.");
+    io.github.vaquarkhan.aegis.validation.frontdoor.RunRecord.engineInProcess(
+        "Apache Hadoop YARN runs inside the test JVM as a `MiniYARNCluster` (1 ResourceManager, "
+            + "1 NodeManager) with its ResourceManager REST endpoint on `"
+            + rmWebAddress
+            + "`: the same `/ws/v1/cluster` REST API a standalone or HA YARN cluster serves. "
+            + "Per front door, the test submits a real sleeping application via `YarnClient`, "
+            + "which `yarn_kill_app` then transitions to `KILLED`.");
+  }
+
+  @AfterAll
+  static void stopYarn() throws Exception {
+    if (yarnClient != null) {
+      yarnClient.close();
     }
-
-    @AfterAll
-    static void stopYarn() throws Exception {
-        if (yarnClient != null) {
-            yarnClient.close();
-        }
-        if (yarn != null) {
-            yarn.close();
-        }
+    if (yarn != null) {
+      yarn.close();
     }
+  }
 
-    @ParameterizedTest(name = "yarn through {0}")
-    @ValueSource(strings = {FrontDoor.OWN_HOST, FrontDoor.KNOX})
-    void governsARealYarnCluster(String door) throws Exception {
-        AdopterScenario scenario = scenario();
-        try (FrontDoor d = FrontDoor.open(door, scenario, dir)) {
-            ApplicationId appId = submitSleepingApp();
-            String aid = appId.toString();
-            d.note("submitted real YARN application " + aid + "; RM REST http://" + rmWebAddress);
+  @ParameterizedTest(name = "yarn through {0}")
+  @ValueSource(strings = {FrontDoor.OWN_HOST, FrontDoor.KNOX})
+  void governsARealYarnCluster(String door) throws Exception {
+    AdopterScenario scenario = scenario();
+    try (FrontDoor d = FrontDoor.open(door, scenario, dir)) {
+      ApplicationId appId = submitSleepingApp();
+      String aid = appId.toString();
+      d.note("submitted real YARN application " + aid + "; RM REST http://" + rmWebAddress);
 
-            GovernedFlow.read(d, "yarn_list_apps", Map.of(), aid);
-            GovernedFlow.destructive(
-                    d,
-                    "yarn_kill_app",
-                    Map.of("appId", aid),
-                    () ->
-                            assertEquals(
-                                    YarnApplicationState.RUNNING,
-                                    yarnClient.getApplicationReport(appId).getYarnApplicationState(),
-                                    "denied calls never touched the application"),
-                    () -> {
-                        waitFor(appId, YarnApplicationState.KILLED);
-                        d.note(
-                                "YARN reports application "
-                                        + aid
-                                        + " "
-                                        + yarnClient.getApplicationReport(appId).getYarnApplicationState());
-                    });
-        }
-    }
-
-    private static AdopterScenario scenario() throws Exception {
-        return AdopterScenario.of(
-                "yarn",
-                AdopterScenario.canonical("yarn", "yarn.yaml"),
-                yaml ->
-                        yaml.replace("http://yarn-resourcemanager:8088", "http://" + rmWebAddress)
-                                .replace("allowCidrs: [10.0.0.0/8]", "allowCidrs: [127.0.0.0/8]"),
-                Map.of(
-                        Persona.READER,
-                        List.of("yarn-users"),
-                        Persona.OPERATOR,
-                        List.of("yarn-operators"),
-                        Persona.APPROVER,
-                        List.of("yarn-approvers")),
-                Map.of());
-    }
-
-    /**
-     * The same real cluster with a signed server catalog: the door lists exactly the reviewed YARN
-     * tools and governs a real read; a break-glass order that contains the only server leaves nothing
-     * to start, so the gateway refuses to start rather than serve an empty or unreviewed catalog.
-     */
-    @ParameterizedTest(name = "yarn signed server catalog through {0}")
-    @ValueSource(strings = {FrontDoor.OWN_HOST, FrontDoor.KNOX})
-    void aSignedServerCatalogGovernsTheRealClusterAndBreakGlassContainsIt(String door)
-            throws Exception {
-        SignedServers.Signed signed =
-                SignedServers.sign(scenario(), "yarn-server-catalog", dir, Map.of());
-        try (FrontDoor d = FrontDoor.open(door, signed.scenario(), dir.resolve("signed"))) {
-            ApplicationId appId = submitSleepingApp();
+      GovernedFlow.read(d, "yarn_list_apps", Map.of(), aid);
+      GovernedFlow.destructive(
+          d,
+          "yarn_kill_app",
+          Map.of("appId", aid),
+          () ->
+              assertEquals(
+                  YarnApplicationState.RUNNING,
+                  yarnClient.getApplicationReport(appId).getYarnApplicationState(),
+                  "denied calls never touched the application"),
+          () -> {
+            waitFor(appId, YarnApplicationState.KILLED);
             d.note(
-                    "server catalog signed for "
-                            + signed.pins().size()
-                            + " YARN tools; submitted real application "
-                            + appId);
-            SignedServers.assertOnlySignedToolsAreActive(d, signed);
-            GovernedFlow.read(d, "yarn_list_apps", Map.of(), appId.toString());
-            yarnClient.killApplication(appId);
-        }
+                "YARN reports application "
+                    + aid
+                    + " "
+                    + yarnClient.getApplicationReport(appId).getYarnApplicationState());
+          });
+    }
+  }
 
-        SignedServers.Signed contained =
-                SignedServers.sign(
-                        scenario(),
-                        "yarn-break-glass",
-                        dir,
-                        Map.of("yarn", SignedServerCatalog.State.QUARANTINED));
-        Exception refused =
-                assertThrows(
-                        Exception.class,
-                        () -> FrontDoor.open(door, contained.scenario(), dir.resolve("contained")).close());
-        String why = SignedServers.messages(refused);
-        assertTrue(
-                why.contains(
-                        FrontDoor.OWN_HOST.equals(door)
-                                ? "no source that the signed server catalog lets start"
-                                : "Aegis failed to load inside Knox"),
-                why);
+  private static AdopterScenario scenario() throws Exception {
+    return AdopterScenario.of(
+        "yarn",
+        AdopterScenario.canonical("yarn", "yarn.yaml"),
+        yaml ->
+            yaml.replace("http://yarn-resourcemanager:8088", "http://" + rmWebAddress)
+                .replace("allowCidrs: [10.0.0.0/8]", "allowCidrs: [127.0.0.0/8]"),
+        Map.of(
+            Persona.READER,
+            List.of("yarn-users"),
+            Persona.OPERATOR,
+            List.of("yarn-operators"),
+            Persona.APPROVER,
+            List.of("yarn-approvers")),
+        Map.of());
+  }
+
+  /**
+   * The same real cluster with a signed server catalog: the door lists exactly the reviewed YARN
+   * tools and governs a real read; a break-glass order that contains the only server leaves nothing
+   * to start, so the gateway refuses to start rather than serve an empty or unreviewed catalog.
+   */
+  @ParameterizedTest(name = "yarn signed server catalog through {0}")
+  @ValueSource(strings = {FrontDoor.OWN_HOST, FrontDoor.KNOX})
+  void aSignedServerCatalogGovernsTheRealClusterAndBreakGlassContainsIt(String door)
+      throws Exception {
+    SignedServers.Signed signed =
+        SignedServers.sign(scenario(), "yarn-server-catalog", dir, Map.of());
+    try (FrontDoor d = FrontDoor.open(door, signed.scenario(), dir.resolve("signed"))) {
+      ApplicationId appId = submitSleepingApp();
+      d.note(
+          "server catalog signed for "
+              + signed.pins().size()
+              + " YARN tools; submitted real application "
+              + appId);
+      SignedServers.assertOnlySignedToolsAreActive(d, signed);
+      GovernedFlow.read(d, "yarn_list_apps", Map.of(), appId.toString());
+      yarnClient.killApplication(appId);
     }
 
-    /**
-     * The signature binds the reviewed configuration: pointing the source elsewhere stops the
-     * gateway.
-     */
-    @org.junit.jupiter.api.Test
-    void editingTheReviewedYarnSourceStopsTheGateway() throws Exception {
-        SignedServers.Signed signed =
-                SignedServers.sign(scenario(), "yarn-server-catalog-edited", dir, Map.of());
-        AdopterScenario s = signed.scenario();
-        AdopterScenario moved =
-                new AdopterScenario(
-                        s.adopter(),
-                        s.configYaml().replace("http://" + rmWebAddress, "http://127.0.0.2:8088"),
-                        s.groups(),
-                        s.env(),
-                        s.knoxPlugins(),
-                        s.knoxJvmArgs(),
-                        s.baseDirFiles());
-        Exception refused =
-                assertThrows(
-                        Exception.class,
-                        () -> FrontDoor.open(FrontDoor.OWN_HOST, moved, dir.resolve("edited")).close());
-        String why = SignedServers.messages(refused);
-        assertTrue(
-                why.contains("differs from the configuration reviewed in the signed server catalog"), why);
+    SignedServers.Signed contained =
+        SignedServers.sign(
+            scenario(),
+            "yarn-break-glass",
+            dir,
+            Map.of("yarn", SignedServerCatalog.State.QUARANTINED));
+    Exception refused =
+        assertThrows(
+            Exception.class,
+            () -> FrontDoor.open(door, contained.scenario(), dir.resolve("contained")).close());
+    String why = SignedServers.messages(refused);
+    assertTrue(
+        why.contains(
+            FrontDoor.OWN_HOST.equals(door)
+                ? "no source that the signed server catalog lets start"
+                : "Aegis failed to load inside Knox"),
+        why);
+  }
+
+  /**
+   * The signature binds the reviewed configuration: pointing the source elsewhere stops the
+   * gateway.
+   */
+  @org.junit.jupiter.api.Test
+  void editingTheReviewedYarnSourceStopsTheGateway() throws Exception {
+    SignedServers.Signed signed =
+        SignedServers.sign(scenario(), "yarn-server-catalog-edited", dir, Map.of());
+    AdopterScenario s = signed.scenario();
+    AdopterScenario moved =
+        new AdopterScenario(
+            s.adopter(),
+            s.configYaml().replace("http://" + rmWebAddress, "http://127.0.0.2:8088"),
+            s.groups(),
+            s.env(),
+            s.knoxPlugins(),
+            s.knoxJvmArgs(),
+            s.baseDirFiles());
+    Exception refused =
+        assertThrows(
+            Exception.class,
+            () -> FrontDoor.open(FrontDoor.OWN_HOST, moved, dir.resolve("edited")).close());
+    String why = SignedServers.messages(refused);
+    assertTrue(
+        why.contains("differs from the configuration reviewed in the signed server catalog"), why);
+  }
+
+  private static ApplicationId submitSleepingApp() throws Exception {
+    YarnClientApplication app = yarnClient.createApplication();
+    ApplicationSubmissionContext ctx = app.getApplicationSubmissionContext();
+    ctx.setApplicationName("aegis-governed-sleep");
+    ctx.setApplicationType("YARN");
+    ctx.setQueue("default");
+
+    ContainerLaunchContext amSpec = Records.newRecord(ContainerLaunchContext.class);
+    amSpec.setCommands(List.of("sleep 300"));
+    ctx.setAMContainerSpec(amSpec);
+    ctx.setResource(Resource.newInstance(128, 1));
+
+    ApplicationId appId = ctx.getApplicationId();
+    yarnClient.submitApplication(ctx);
+    waitFor(appId, YarnApplicationState.RUNNING);
+    return appId;
+  }
+
+  private static void waitFor(ApplicationId id, YarnApplicationState target) throws Exception {
+    long deadline = System.nanoTime() + Duration.ofSeconds(60).toNanos();
+    while (System.nanoTime() < deadline) {
+      ApplicationReport report = yarnClient.getApplicationReport(id);
+      if (report.getYarnApplicationState() == target) {
+        return;
+      }
+      Thread.sleep(100);
     }
-
-    private static ApplicationId submitSleepingApp() throws Exception {
-        YarnClientApplication app = yarnClient.createApplication();
-        ApplicationSubmissionContext ctx = app.getApplicationSubmissionContext();
-        ctx.setApplicationName("aegis-governed-sleep");
-        ctx.setApplicationType("YARN");
-        ctx.setQueue("default");
-
-        ContainerLaunchContext amSpec = Records.newRecord(ContainerLaunchContext.class);
-        amSpec.setCommands(List.of("sleep 300"));
-        ctx.setAMContainerSpec(amSpec);
-        ctx.setResource(Resource.newInstance(128, 1));
-
-        ApplicationId appId = ctx.getApplicationId();
-        yarnClient.submitApplication(ctx);
-        waitFor(appId, YarnApplicationState.RUNNING);
-        return appId;
-    }
-
-    private static void waitFor(ApplicationId id, YarnApplicationState target) throws Exception {
-        long deadline = System.nanoTime() + Duration.ofSeconds(60).toNanos();
-        while (System.nanoTime() < deadline) {
-            ApplicationReport report = yarnClient.getApplicationReport(id);
-            if (report.getYarnApplicationState() == target) {
-                return;
-            }
-            Thread.sleep(100);
-        }
-        throw new AssertionError(
-                "application did not reach "
-                        + target
-                        + " (now "
-                        + yarnClient.getApplicationReport(id).getYarnApplicationState()
-                        + ")");
-    }
+    throw new AssertionError(
+        "application did not reach "
+            + target
+            + " (now "
+            + yarnClient.getApplicationReport(id).getYarnApplicationState()
+            + ")");
+  }
 }
