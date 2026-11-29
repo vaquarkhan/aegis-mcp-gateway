@@ -66,15 +66,22 @@ class HadoopYarnFrontDoorsTest {
   @BeforeAll
   static void startYarn() throws Exception {
     YarnConfiguration conf = new YarnConfiguration();
+    conf.set(YarnConfiguration.RM_WEBAPP_ADDRESS, "127.0.0.1:0");
+    conf.set(YarnConfiguration.NM_WEBAPP_ADDRESS, "127.0.0.1:0");
+
+    // Configure default CapacityScheduler root queue
     conf.set("yarn.scheduler.capacity.root.queues", "default");
     conf.setInt("yarn.scheduler.capacity.root.default.capacity", 100);
     conf.setInt("yarn.scheduler.capacity.root.default.maximum-capacity", 100);
-    conf.set(YarnConfiguration.RM_WEBAPP_ADDRESS, "127.0.0.1:0");
-    conf.set(YarnConfiguration.NM_WEBAPP_ADDRESS, "127.0.0.1:0");
+
+    // Ensure NodeManager registers as healthy on CI runners and has capacity for the AM container
+    conf.setBoolean(YarnConfiguration.NM_DISK_HEALTH_CHECK_ENABLE, false);
     conf.setBoolean(YarnConfiguration.NM_PMEM_CHECK_ENABLED, false);
     conf.setBoolean(YarnConfiguration.NM_VMEM_CHECK_ENABLED, false);
+    conf.setInt(YarnConfiguration.NM_PMEM_MB, 4096);
+    conf.setInt(YarnConfiguration.NM_VCORES, 4);
     conf.setInt(YarnConfiguration.RM_SCHEDULER_MINIMUM_ALLOCATION_MB, 128);
-    conf.setInt(YarnConfiguration.NM_PMEM_MB, 2048);
+    conf.setInt(YarnConfiguration.RM_SCHEDULER_MAXIMUM_ALLOCATION_MB, 4096);
 
     yarn = new MiniYARNCluster("aegis-yarn-test", 1, 1, 1);
     yarn.init(conf);
