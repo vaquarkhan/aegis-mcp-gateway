@@ -23,6 +23,7 @@ package io.github.vaquarkhan.aegis.source.jdbc;
  * @param user resolved user name, or null
  * @param password resolved password, or null (never logged, never audited)
  * @param maxRows hard cap on rows returned to the model
+ * @param maxMetadataRows hard cap on raw JDBC metadata rows scanned before failing incomplete
  * @param maxCellChars hard cap on the rendered length of one column value
  * @param loginTimeoutSeconds connection timeout
  * @param allowWrites when false, the write tool is not offered at all
@@ -33,9 +34,38 @@ public record JdbcSettings(
     String user,
     String password,
     int maxRows,
+    int maxMetadataRows,
     int maxCellChars,
     int loginTimeoutSeconds,
     boolean allowWrites) {
+
+  public static final int DEFAULT_MAX_METADATA_ROWS = 10_000;
+  public static final int MAX_METADATA_ROWS_LIMIT = 1_000_000;
+
+  public JdbcSettings(
+      String url,
+      String driverClass,
+      String user,
+      String password,
+      int maxRows,
+      int maxCellChars,
+      int loginTimeoutSeconds,
+      boolean allowWrites) {
+    this(
+        url,
+        driverClass,
+        user,
+        password,
+        maxRows,
+        defaultMaxMetadataRows(maxRows),
+        maxCellChars,
+        loginTimeoutSeconds,
+        allowWrites);
+  }
+
+  public static int defaultMaxMetadataRows(int maxRows) {
+    return Math.max(DEFAULT_MAX_METADATA_ROWS, maxRows + 1);
+  }
 
   public JdbcSettings {
     if (url == null || url.isBlank()) {
@@ -48,6 +78,11 @@ public record JdbcSettings(
     if (maxRows < 1 || maxRows > 10_000) {
       throw new IllegalArgumentException("maxRows must be between 1 and 10000");
     }
+    int minMetadataRows = maxRows + 1;
+    if (maxMetadataRows < minMetadataRows || maxMetadataRows > MAX_METADATA_ROWS_LIMIT) {
+      throw new IllegalArgumentException(
+          "maxMetadataRows must be between " + minMetadataRows + " and " + MAX_METADATA_ROWS_LIMIT);
+    }
     if (maxCellChars < 16 || maxCellChars > 1_000_000) {
       throw new IllegalArgumentException("maxCellChars must be between 16 and 1000000");
     }
@@ -56,19 +91,6 @@ public record JdbcSettings(
     }
   }
 
-  /**
-   * The URL with any embedded credentials removed, safe to put in an audit record or a log. JDBC
-   * URLs carry secrets in several shapes, and all of them are stripped here:
-   *
-   * <ul>
-   *   <li>a query string ({@code ?user=..&password=..}), dropped whole;
-   *   <li>a userinfo authority ({@code //user:pass@host} or {@code //user@host});
-   *   <li>semicolon or ampersand properties whose key names a credential ({@code ;password=..},
-   *       {@code ;user=..}, as SQL Server, Hive and others use);
-   *   <li>an Oracle thin basic form ({@code :scott/tiger@//host});
-   *   <li>a parenthesised TNS credential ({@code (PASSWORD=..)}, {@code (USER=..)}).
-   * </ul>
-   */
   public String safeUrl() {
     int q = url.indexOf('?');
     String s = q < 0 ? url : url.substring(0, q);
