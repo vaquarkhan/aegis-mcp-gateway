@@ -72,6 +72,7 @@ class HadoopYarnFrontDoorsTest {
 
   @BeforeAll
   static void startYarn() throws Exception {
+
     YarnConfiguration conf = new YarnConfiguration();
     conf.set(YarnConfiguration.RM_WEBAPP_ADDRESS, "127.0.0.1:0");
     conf.set(YarnConfiguration.NM_WEBAPP_ADDRESS, "127.0.0.1:0");
@@ -89,8 +90,9 @@ class HadoopYarnFrontDoorsTest {
     conf.setInt(YarnConfiguration.NM_VCORES, 4);
     conf.setInt(YarnConfiguration.RM_SCHEDULER_MINIMUM_ALLOCATION_MB, 128);
     conf.setInt(YarnConfiguration.RM_SCHEDULER_MAXIMUM_ALLOCATION_MB, 4096);
+    conf.set("yarn.http.rmwebapp.external.classes", YarnJaxbJsonWriter.class.getName());
+    yarn = new MiniYARNCluster("aegis-yarn-test", 1, 1, 1, false);
 
-    yarn = new MiniYARNCluster("aegis-yarn-test", 1, 1, 1);
     yarn.init(conf);
     yarn.start();
 
@@ -104,14 +106,13 @@ class HadoopYarnFrontDoorsTest {
     yarnClient.start();
 
     io.github.vaquarkhan.aegis.validation.frontdoor.RunRecord.engineInProcess(
-        "Apache Hadoop YARN runs inside the test JVM as a `MiniYARNCluster` (1 ResourceManager, "
-            + "1 NodeManager) with its ResourceManager REST endpoint on `"
-            + rmWebAddress
-            + "`: the same `/ws/v1/cluster` REST API a standalone or HA YARN cluster serves. "
-            + "Per front door, the test submits a real sleeping application via `YarnClient`, "
-            + "which `yarn_kill_app` then transitions to `KILLED`.");
+            "Apache Hadoop YARN runs inside the test JVM as a `MiniYARNCluster` (1 ResourceManager, "
+                    + "1 NodeManager) with its ResourceManager REST endpoint on `"
+                    + rmWebAddress
+                    + "`: the same `/ws/v1/cluster` REST API a standalone or HA YARN cluster serves. "
+                    + "Per front door, the test submits a real sleeping application via `YarnClient`, "
+                    + "which `yarn_kill_app` then transitions to `KILLED`.");
   }
-
   @AfterAll
   static void stopYarn() throws Exception {
     for (AMRMClient<AMRMClient.ContainerRequest> am : amClients) {
@@ -302,5 +303,95 @@ class HadoopYarnFrontDoorsTest {
             + " (now "
             + yarnClient.getApplicationReport(id).getYarnApplicationState()
             + ")");
+  }
+
+  @org.apache.hadoop.shaded.com.google.inject.Singleton
+  @org.apache.hadoop.shaded.javax.ws.rs.ext.Provider
+  @org.apache.hadoop.shaded.javax.ws.rs.Produces(
+          org.apache.hadoop.shaded.javax.ws.rs.core.MediaType.APPLICATION_JSON)
+  public static final class YarnJaxbJsonWriter
+          implements org.apache.hadoop.shaded.javax.ws.rs.ext.MessageBodyWriter<Object> {
+
+    private final org.apache.hadoop.yarn.server.resourcemanager.webapp.JAXBContextResolver
+            resolver;
+    private final org.apache.hadoop.shaded.com.fasterxml.jackson.databind.ObjectMapper mapper;
+
+    @org.apache.hadoop.shaded.com.google.inject.Inject
+    public YarnJaxbJsonWriter() throws Exception {
+      this.resolver =
+              new org.apache.hadoop.yarn.server.resourcemanager.webapp.JAXBContextResolver();
+      this.mapper =
+              new org.apache.hadoop.shaded.com.fasterxml.jackson.databind.ObjectMapper();
+      this.mapper.setVisibility(
+              org.apache.hadoop.shaded.com.fasterxml.jackson.annotation.PropertyAccessor.ALL,
+              org.apache.hadoop.shaded.com.fasterxml.jackson.annotation.JsonAutoDetect.Visibility.NONE);
+      this.mapper.setVisibility(
+              org.apache.hadoop.shaded.com.fasterxml.jackson.annotation.PropertyAccessor.FIELD,
+              org.apache.hadoop.shaded.com.fasterxml.jackson.annotation.JsonAutoDetect.Visibility.ANY);
+      this.mapper.setAnnotationIntrospector(
+              new org.apache.hadoop.shaded.com.fasterxml.jackson.databind.introspect
+                      .JacksonAnnotationIntrospector() {
+                @Override
+                public boolean hasIgnoreMarker(
+                        org.apache.hadoop.shaded.com.fasterxml.jackson.databind.introspect.AnnotatedMember
+                                m) {
+                  return m.getAnnotated()
+                          .isAnnotationPresent(javax.xml.bind.annotation.XmlTransient.class)
+                          || super.hasIgnoreMarker(m);
+                }
+
+                @Override
+                public org.apache.hadoop.shaded.com.fasterxml.jackson.databind.PropertyName
+                findNameForSerialization(
+                        org.apache.hadoop.shaded.com.fasterxml.jackson.databind.introspect.Annotated
+                                a) {
+                  javax.xml.bind.annotation.XmlElement el =
+                          a.getAnnotation(javax.xml.bind.annotation.XmlElement.class);
+                  if (el != null && !"##default".equals(el.name())) {
+                    return org.apache.hadoop.shaded.com.fasterxml.jackson.databind.PropertyName
+                            .construct(el.name());
+                  }
+                  return super.findNameForSerialization(a);
+                }
+              });
+    }
+
+    @Override
+    public boolean isWriteable(
+            Class<?> type,
+            java.lang.reflect.Type genericType,
+            java.lang.annotation.Annotation[] annotations,
+            org.apache.hadoop.shaded.javax.ws.rs.core.MediaType mediaType) {
+      return resolver.getContext(type) != null;
+    }
+
+    @Override
+    public long getSize(
+            Object t,
+            Class<?> type,
+            java.lang.reflect.Type genericType,
+            java.lang.annotation.Annotation[] annotations,
+            org.apache.hadoop.shaded.javax.ws.rs.core.MediaType mediaType) {
+      return -1;
+    }
+
+    @Override
+    public void writeTo(
+            Object target,
+            Class<?> type,
+            java.lang.reflect.Type genericType,
+            java.lang.annotation.Annotation[] annotations,
+            org.apache.hadoop.shaded.javax.ws.rs.core.MediaType mediaType,
+            org.apache.hadoop.shaded.javax.ws.rs.core.MultivaluedMap<String, Object> httpHeaders,
+            java.io.OutputStream entityStream)
+            throws java.io.IOException {
+      javax.xml.bind.annotation.XmlRootElement root =
+              type.getAnnotation(javax.xml.bind.annotation.XmlRootElement.class);
+      if (root != null && !"##default".equals(root.name())) {
+        mapper.writeValue(entityStream, java.util.Map.of(root.name(), target));
+      } else {
+        mapper.writeValue(entityStream, target);
+      }
+    }
   }
 }
