@@ -43,6 +43,8 @@ export AEGIS_KNOX_HOME=/path/to/knox-3.0.0
 ../run-example.sh skywalking --keep
 ```
 
+Without `AEGIS_KNOX_HOME` the Knox run is reported as skipped, never as passed.
+
 ## What the test proves
 
 The profile is read-only: SkyWalking OAP GraphQL has no mutations in this adapter.
