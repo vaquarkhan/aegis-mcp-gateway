@@ -66,6 +66,9 @@ class HadoopYarnFrontDoorsTest {
   @BeforeAll
   static void startYarn() throws Exception {
     YarnConfiguration conf = new YarnConfiguration();
+    conf.set("yarn.scheduler.capacity.root.queues", "default");
+    conf.setInt("yarn.scheduler.capacity.root.default.capacity", 100);
+    conf.setInt("yarn.scheduler.capacity.root.default.maximum-capacity", 100);
     conf.set(YarnConfiguration.RM_WEBAPP_ADDRESS, "127.0.0.1:0");
     conf.set(YarnConfiguration.NM_WEBAPP_ADDRESS, "127.0.0.1:0");
     conf.setBoolean(YarnConfiguration.NM_PMEM_CHECK_ENABLED, false);
