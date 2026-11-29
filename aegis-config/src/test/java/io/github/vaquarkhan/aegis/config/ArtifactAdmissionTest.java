@@ -55,8 +55,6 @@ class ArtifactAdmissionTest {
     List<ArtifactAdmission.Verified> verified = ArtifactAdmission.verify(source, dir);
     source.finish();
     assertEquals(1, verified.size());
-    // Resolve the same way ArtifactAdmission does: on macOS the temp dir sits under /var, a
-    // symlink to /private/var, so following links here would expect a different spelling.
     assertEquals(
         dir.resolve("server.bin").toRealPath(LinkOption.NOFOLLOW_LINKS), verified.get(0).path());
     assertEquals("server", verified.get(0).role());
