@@ -21,6 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.HexFormat;
@@ -54,7 +55,8 @@ class ArtifactAdmissionTest {
     List<ArtifactAdmission.Verified> verified = ArtifactAdmission.verify(source, dir);
     source.finish();
     assertEquals(1, verified.size());
-    assertEquals(dir.resolve("server.bin").toRealPath(), verified.get(0).path());
+    assertEquals(
+        dir.resolve("server.bin").toRealPath(LinkOption.NOFOLLOW_LINKS), verified.get(0).path());
     assertEquals("server", verified.get(0).role());
   }
 
