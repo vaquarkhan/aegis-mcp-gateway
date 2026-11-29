@@ -37,6 +37,7 @@ policy:
     # or restrict queue moves to specific queues if scopes are enabled.
     - {id: kill-apps, groups: [yarn-operators], classes: [DESTRUCTIVE], tools: [yarn_kill_app],
        resources: ["yarn:app:application_*"]}
+    - {id: refresh-queues, groups: [yarn-operators], classes: [DESTRUCTIVE], tools: [yarn_refresh_queues]}
 
 
 rateLimits:

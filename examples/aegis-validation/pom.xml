@@ -232,7 +232,20 @@
         </exclusion>
       </exclusions>
     </dependency>
-    <!-- Apache Hadoop YARN (test-only: MiniYARNCluster + YarnClient for YarnFrontDoorsTest) -->
+    <!-- Apache Hadoop YARN (test-only: MiniYARNCluster + YarnClient for HadoopYarnFrontDoorsTest) -->
+    <dependency>
+      <groupId>org.apache.hadoop</groupId>
+      <artifactId>hadoop-common</artifactId>
+      <version>3.4.3</version>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.apache.hadoop</groupId>
+      <artifactId>hadoop-common</artifactId>
+      <version>3.4.3</version>
+      <classifier>tests</classifier>
+      <scope>test</scope>
+    </dependency>
     <dependency>
       <groupId>org.apache.hadoop</groupId>
       <artifactId>hadoop-yarn-api</artifactId>
@@ -242,6 +255,12 @@
     <dependency>
       <groupId>org.apache.hadoop</groupId>
       <artifactId>hadoop-yarn-client</artifactId>
+      <version>3.4.3</version>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.apache.hadoop</groupId>
+      <artifactId>hadoop-yarn-server-resourcemanager</artifactId>
       <version>3.4.3</version>
       <scope>test</scope>
     </dependency>
