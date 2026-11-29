@@ -30,6 +30,7 @@ outputs in each one are copied from a recorded run; the files they use are in
 | [Iceberg REST catalog](TUTORIAL-ICEBERG.md) | Iceberg 1.10.1 `RESTCatalogServer` | own host | scripted client | govern catalog operations: namespaces, properties, drops |
 | [Kafka and Kafka Connect](TUTORIAL-KAFKA-AND-KAFKA-CONNECT.md) | Kafka 3.9.1 KRaft broker and Connect worker | own host | scripted client | govern topics and connectors |
 | [Flink](TUTORIAL-FLINK.md) | Flink 1.20.1 | own host | scripted client | govern jobs, savepoints and cancellation |
+| [Flink Docker quickstart](TUTORIAL-QUICKSTART-FLINK-AS-BACKEND.md) | Flink 1.20.1 JobManager in Docker | own host | curl / PowerShell | want the shortest path: Docker Flink plus the maintained tutorial config |
 | [Break-glass MCP servers](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/examples/break-glass-mcp-servers/README.md) | Spark 4.0.1, Kafka 3.9.1, Iceberg 1.10.1 and Flink 1.20.1, one independent server each | own host and stdio; Knox steps in each README | IDE settings in each README | want a signed server catalog and incident containment end to end |
 
 The engine profiles marked **passed** in [`examples/adopters/`](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/examples/adopters/README.md) also have

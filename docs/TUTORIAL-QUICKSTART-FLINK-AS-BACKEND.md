@@ -1,4 +1,4 @@
-﻿<!--
+<!--
   Copyright 2026 Viquar Khan and the Aegis MCP Gateway contributors
 
   Licensed under the Apache License, Version 2.0 (the "License");
@@ -75,13 +75,13 @@ Verify that the Flink JobManager REST API is reachable before starting Aegis:
 ### Windows (PowerShell)
 
 ```powershell
-Invoke-RestMethod -Uri "[http://127.0.0.1:18081/overview](http://127.0.0.1:18081/overview)"
+Invoke-RestMethod -Uri "http://127.0.0.1:18081/overview"
 ```
 
 ### Linux / macOS (Bash)
 
 ```bash
-curl -s [http://127.0.0.1:18081/overview](http://127.0.0.1:18081/overview)
+curl -s http://127.0.0.1:18081/overview
 ```
 
 > **Note:** A TaskManager container is not required to test cluster inspection (`READ`) tools or governance policies. For production deployments targeting the default JobManager port `8081` directly, see [adopters/configurations/flink/flink.yaml](../adopters/configurations/flink/flink.yaml).
@@ -156,7 +156,7 @@ java -jar ../../../aegis-gateway/target/aegis-gateway-2.0.0-SNAPSHOT-all.jar --c
 **Expected Startup Output:**
 
 ```text
-INFO: Aegis gateway listening on [http://127.0.0.1:8080/mcp](http://127.0.0.1:8080/mcp)
+INFO: Aegis gateway listening on http://127.0.0.1:8080/mcp
 ```
 
 ---
@@ -171,7 +171,7 @@ Open a second terminal window to send MCP JSON-RPC requests through the gateway.
 $env:ANALYST_TOKEN = "test-analyst-token"
 
 # 1. Initialize MCP session
-$init = Invoke-WebRequest -Method Post -Uri "[http://127.0.0.1:8080/mcp](http://127.0.0.1:8080/mcp)" `
+$init = Invoke-WebRequest -Method Post -Uri "http://127.0.0.1:8080/mcp" `
   -Headers @{
     "Authorization" = "Bearer $env:ANALYST_TOKEN"
     "Accept" = "application/json, text/event-stream"
@@ -183,7 +183,7 @@ $init = Invoke-WebRequest -Method Post -Uri "[http://127.0.0.1:8080/mcp](http://
 $sessionId = $init.Headers["Mcp-Session-Id"]
 
 # 2. Call flink_list_jobs through Aegis
-$resp = Invoke-RestMethod -Method Post -Uri "[http://127.0.0.1:8080/mcp](http://127.0.0.1:8080/mcp)" `
+$resp = Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8080/mcp" `
   -Headers @{
     "Authorization" = "Bearer $env:ANALYST_TOKEN"
     "Accept" = "application/json, text/event-stream"
@@ -202,10 +202,10 @@ $resp | ConvertTo-Json -Depth 5
 export ANALYST_TOKEN=test-analyst-token
 
 # 1. Verify GET returns 405 Method Not Allowed (POST is required)
-curl -i -H "Authorization: Bearer $ANALYST_TOKEN" [http://127.0.0.1:8080/mcp](http://127.0.0.1:8080/mcp)
+curl -i -H "Authorization: Bearer $ANALYST_TOKEN" http://127.0.0.1:8080/mcp
 
 # 2. Initialize MCP session (copy the returned Mcp-Session-Id header)
-curl -i -X POST [http://127.0.0.1:8080/mcp](http://127.0.0.1:8080/mcp) \
+curl -i -X POST http://127.0.0.1:8080/mcp \
   -H "Authorization: Bearer $ANALYST_TOKEN" \
   -H "Content-Type: application/json" \
   -H "Accept: application/json, text/event-stream" \
@@ -213,7 +213,7 @@ curl -i -X POST [http://127.0.0.1:8080/mcp](http://127.0.0.1:8080/mcp) \
   -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test-client","version":"1.0"}}}'
 
 # 3. Call flink_list_jobs through Aegis (replace <session-id>)
-curl -i -X POST [http://127.0.0.1:8080/mcp](http://127.0.0.1:8080/mcp) \
+curl -i -X POST http://127.0.0.1:8080/mcp \
   -H "Authorization: Bearer $ANALYST_TOKEN" \
   -H "Content-Type: application/json" \
   -H "Accept: application/json, text/event-stream" \
