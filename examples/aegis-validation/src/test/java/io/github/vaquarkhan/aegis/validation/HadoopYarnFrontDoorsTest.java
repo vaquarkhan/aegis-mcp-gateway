@@ -95,7 +95,9 @@ class HadoopYarnFrontDoorsTest {
     yarn.start();
 
     Configuration startedConf = yarn.getConfig();
-    rmWebAddress = startedConf.get(YarnConfiguration.RM_WEBAPP_ADDRESS);
+    String rawAddr = startedConf.get(YarnConfiguration.RM_WEBAPP_ADDRESS);
+    int port = Integer.parseInt(rawAddr.substring(rawAddr.lastIndexOf(':') + 1));
+    rmWebAddress = "127.0.0.1:" + port;
 
     yarnClient = YarnClient.createYarnClient();
     yarnClient.init(startedConf);
