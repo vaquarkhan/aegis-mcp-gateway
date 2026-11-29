@@ -30,15 +30,20 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import org.apache.hadoop.conf.Configuration;
+import org.apache.hadoop.security.UserGroupInformation;
+import org.apache.hadoop.security.token.Token;
+import org.apache.hadoop.yarn.api.records.ApplicationAttemptId;
 import org.apache.hadoop.yarn.api.records.ApplicationId;
 import org.apache.hadoop.yarn.api.records.ApplicationReport;
 import org.apache.hadoop.yarn.api.records.ApplicationSubmissionContext;
 import org.apache.hadoop.yarn.api.records.ContainerLaunchContext;
 import org.apache.hadoop.yarn.api.records.Resource;
 import org.apache.hadoop.yarn.api.records.YarnApplicationState;
+import org.apache.hadoop.yarn.client.api.AMRMClient;
 import org.apache.hadoop.yarn.client.api.YarnClient;
 import org.apache.hadoop.yarn.client.api.YarnClientApplication;
 import org.apache.hadoop.yarn.conf.YarnConfiguration;
+import org.apache.hadoop.yarn.security.AMRMTokenIdentifier;
 import org.apache.hadoop.yarn.server.MiniYARNCluster;
 import org.apache.hadoop.yarn.util.Records;
 import org.junit.jupiter.api.AfterAll;
@@ -62,6 +67,8 @@ class HadoopYarnFrontDoorsTest {
   private static String rmWebAddress;
 
   @TempDir Path dir;
+  private static final List<AMRMClient<AMRMClient.ContainerRequest>> amClients =
+      new java.util.concurrent.CopyOnWriteArrayList<>();
 
   @BeforeAll
   static void startYarn() throws Exception {
@@ -105,6 +112,13 @@ class HadoopYarnFrontDoorsTest {
 
   @AfterAll
   static void stopYarn() throws Exception {
+    for (AMRMClient<AMRMClient.ContainerRequest> am : amClients) {
+      try {
+        am.close();
+      } catch (Exception ignored) {
+      }
+    }
+    amClients.clear();
     if (yarnClient != null) {
       yarnClient.close();
     }
@@ -235,14 +249,38 @@ class HadoopYarnFrontDoorsTest {
     ctx.setApplicationName("aegis-governed-sleep");
     ctx.setApplicationType("YARN");
     ctx.setQueue("default");
+    ctx.setUnmanagedAM(true);
 
     ContainerLaunchContext amSpec = Records.newRecord(ContainerLaunchContext.class);
-    amSpec.setCommands(List.of("sleep 300"));
     ctx.setAMContainerSpec(amSpec);
     ctx.setResource(Resource.newInstance(128, 1));
 
     ApplicationId appId = ctx.getApplicationId();
     yarnClient.submitApplication(ctx);
+    waitFor(appId, YarnApplicationState.ACCEPTED);
+
+    ApplicationReport report = yarnClient.getApplicationReport(appId);
+    ApplicationAttemptId attemptId = report.getCurrentApplicationAttemptId();
+    Token<AMRMTokenIdentifier> amrmToken = yarnClient.getAMRMToken(appId);
+
+    UserGroupInformation amUgi = UserGroupInformation.createRemoteUser(attemptId.toString());
+    if (amrmToken != null) {
+      amUgi.addToken(amrmToken);
+    }
+
+    Configuration startedConf = yarn.getConfig();
+    AMRMClient<AMRMClient.ContainerRequest> amClient =
+        amUgi.doAs(
+            (java.security.PrivilegedExceptionAction<AMRMClient<AMRMClient.ContainerRequest>>)
+                () -> {
+                  AMRMClient<AMRMClient.ContainerRequest> client = AMRMClient.createAMRMClient();
+                  client.init(startedConf);
+                  client.start();
+                  client.registerApplicationMaster("127.0.0.1", 0, "");
+                  return client;
+                });
+    amClients.add(amClient);
+
     waitFor(appId, YarnApplicationState.RUNNING);
     return appId;
   }
