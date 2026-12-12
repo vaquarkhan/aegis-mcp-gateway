@@ -74,13 +74,17 @@ public final class JdbcToolSourceFactory implements ToolSourceFactory {
     String password = resolve(s, "passwordEnv", environment);
     JdbcSettings settings;
     try {
+      int maxRows = (int) s.integer("maxRows", 200);
+      int maxMetadataRows =
+          (int) s.integer("maxMetadataRows", JdbcSettings.defaultMaxMetadataRows(maxRows));
       settings =
           new JdbcSettings(
               url,
               driverClass,
               user,
               password,
-              (int) s.integer("maxRows", 200),
+              maxRows,
+              maxMetadataRows,
               (int) s.integer("maxCellChars", 4096),
               (int) s.integer("loginTimeoutSeconds", 15),
               s.bool("allowWrites", false));

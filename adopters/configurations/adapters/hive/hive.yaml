@@ -17,77 +17,88 @@
 # Operator security guidance: README.md
 access:
   approverGroups:
-  - hive-approvers
+    - hive-approvers
   writeGroups:
-  - hive-operators
+    - hive-operators
 approval:
   keyEnv: AEGIS_SIGNING_KEY
 audit:
   file: audit/aegis-hive.jsonl
 egress:
   allowCidrs:
-  - 10.0.0.0/8
+    - 10.0.0.0/8
 gateway:
   name: aegis-hive
 hooks:
 - methods:
-  - jdbc_run_query
+    - jdbc_run_query
   mode: ENFORCE
   operations:
-  - TOOL_CALL
+    - TOOL_CALL
   settings:
     arguments:
-    - sql
+      - sql
     maxChars: 8192
   type: sql-readonly
   sources:
-  - hive
+    - hive
 policy:
   rules:
   - classes:
-    - READ
+      - READ
     groups:
-    - hive-users
-    - hive-operators
+      - hive-users
+      - hive-operators
     id: read
   - classes:
-    - MUTATE
-    - DESTRUCTIVE
+      - MUTATE
+      - DESTRUCTIVE
     groups:
-    - hive-operators
+      - hive-operators
     id: operate
 rateLimits:
   budgetPerHour: 500
   perCallerPerMinute: 60
 sources:
-- id: hive
-  settings:
-    allowWrites: false
-    driverClass: org.apache.hive.jdbc.HiveDriver
-    loginTimeoutSeconds: 15
-    maxCellChars: 4096
-    maxRows: 200
-    passwordEnv: HIVE_PASSWORD
-    url: jdbc:hive2://hiveserver2:10000/default
-    userEnv: HIVE_USER
-  tools:
-    jdbc_describe_table:
-      class: READ
-      resources:
-      - pointer: /table
-        type: hive:table
-    jdbc_list_catalogs:
-      class: READ
-    jdbc_list_schemas:
-      class: READ
-    jdbc_list_tables:
-      class: READ
-      resources:
-      - pointer: /schema
-        required: false
-        type: hive:schema
-    jdbc_run_query:
-      class: READ
-    jdbc_server_info:
-      class: READ
+  - id: hive
   type: jdbc
+  settings:
+      url: jdbc:hive2://hiveserver2:10000/default
+      driverClass: org.apache.hive.jdbc.HiveDriver
+      userEnv: HIVE_USER
+      passwordEnv: HIVE_PASSWORD
+      maxRows: 200                   # hard cap; a wide table cannot fill the model's context
+      maxCellChars: 4096
+      loginTimeoutSeconds: 15
+      allowWrites: false             # true would also offer jdbc_execute_statement
+  tools:
+      jdbc_server_info: { class: READ }
+      jdbc_list_catalogs: { class: READ }
+      jdbc_list_schemas: { class: READ }
+      jdbc_list_tables:
+        class: READ
+        # The schema is the governed object, so a scope or policy rule can confine a caller to their
+        # own databases without naming every table.
+        # Multi-catalog deployments must require catalog and include /catalog in resources[].pointers.
+        # Note: a component containing '.' is refused by the multi-pointer ResourceRule separator contract.
+        inputSchema:
+          type: object
+          properties:
+            catalog: { type: string, maxLength: 256 }
+            schema: { type: string, minLength: 1, maxLength: 256 }
+            namePattern: { type: string, maxLength: 256 }
+          required: [ schema ]
+          additionalProperties: false
+        resources: [ { type: "hive:schema", pointer: /schema } ]
+      jdbc_describe_table:
+        class: READ
+        inputSchema:
+          type: object
+          properties:
+            catalog: { type: string, maxLength: 256 }
+            schema: { type: string, minLength: 1, maxLength: 256 }
+            table: { type: string, minLength: 1, maxLength: 256 }
+          required: [ schema, table ]
+          additionalProperties: false
+        resources: [ { type: "hive:table", pointers: [ /schema, /table ] } ]
+      jdbc_run_query: { class: READ }
