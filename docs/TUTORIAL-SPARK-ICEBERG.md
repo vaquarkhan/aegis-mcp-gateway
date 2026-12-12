@@ -490,6 +490,7 @@ The same scenario runs as an automated two-front-door test against real engines,
 [`SparkIcebergFrontDoorsTest`](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/examples/aegis-validation-spark-connect/src/test/java/io/github/vaquarkhan/aegis/validation/SparkIcebergFrontDoorsTest.java)
 (`examples/adopters/run-example.ps1 spark-iceberg -Keep`). Its retained results, configuration and Knox
 topology are in [`examples/adopters/spark-iceberg/`](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/examples/adopters/spark-iceberg/README.md).
+Without `AEGIS_KNOX_HOME` the Knox run is reported as skipped, never as passed.
 
 To clean up, stop the terminals (Ctrl+C) and delete `adopters/tutorials/spark-iceberg/work/` and the two
 `*.local.yaml` files. Ctrl+C stops the Knox gateway. `start-knox.ps1` and `start-knox.sh` then stop the
