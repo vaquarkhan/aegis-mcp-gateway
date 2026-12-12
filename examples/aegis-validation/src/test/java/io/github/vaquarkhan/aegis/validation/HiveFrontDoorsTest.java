@@ -151,7 +151,7 @@ class HiveFrontDoorsTest {
           Persona.READER,
           "jdbc_list_tables",
           Map.of(),
-          "INVALID_INPUT",
+          "SCOPE_DENIED",
           () -> assertTrue(tableExists(), "Hive still has aegis_orders"));
       GovernedFlow.read(
           d, "jdbc_describe_table", Map.of("schema", "default", "table", "aegis_orders"), "id");
@@ -161,7 +161,7 @@ class HiveFrontDoorsTest {
           Persona.READER,
           "jdbc_describe_table",
           Map.of("table", "aegis_orders"),
-          "INVALID_INPUT",
+          "SCOPE_DENIED",
           () -> assertTrue(tableExists(), "Hive still has aegis_orders"));
     }
   }
