@@ -636,6 +636,7 @@ Before adapting the profile, obtain community agreement on action classes and re
 | `identity.type` | `jwt` | `jwt`, `static` or `spiffe`; there is no anonymous mode |
 | `identity.spiffe` | - | `trustDomain` plus `ids[]: {id, actor, groups}`. Needs `tls.clientAuth: require`; `clientCaFile` is the SPIFFE trust bundle. The verified leaf must be an X.509-SVID: not a CA, exactly one URI SAN, a `spiffe://<trustDomain>/<path>` ID with no port, user-info, query, fragment or empty, `.` or `..` segments, and, when key usage is present, `digitalSignature` without `keyCertSign`. An ID that is valid but not listed gets 401. The SVID is read once per request from the TLS session; this host does not fetch SVIDs from a SPIRE agent |
 | `identity.jwt` | see meaning | `issuer`, `audience` (both required), `algorithms` [RS256], `jwksUri`, `hmacSecretEnv`, `groupsClaim` groups, `subjectClaim` sub, `clockSkewSeconds` 60, `jwksTtlSeconds` 3600, `jwksRefreshCooldownSeconds` 30 |
+| `identity.jwt.claimGroups[]` | `[]` | Rules that turn a verified claim into groups: `{claim, prefix}` for a string or list-of-strings claim (each value `v` gives the group `prefix + v`), `{claim, whenTrue}` for a boolean claim, or `{claim, map}` for exact values. `claim` is a top-level name or a path such as `/act/sub`. See [Claims to groups](#claims-to-groups) |
 | `identity.static.tokens[]` | - | `{tokenEnv or sha256, actor, groups}`. A token read from `tokenEnv` must be at least 16 characters; only its SHA-256 digest is kept |
 | `oauth.resource` / `authorizationServers` / `scopesSupported` / `documentation` | - | Off unless `resource` is set. Publishes RFC 9728 protected-resource metadata at `/.well-known/oauth-protected-resource` plus the resource path (unauthenticated by design, like `/healthz`), and adds `resource_metadata` to every 401 `WWW-Authenticate` challenge. `authorizationServers` and `documentation` must be https (http only for loopback), because clients open them. Setting any of the other `oauth` keys without `resource` stops startup, because nothing would be published |
 | `oauth.allowAudienceMismatch` | `false` | `oauth.resource` must equal `identity.jwt.audience`, because MCP requires audience-bound tokens. Set `true` only when your authorization server uses a different audience value on purpose |
@@ -646,3 +647,53 @@ Before adapting the profile, obtain community agreement on action classes and re
 | `cors.allowedOrigins` | `[]` | Exact browser origins. Empty disables CORS/preflight. Wildcards are refused. `server.allowedOrigins` remains the common MCP/admin origin admission check for all hosts. |
 | `cors.allowedMethods` / `allowedHeaders` | MCP defaults when CORS is enabled | Exact methods/header names allowed by preflight. |
 | `cors.exposedHeaders` / `maxAgeSeconds` / `allowCredentials` | `[]` / 600 / false | Response headers exposed to browser code, cached preflight lifetime (0 to 86400), and explicit credential sharing. Credentials need at least one exact origin. |
+
+### Claims to groups
+
+Some issuers describe a caller by facts, not by a group list. `identity.jwt.claimGroups` turns those
+facts into groups after the token has passed every other check.
+
+```yaml
+host:
+  identity:
+    type: jwt
+    jwt:
+      issuer: https://issuer.example.org
+      audience: https://aegis.example.org/mcp
+      jwksUri: https://issuer.example.org/jwks
+      subjectClaim: uid
+      claimGroups:
+        - {claim: projects, prefix: "project:"}    # ["flink", "kafka"] gives project:flink, project:kafka
+        - {claim: pmcs, prefix: "pmc:"}
+        - {claim: isMember, whenTrue: asf-members}  # only JSON true grants the group
+```
+
+| Rule | Claim type | Result |
+| --- | --- | --- |
+| `{claim, prefix}` | a string, or a list of strings | each value `v` gives the group `prefix + v`. A single string is one value and is never split |
+| `{claim, whenTrue}` | a boolean | `true` gives the named group, `false` gives nothing |
+| `{claim, map}` | a string | a value listed in `map` gives the group written next to it, any other value gives nothing |
+
+- A value must be a plain name: 1 to 128 characters from `A-Z a-z 0-9 . _ -`. A token whose mapped
+  claim holds anything else (a space, a comma, a colon, a wildcard, a number) is refused with 401.
+  The same applies to a claim of the wrong type. An odd value never becomes a group.
+- An absent claim gives no group. Rules only add groups; the `groupsClaim` list is still read.
+- Each claim can appear in one rule. A rule needs exactly one of `prefix`, `whenTrue` and `map`.
+- Keep prefixes distinct from the names your `groupsClaim` can hold, so a mapped group cannot be
+  produced by another claim.
+
+`claim` can name a nested value as a path of object keys: `/act/sub` is the `sub` inside `act`. Use
+`map` when the issuer names a team by an id that means nothing on its own. LiteLLM's `mcp_jwt_signer`
+puts its team id there:
+
+```yaml
+claimGroups:
+  - claim: /act/sub
+    map:
+      "e0664a8f-b969-447d-af13-d092679e8acc": "project:flink"
+      "d2f7c58a-8378-488e-a762-f730ce74c8ab": "project:kafka"
+```
+
+The fields an ASF sign-in returns (`uid`, `projects`, `pmcs`, `isMember`, `isChair`) are the
+worked example. The rules were exercised with locally signed tokens shaped like that sign-in
+result, not with a token issued by the ASF. Aegis is not an Apache project.

@@ -57,7 +57,8 @@ import java.util.regex.Pattern;
  *     type: jwt
  *     jwt: {issuer: https://idp.example.com, audience: aegis, algorithms: [RS256],
  *           jwksUri: https://idp.example.com/jwks, groupsClaim: groups,
- *           requireJti: true, requireRevocation: true}   # token ids + gateway-side revocation (POST adminPath/revocations/...)
+ *           requireJti: true, requireRevocation: true,   # token ids + gateway-side revocation (POST adminPath/revocations/...)
+ *           claimGroups: [{claim: projects, prefix: "project:"}, {claim: isMember, whenTrue: members}]}  # claims to groups
  *   routes: {mcpGroups: [mcp-users], adminGroups: [mcp-admins]} # empty groups means any authenticated caller
  *   #       (admin routes then rely on their own per-route checks: approver, requester, verifier groups)
  *   #       mcpScopes / adminScopes: [..]  optional OAuth scopes the token must carry (jwt only); a valid
@@ -299,7 +300,8 @@ public record OwnServerSecuritySettings(
                     j.string("subjectClaim", "sub"),
                     j.integer("clockSkewSeconds", 60),
                     j.integer("jwksTtlSeconds", 3600),
-                    j.integer("jwksRefreshCooldownSeconds", 30)),
+                    j.integer("jwksRefreshCooldownSeconds", 30),
+                    claimGroups(j)),
                 clock,
                 // requireJti: refuse tokens without a token id. requireRevocation: refuse every
                 // token
@@ -547,6 +549,24 @@ public record OwnServerSecuritySettings(
         limits,
         adminHost,
         adminPort);
+  }
+
+  /** {@code identity.jwt.claimGroups}: rules that turn verified claims into groups. */
+  private static List<JwtVerifier.ClaimGroupRule> claimGroups(ConfigNode jwt) {
+    List<JwtVerifier.ClaimGroupRule> rules = new ArrayList<>();
+    for (ConfigNode r : jwt.children("claimGroups")) {
+      try {
+        rules.add(
+            new JwtVerifier.ClaimGroupRule(
+                r.requiredString("claim"),
+                r.string("prefix", null),
+                r.string("whenTrue", null),
+                r.stringMap("map")));
+      } catch (IllegalArgumentException e) {
+        throw new ConfigException(r.path() + ": " + e.getMessage());
+      }
+    }
+    return rules;
   }
 
   /** True for localhost and loopback IP literals; a host NAME is never resolved here. */
