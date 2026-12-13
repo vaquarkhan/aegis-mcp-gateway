@@ -30,6 +30,7 @@ import io.github.vaquarkhan.aegis.engine.control.OutputGuard;
 import io.github.vaquarkhan.aegis.engine.control.ResultHandleStore;
 import io.github.vaquarkhan.aegis.engine.control.SchemaValidator;
 import io.github.vaquarkhan.aegis.engine.control.ScopeRule;
+import io.github.vaquarkhan.aegis.engine.control.ValueBudget;
 import io.github.vaquarkhan.aegis.engine.json.Json;
 import io.github.vaquarkhan.aegis.engine.model.Action;
 import io.github.vaquarkhan.aegis.engine.model.CallerIdentity;
@@ -555,7 +556,17 @@ public final class GovernanceEngine implements AutoCloseable {
         }
       }
     }
-
+    // ---- commit: charge value budget (non-dry-run only) before consuming single-use controls.
+    if (!tokens.dryRun() && !settings.valueBudget().isEmpty()) {
+      ValueBudget.Verdict vb =
+          settings.valueBudget().charge(state, caller, action, args, clock.instant());
+      if (!vb.allowed()) {
+        // Note: if idempotency reservation is active on this call, conditionally release that
+        // reservation here before returning the denial so the caller can retry with a reduced
+        // quantity or in the next hour window.
+        return deny(t, Decision.deny(vb.denyCode(), DenyCodes.STEP_RATE, vb.reason()));
+      }
+    }
     // ---- commit: consume single-use values, then record durable intent. Promotion is
     // at-most-once:
     // if the intent journal fails after a consume, the backend is still not reached but the caller

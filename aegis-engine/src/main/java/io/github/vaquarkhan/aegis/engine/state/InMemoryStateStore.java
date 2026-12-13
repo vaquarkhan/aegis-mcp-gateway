@@ -171,7 +171,18 @@ public final class InMemoryStateStore implements HighWaterStateStore {
 
   @Override
   public boolean tryAcquire(String key, long cost, long capacity, Duration window, Instant now) {
-    long w = window.toMillis();
+    if (cost < 0 || capacity < 0 || window == null || window.isZero() || window.isNegative()) {
+      return false;
+    }
+    long w;
+    try {
+      w = window.toMillis();
+    } catch (ArithmeticException e) {
+      return false;
+    }
+    if (w <= 0) {
+      return false;
+    }
     long nowMs = now.toEpochMilli();
     long start = nowMs - Math.floorMod(nowMs, w);
     if (!windows.containsKey(key) && windows.size() >= maxEntries) {
@@ -185,11 +196,12 @@ public final class InMemoryStateStore implements HighWaterStateStore {
         key,
         (k, cur) -> {
           Window base = (cur == null || cur.start() != start) ? new Window(start, 0, w) : cur;
-          if (base.used() + cost > capacity) {
+          long used = base.used();
+          if (used < 0 || used > capacity || cost > capacity - used) {
             return base;
           }
           admitted.set(true);
-          return new Window(start, base.used() + cost, w);
+          return new Window(start, used + cost, w);
         });
     return admitted.get();
   }

@@ -50,18 +50,7 @@ import io.github.vaquarkhan.aegis.engine.catalog.SignedServerCatalog;
 import io.github.vaquarkhan.aegis.engine.catalog.ToolCatalog;
 import io.github.vaquarkhan.aegis.engine.content.ContentGovernor;
 import io.github.vaquarkhan.aegis.engine.content.ContentSettings;
-import io.github.vaquarkhan.aegis.engine.control.CircuitBreakers;
-import io.github.vaquarkhan.aegis.engine.control.ControlMode;
-import io.github.vaquarkhan.aegis.engine.control.EgressGuard;
-import io.github.vaquarkhan.aegis.engine.control.HookBinding;
-import io.github.vaquarkhan.aegis.engine.control.InjectionScreen;
-import io.github.vaquarkhan.aegis.engine.control.OutputGuard;
-import io.github.vaquarkhan.aegis.engine.control.RateLimiter;
-import io.github.vaquarkhan.aegis.engine.control.ResultHandleStore;
-import io.github.vaquarkhan.aegis.engine.control.RulePolicy;
-import io.github.vaquarkhan.aegis.engine.control.SchemaValidator;
-import io.github.vaquarkhan.aegis.engine.control.ScopeRule;
-import io.github.vaquarkhan.aegis.engine.control.TokenRevocations;
+import io.github.vaquarkhan.aegis.engine.control.*;
 import io.github.vaquarkhan.aegis.engine.json.Json;
 import io.github.vaquarkhan.aegis.engine.json.JsonLimits;
 import io.github.vaquarkhan.aegis.engine.json.JsonPointer;
@@ -577,6 +566,40 @@ public final class GatewayFactory {
         throw groupRates.error(g, "must be a positive per-minute limit");
       }
       perGroup.put(g, n);
+    }
+    List<ValueBudget.Rule> valueBudgetRules = new ArrayList<>();
+    for (ConfigNode vb : rl.children("valueBudgets")) {
+      String toolName = vb.requiredString("tool");
+      String ptrText = vb.requiredString("pointer");
+      JsonPointer ptr;
+      try {
+        ptr = JsonPointer.parse(ptrText);
+      } catch (IllegalArgumentException e) {
+        throw vb.error("pointer", e.getMessage());
+      }
+      long maxPerHour = vb.integer("maxPerHour", 0);
+      if (maxPerHour < 1) {
+        throw vb.error("maxPerHour", "must be a positive hourly limit");
+      }
+      Long missingCost = null;
+      if (vb.has("missingCost")) {
+        long mc = vb.integer("missingCost", -1);
+        if (mc < 0) {
+          throw vb.error("missingCost", "must be a non-negative integer");
+        }
+        missingCost = mc;
+      }
+      try {
+        valueBudgetRules.add(new ValueBudget.Rule(toolName, ptr, maxPerHour, missingCost));
+      } catch (IllegalArgumentException e) {
+        throw new ConfigException(vb.path() + ": " + e.getMessage(), e);
+      }
+    }
+    ValueBudget valueBudget;
+    try {
+      valueBudget = new ValueBudget(valueBudgetRules);
+    } catch (IllegalArgumentException e) {
+      throw rl.error("valueBudgets", e.getMessage());
     }
     RateLimiter rate =
         new RateLimiter(
@@ -1106,6 +1129,7 @@ public final class GatewayFactory {
             vrpEnabled,
             scopes,
             rate,
+            valueBudget,
             argScreen,
             outputGuard,
             egressGuard,
@@ -1162,6 +1186,7 @@ public final class GatewayFactory {
                 catalogEvents);
     try {
       catalog.load();
+      valueBudget.validateAgainstCatalog(catalog);
       if (content != null) {
         content.load();
       }
