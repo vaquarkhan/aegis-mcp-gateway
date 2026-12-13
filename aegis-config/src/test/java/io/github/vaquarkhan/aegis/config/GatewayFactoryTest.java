@@ -680,4 +680,97 @@ class GatewayFactoryTest {
     assertEquals(List.of("path"), HttpToolExecutor.pathPlaceholders("/webhdfs/v1/{path/}"));
     assertEquals(List.of("a", "b"), HttpToolExecutor.pathPlaceholders("/x/{a}/y/{b/}"));
   }
+
+  @Test
+  void valueBudgetsEnforceHourlyArgumentCapsAndValidateSchemaAtStartup() throws Exception {
+    try (Rest rest = new Rest()) {
+      String validYaml =
+          """
+              gateway:
+                name: vb-gw
+              access:
+                writeGroups: [operators]
+                approverGroups: [approvers]
+              approval:
+                keyEnv: AEGIS_SIGNING_KEY
+                requiredFor: []
+              policy:
+                rules:
+                  - id: analysts-read
+                    groups: [analysts]
+                    classes: [READ]
+              rateLimits:
+                valueBudgets:
+                  - tool: rest_batch
+                    pointer: /limit
+                    maxPerHour: 10
+              egress:
+                allowCidrs: [127.0.0.0/8]
+              audit:
+                file: audit/vb-audit.jsonl
+              sources:
+                - id: rest
+                  type: http
+                  baseUrl: %s
+                  tools:
+                    - name: rest_batch
+                      description: Query items with a limit
+                      class: READ
+                      inputSchema:
+                        type: object
+                        required: [limit]
+                        properties:
+                          limit: {type: integer, minimum: 1}
+                          label: {type: string}
+                      request:
+                        method: GET
+                        path: /api/items
+                        query: {limit: "{limit}"}
+              """
+              .formatted(rest.url());
+
+      Path cfgFile = dir.resolve("vb-valid.yaml");
+      Files.writeString(cfgFile, validYaml, StandardCharsets.UTF_8);
+
+      try (Gateway gw = GatewayFactory.build(cfgFile, ctx())) {
+        CallOutcome first =
+            gw.engine()
+                .call(ALICE, new ToolCall("1", "rest_batch", Map.of("limit", 6), Map.of(), ""));
+        assertTrue(first.allowed(), "first 6 units within 10/hour budget should succeed");
+
+        CallOutcome second =
+            gw.engine()
+                .call(ALICE, new ToolCall("2", "rest_batch", Map.of("limit", 4), Map.of(), ""));
+        assertTrue(second.allowed(), "cumulative 10 units equals 10/hour budget");
+
+        CallOutcome third =
+            gw.engine()
+                .call(ALICE, new ToolCall("3", "rest_batch", Map.of("limit", 1), Map.of(), ""));
+        assertFalse(third.allowed(), "11th unit exceeds 10/hour budget");
+        assertEquals(DenyCodes.BUDGET_EXCEEDED, third.decision().code());
+      }
+
+      // Unknown tool fails fast at startup
+      Path unknownToolCfg = dir.resolve("vb-unknown-tool.yaml");
+      Files.writeString(
+          unknownToolCfg,
+          validYaml.replace("tool: rest_batch", "tool: rest_nonexistent"),
+          StandardCharsets.UTF_8);
+      assertThrows(
+          RuntimeException.class,
+          () -> GatewayFactory.build(unknownToolCfg, ctx()).close(),
+          "unknown tool in valueBudgets must fail startup");
+
+      // Non-integer schema field fails fast at startup
+      Path nonIntFieldCfg = dir.resolve("vb-non-int.yaml");
+      Files.writeString(
+          nonIntFieldCfg,
+          validYaml.replace("pointer: /limit", "pointer: /label"),
+          StandardCharsets.UTF_8);
+      assertThrows(
+          RuntimeException.class,
+          () -> GatewayFactory.build(nonIntFieldCfg, ctx()).close(),
+          "non-integer target property in valueBudgets must fail startup");
+    }
+  }
 }
