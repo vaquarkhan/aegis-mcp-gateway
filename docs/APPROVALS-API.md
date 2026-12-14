@@ -224,10 +224,25 @@ ApprovalRequest:
       type: string
       description: >
         The single-use approval token. Present only for the requester, only when status is APPROVED.
+    correlationId:
+      type: string
+      description: >
+        The request id of the call that opened this request, when that call carried one. A later
+        call that reuses the request does not replace it.
+    traceId:
+      type: string
+      description: The trace id of the call that opened this request.
 ```
 
 When an evidence value is larger than 8 KiB it is replaced by
 `{"truncated": true, "bytes": <size>, "head": "<first 4 KiB>"}`.
+
+Fields that appear only when the call that opened the request carried them:
+
+| Field | When |
+| --- | --- |
+| `correlationId` | The call that opened the request carried a request id |
+| `traceId` | The call that opened the request had a trace id. Requests stored before this change may have none |
 
 ### Error
 

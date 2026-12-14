@@ -536,12 +536,17 @@ public final class GovernanceEngine implements AutoCloseable {
         try {
           req =
               approvals.request(
-                  caller, action, t.binding, approverEvidence(args, call.roundTrip(), null));
+                  caller,
+                  action,
+                  t.binding,
+                  approverEvidence(args, call.roundTrip(), null),
+                  requestContext(t));
         } catch (ApprovalService.ApprovalException e) {
           return deny(
               t,
               Decision.deny(DenyCodes.APPROVAL_REQUIRED, DenyCodes.STEP_APPROVAL, e.getMessage()));
         }
+        t.approvalRequestId = String.valueOf(req.get("id"));
         Map<String, Object> details = new LinkedHashMap<>();
         details.put("approvalRequestId", req.get("id"));
         details.put("argsDigest", action.argsDigest());
@@ -777,6 +782,10 @@ public final class GovernanceEngine implements AutoCloseable {
     return new CallOutcome(t.requestId, Decision.allow(), guarded.result(), t.governance);
   }
 
+  private ApprovalService.RequestContext requestContext(Trace t) {
+    return new ApprovalService.RequestContext(t.correlationId, t.tc.traceId());
+  }
+
   private CallOutcome completeDryRun(Trace t, ToolResult preview) {
     if (!preview.isError()) {
       if (settings.vrpEnabled() && t.tool.toolClass() == ToolClass.DESTRUCTIVE) {
@@ -792,8 +801,10 @@ public final class GovernanceEngine implements AutoCloseable {
                   t.caller,
                   t.action,
                   t.binding,
-                  approverEvidence(t.backendArgs, t.call.roundTrip(), preview));
+                  approverEvidence(t.backendArgs, t.call.roundTrip(), preview),
+                  requestContext(t));
           t.governance.put("approvalRequestId", req.get("id"));
+          t.approvalRequestId = String.valueOf(req.get("id"));
         } catch (ApprovalService.ApprovalException e) {
           t.governance.put("approvalRequestError", e.getMessage());
         }
@@ -1003,6 +1014,10 @@ public final class GovernanceEngine implements AutoCloseable {
       // The requester did not present the token; the engine used the stored one on a retry.
       r.put("approvalPromoted", true);
     }
+    if (t.approvalRequestId != null) {
+      // The request this call opened, reused, or (for a dry run) added its preview to.
+      r.put("approvalRequestId", t.approvalRequestId);
+    }
     if (t.resultDigest != null) {
       r.put("resultDigest", t.resultDigest);
       r.put("isError", t.isError);
@@ -1085,6 +1100,7 @@ public final class GovernanceEngine implements AutoCloseable {
     String correlationId;
     boolean approvalPromoted;
     String approvedBy;
+    String approvalRequestId;
     String binding;
     Map<String, Object> backendArgs;
     String resultDigest;

@@ -771,7 +771,8 @@ Each entry has five parts:
   `OtlpSpanExporterTest.theCallingSystemsRequestIdIsASpanAttributeOnlyWhenOneWasSupplied`,
   `ResponsibleAiIntegrationTest` (the same id on the journal records and on the exported span).
 - **Limit:** an identifier only; no control reads it. Without a configured header the id is the
-  client's own `_meta` value.
+  client's own `_meta` value. An approver's own HTTP call has no request id; approval records carry
+  the id of the call that opened the request (F48).
 
 ## F46. A second token issuer
 
@@ -811,6 +812,23 @@ Each entry has five parts:
   a destructive call still needs its dry-run receipt and the approval is not spent without it).
 - **Limit:** opt in. With it on, the first repeat of the approved call by that caller runs, whoever
   on the caller's side triggers it. Leave it off when requesters can reach the admin API.
+
+## F48. The request id of the call on approval records
+
+- **Issue:** approval decision records carried no request id, and the record of a held call did not
+  name the request it opened. Joining a call to its approval meant matching argument digests.
+- **Solution:** the request id and trace id of the call that opens a request are stored with it,
+  written on every `APPROVAL_DECISION` and `APPROVAL_REFUSED` record as `correlationId` and
+  `traceId`, and returned by the approval routes. The `DECISION` record of a held call, and the
+  record of a dry run that adds a preview, carry `approvalRequestId`. A request reused by a later
+  call keeps the ids of the call that opened it.
+- **Design:** `ApprovalService.RequestContext`, `ApprovalService.request(..., context)`,
+  `GovernanceEngine.requestContext`.
+- **Tests:** `ApprovalRequestIdTest` (the call that opened the request, a later reuse, the approval
+  records and the list and read views; a dry run names the request; a request stored without those
+  fields still loads, decides and verifies).
+- **Limit:** requests stored before this change have no id to show. No control reads the id. An
+  approver's own HTTP call is not given a request id of its own.
 
 ## Deviations from 0.1 conventions (for maintainer review)
 
