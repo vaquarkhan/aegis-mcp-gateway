@@ -22,6 +22,25 @@ of process for the two model-based checks, and needs that separate package insta
 check, and the reply shape. A reason names where a value was found, never the value, because the
 reason goes to the audit journal and back to the caller.
 
+## Approval notification receiver
+
+[`approval_notify_receiver.py`](approval_notify_receiver.py) is not a hook. It is the other end of
+`approval.notify`: Aegis posts a signed event when an approval request opens and when it is
+decided, and this service checks the signature and the age of the event and hands it on. Out of the
+box it prints one line per event and can append the events to a file. Replace `deliver()` with a
+mail, a chat message or a call to your portal.
+
+```bash
+AEGIS_NOTIFY_KEY=<the same key the gateway reads> \
+  python approval_notify_receiver.py --port 18095 --log events.jsonl
+```
+
+The event names the request and holds no arguments. Its resource names are values a caller or a
+backend chose, so the one-line summary quotes and shortens them. Each event has a `deliveryId`; an
+event whose id was already taken is answered 2xx and not handed on again. To decide, an approver
+still calls the Aegis admin API with their own credential. Tests:
+`python -m unittest test_approval_notify_receiver`.
+
 ## How Aegis treats them
 
 - In `mode: ENFORCE`, any answer other than HTTP 200 with a literal boolean `allow` denies the call

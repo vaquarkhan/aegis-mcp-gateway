@@ -125,6 +125,11 @@ These are documented limits, not vulnerabilities:
   to the caller and the action and is single use, but the first repeat runs whoever on the caller's
   side sends it, for example any agent behind a model gateway that names the same user. Leave it
   off where requesters can reach the admin API.
+- **Approver notification is best effort.** `approval.notify` (F49) tries each event twice and then
+  gives it up, so an event can be lost and the queue stays the source of truth. The event carries
+  the requester and the resource names, as they are, to the configured URL. The receiver must check
+  the signature and the age of each event, and refuse a `deliveryId` it has seen. Nothing can be
+  decided from a notification.
 - **A second issuer does not link names.** Where approvers come from `identity.secondary.jwt`,
   separation of duties and one vote per person recognise a person by name only (NFKC and case
   folded). A person must carry the same name on both issuers, or that person can approve a request

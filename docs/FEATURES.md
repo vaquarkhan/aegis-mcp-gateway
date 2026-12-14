@@ -830,6 +830,26 @@ Each entry has five parts:
 - **Limit:** requests stored before this change have no id to show. No control reads the id. An
   approver's own HTTP call is not given a request id of its own.
 
+## F49. Approver notification
+
+- **Issue:** an approver learned of a request only by polling the queue, and a request expires
+  (30 minutes by default). Nothing told the people who had to decide.
+- **Solution:** `approval.notify` posts a small signed JSON event when a request opens and when it
+  is decided. The event names the request, has a `deliveryId` of its own, and holds no argument
+  map, preview, token or receipt. Resource values are sent as they are.
+  Delivery is off the request path, tried twice and then given up, so a broken receiver never
+  changes a call or a decision. The destination passes the egress rules at startup. Results are
+  counted in `aegis_approval_notifications_total`.
+- **Design:** `spi.ApprovalNotifier`, `ApprovalService.notifier`, `config.approval.ApprovalWebhook`,
+  `DecisionMetrics.approvalNotification`. Reference receiver:
+  `adopters/hooks/approval_notify_receiver.py`.
+- **Tests:** `ApprovalWebhookTest`, `ApprovalNotifyTest` (events and their content),
+  `ApprovalNotifyConfigTest` (signature, startup validation, a down receiver),
+  `test_approval_notify_receiver.py`.
+- **Limit:** best effort: an event can be lost, and the queue stays the source of truth. One
+  endpoint, one sending thread. Nothing can be decided from a notification. A receiver has to
+  refuse a `deliveryId` it has seen; the reference receiver does.
+
 ## Deviations from 0.1 conventions (for maintainer review)
 
 1. **AGENTS.md rule:** every MUTATE and DESTRUCTIVE tool must list `approvalToken` in `required[]`.

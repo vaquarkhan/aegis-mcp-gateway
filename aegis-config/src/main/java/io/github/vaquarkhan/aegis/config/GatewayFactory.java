@@ -15,6 +15,7 @@
  */
 package io.github.vaquarkhan.aegis.config;
 
+import io.github.vaquarkhan.aegis.config.approval.ApprovalWebhook;
 import io.github.vaquarkhan.aegis.config.credentials.SourceCredentialProvider;
 import io.github.vaquarkhan.aegis.config.credentials.StaticCredentialProvider;
 import io.github.vaquarkhan.aegis.config.credentials.TokenExchangeCredentials;
@@ -265,6 +266,7 @@ public final class GatewayFactory {
     }
     boolean advertiseControls = approval.bool("advertiseControlArguments", true);
     boolean promoteOnRetry = approval.bool("promoteOnRetry", false);
+    ConfigNode notifyNode = approval.child("notify");
 
     ConfigNode vrpNode = root.child("vrp");
     boolean vrpEnabled = vrpNode.bool("enabled", true);
@@ -498,6 +500,42 @@ public final class GatewayFactory {
     // Every gateway-built outbound transport (MCP and HTTP sources, token exchange, providers that
     // use BuildContext.outbound) pins its connection to the answers this guard checked.
     ctx.egressBinding().bind(egressGuard, egressProxy);
+    // approval.notify: where approvers are told about requests. Checked like every other
+    // destination, so an endpoint the egress rules do not allow stops startup.
+    URI notifyUrl = null;
+    byte[] notifyKey = null;
+    Duration notifyTimeout = Duration.ofMillis(notifyNode.integer("timeoutMs", 2000));
+    if (notifyNode.has("url")) {
+      try {
+        notifyUrl = new URI(notifyNode.requiredString("url"));
+      } catch (URISyntaxException e) {
+        throw notifyNode.error("url", "must be a URI");
+      }
+      String notifyHost = notifyUrl.getHost() == null ? "" : notifyUrl.getHost();
+      boolean loopback =
+          notifyHost.equals("localhost")
+              || notifyHost.equals("127.0.0.1")
+              || notifyHost.equals("[::1]");
+      if (!"https".equals(notifyUrl.getScheme())
+          && !("http".equals(notifyUrl.getScheme()) && loopback)) {
+        throw notifyNode.error("url", "must be https (http only for a loopback address)");
+      }
+      String why = egressGuard.check(notifyUrl);
+      if (why != null) {
+        throw notifyNode.error("url", "is not allowed by config.egress: " + why);
+      }
+      notifyKey =
+          requireEnv(ctx, notifyNode.requiredString("keyEnv"), notifyNode.path() + ".keyEnv")
+              .getBytes(StandardCharsets.UTF_8);
+      if (notifyKey.length < 32) {
+        throw notifyNode.error("keyEnv", "names a key shorter than 32 bytes");
+      }
+      if (notifyTimeout.toMillis() < 100 || notifyTimeout.toMillis() > 30_000) {
+        throw notifyNode.error("timeoutMs", "must be between 100 and 30000");
+      }
+    } else if (notifyNode.has("keyEnv") || notifyNode.has("timeoutMs")) {
+      throw notifyNode.error("url", "is required when approval.notify is configured");
+    }
     boolean checkArgumentUrls = egress.bool("checkArgumentUrls", true);
     // A token endpoint receives every caller's access token, so it must be an allowed destination.
     for (SourceBuild sb : sources) {
@@ -1136,6 +1174,17 @@ public final class GatewayFactory {
             sink,
             gatewayName);
     approvals.promoteOnRetry(promoteOnRetry);
+    if (notifyUrl != null) {
+      DecisionMetrics notifyMetrics = metrics;
+      approvals.notifier(
+          new ApprovalWebhook(
+              notifyUrl,
+              notifyKey,
+              notifyTimeout,
+              new PinnedHttp(egressGuard::pin, notifyTimeout, null, egressProxy),
+              notifyMetrics == null ? null : notifyMetrics::approvalNotification,
+              ctx.clock()));
+    }
     VrpService vrp = new VrpService(signingKey, state, Duration.ofSeconds(vrpTtl), ctx.clock());
     GovernanceSettings settings =
         new GovernanceSettings(
