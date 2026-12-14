@@ -81,8 +81,10 @@ records it so one id joins that system's record to the Aegis journal and span.
 - **What is accepted.** 1 to 128 characters from `A-Z a-z 0-9 . _ : -`. Anything else, or a repeated
   header, is ignored. When neither carries an accepted value, the request is served without a
   correlation id.
-- **Where it goes.** Every audit record of the request (`correlationId`), the decision block returned
-  to the client, and the span attribute `aegis.correlation_id`.
+- **Where it goes.** Every audit record of the request (`correlationId`), including the approval
+  records of a request that call opened, the decision block returned to the client, and the span
+  attribute `aegis.correlation_id`. An approval record keeps the id of the call that opened the
+  request. A later call that reuses the request does not replace it.
 - **Trace id.** A valid W3C `traceparent` always decides the trace id. When the request has none and
   the correlation id is a UUID or 32 hex characters, it is also used as the trace id (lower case, no
   dashes). Any other correlation id leaves the trace id random.

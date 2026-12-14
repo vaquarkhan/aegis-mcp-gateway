@@ -320,6 +320,16 @@ public final class ApprovalService {
   }
 
   /**
+   * What the engine knows about the call that opens a request, beyond the action itself.
+   *
+   * @param correlationId request id of the calling system for that call, or null
+   * @param traceId trace id of that call, or null
+   */
+  public record RequestContext(String correlationId, String traceId) {
+    public static final RequestContext NONE = new RequestContext(null, null);
+  }
+
+  /**
    * Opens (or returns the already-open) approval request for this caller and action. Deduplicated
    * while pending or approved-but-unused, so a retrying agent does not flood approvers.
    *
@@ -329,6 +339,23 @@ public final class ApprovalService {
    */
   public Map<String, Object> request(
       CallerIdentity caller, Action action, String binding, Map<String, Object> evidence) {
+    return request(caller, action, binding, evidence, RequestContext.NONE);
+  }
+
+  /**
+   * As {@link #request(CallerIdentity, Action, String, Map)}, and records where the request came
+   * from: the request id and trace id of the call that opened it are kept with the request and
+   * written on every decision record, so one search of the journal for a request id finds the call
+   * and its approval. A request that is reused by a later call keeps the ids of the call that
+   * opened it.
+   */
+  public Map<String, Object> request(
+      CallerIdentity caller,
+      Action action,
+      String binding,
+      Map<String, Object> evidence,
+      RequestContext context) {
+    RequestContext origin = context == null ? RequestContext.NONE : context;
     String openKey = OPEN + openId(caller, binding);
     Optional<String> existing = store.get(openKey);
     if (existing.isPresent()) {
@@ -385,6 +412,12 @@ public final class ApprovalService {
     r.put("resources", action.resources());
     r.put("argsDigest", action.argsDigest());
     r.put("binding", binding);
+    if (origin.correlationId() != null) {
+      r.put("correlationId", origin.correlationId());
+    }
+    if (origin.traceId() != null) {
+      r.put("traceId", origin.traceId());
+    }
     if (evidence != null && !evidence.isEmpty()) {
       r.put("evidence", new LinkedHashMap<>(evidence));
     }
@@ -622,7 +655,9 @@ public final class ApprovalService {
             "source",
             "resources",
             "argsDigest",
-            "binding")) {
+            "binding",
+            "correlationId",
+            "traceId")) {
       if (r.containsKey(k)) {
         rec.put(
             k.equals("actor") ? "requester" : k.equals("issuer") ? "requesterIssuer" : k, r.get(k));

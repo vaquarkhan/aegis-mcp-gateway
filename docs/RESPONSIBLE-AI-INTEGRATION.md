@@ -43,7 +43,7 @@ gateway is a caller in front of the own host:
 | ASF identity bridge | Maps `uid`, `projects`, `pmcs`, `isMember`, `isChair` in a verified token to a caller and groups (F42) | `AsfIdentityBridgeTest` |
 | Registration in LiteLLM | A recipe and a conformance test for forwarded headers. The reference version is `litellm[proxy]==1.105.0` | [`conformance.py`](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/adopters/integrations/litellm/conformance.py), run against the real proxy |
 | Caller identity from the agent | A named, authenticated client states which user a call is for (F43) | `IdentityAssertionTest`, `ResponsibleAiIntegrationTest` |
-| One request id | The model gateway's request id is on the audit record and the span (F45) | `CorrelationIdTest`, `CorrelationHeaderTest`, `ResponsibleAiIntegrationTest` |
+| One request id | The model gateway's request id is on the audit record and the span (F45), and on the approval records of a request that call opened (F48) | `CorrelationIdTest`, `CorrelationHeaderTest`, `ApprovalRequestIdTest`, `ResponsibleAiIntegrationTest` |
 | Workload profile | Issue triage against the GitHub Issues API, 10 typed tools | `IssueTriageProfileTest` |
 | Approvals in a portal | One project's queue, and that project's committee as its approvers (F44) | `SourceApproversTest`, `PortalApprovalsApiTest`, `ResponsibleAiIntegrationTest` |
 | People on a second issuer | Approvers sign in elsewhere and reach the admin API with that issuer's token (F46) | `AsfIdentityBridgeTest`, `GatewayHostTest` |
@@ -206,8 +206,9 @@ server:
 ```
 
 Aegis then writes that id to every audit record of the request as `correlationId`, returns it in the
-decision block, and exports it on the span as `aegis.correlation_id`. To find the action a prompt led
-to, search the journal for the prompt log's request id.
+decision block, and exports it on the span as `aegis.correlation_id`. The approval records of a
+request that call opened carry the same id. To find the action a prompt led to, search the journal
+for the prompt log's request id.
 
 If the id is a UUID and the request carries no W3C `traceparent`, Aegis also uses it as the trace id,
 so the trace view and the journal agree without extra work. A `traceparent` always wins. See

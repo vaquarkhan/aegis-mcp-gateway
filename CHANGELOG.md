@@ -31,6 +31,10 @@
   repeating it, without collecting the token from the admin API. The journal marks such a call with
   `approvalPromoted`. An approved request whose token expired unused no longer blocks a new request
   for the same call.
+- Approval records carry the request id and trace id of the call that opened the request (#144).
+  The approval routes return those ids. A held call's journal record, and a dry run that opens a
+  request, name the request with `approvalRequestId`. A request reused by a later call keeps the
+  ids of the call that opened it. Requests stored before this change still load and still verify.
 
 - Claim-to-group rules map verified JWT claims to Aegis groups
   (`host.identity.jwt.claimGroups`, #137). A `prefix` rule maps a string or list claim, a
