@@ -17,7 +17,8 @@
 
 The contract an external portal or script uses to show pending approvals and to approve or decline
 them. Aegis has no approval screen of its own. It is the API and the decision point; the portal
-renders.
+renders. The step-by-step guide for a portal team is in
+[RESPONSIBLE-AI-INTEGRATION.md](RESPONSIBLE-AI-INTEGRATION.md#6-approvals-in-a-portal).
 
 ## 0. Summary
 

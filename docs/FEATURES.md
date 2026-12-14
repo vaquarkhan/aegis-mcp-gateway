@@ -726,7 +726,9 @@ Each entry has five parts:
   `OwnServerSecuritySettings.assertion`.
 - **Tests:** `IdentityAssertionTest` (a trusted client asserts a delegated identity with only allowed
   groups; an assertion from anyone else is refused, not ignored; two callers through one client are
-  distinct).
+  distinct), `ResponsibleAiIntegrationTest` (two committers through one client token get different
+  decisions over real HTTP; the requester cannot approve through the client or directly; an asserted
+  committee member cannot approve).
 - **Limit:** the trusted client is believed; the user is not verified. Prefer a signed token for the
   user (`identity.type: jwt`) where the client can carry one. Own host only.
 
@@ -744,7 +746,7 @@ Each entry has five parts:
   pending ones, with `truncated: true` when more exist.
 - **Design:** `ApprovalService.mayDecide/configuredFor/pending`, `AdminApi`, `GatewayFactory`
   (`access.approverGroupsBySource`, source ids checked at startup).
-- **Tests:** `SourceApproversTest`, `PortalApprovalsApiTest`.
+- **Tests:** `SourceApproversTest`, `PortalApprovalsApiTest`, `ResponsibleAiIntegrationTest`.
 - **Limit:** the scope is the source id. Tool and prompt acceptance stay with the gateway-wide
   `approverGroups`. There is still no UI: [APPROVALS-API.md](APPROVALS-API.md) is the contract a portal
   calls.
@@ -766,7 +768,8 @@ Each entry has five parts:
   `OtlpSpanExporter`.
 - **Tests:** `CorrelationIdTest`, `CorrelationHeaderTest` (including
   `theConfiguredHeaderWinsOverMetaAndMetaIsUsedWithoutAValidHeaderValue`),
-  `OtlpSpanExporterTest.theCallingSystemsRequestIdIsASpanAttributeOnlyWhenOneWasSupplied`.
+  `OtlpSpanExporterTest.theCallingSystemsRequestIdIsASpanAttributeOnlyWhenOneWasSupplied`,
+  `ResponsibleAiIntegrationTest` (the same id on the journal records and on the exported span).
 - **Limit:** an identifier only; no control reads it. Without a configured header the id is the
   client's own `_meta` value.
 

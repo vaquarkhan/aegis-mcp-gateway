@@ -35,9 +35,15 @@ adopters/
         README.md       developer guide for this adopter
   clients/         language/client integration examples
   frameworks/      framework-to-Aegis examples
+  integrations/    Aegis behind another product, with a version-bound conformance test
+    litellm/       Aegis registered as one MCP server in LiteLLM proxy 1.105.0
   tutorials/       runnable end-to-end tutorial material (see tutorials/README.md for
                    a plain-language guide to the ide/ JSON files)
 ```
+
+[`integrations/litellm/README.md`](integrations/litellm/README.md) is the recipe for registering Aegis
+in LiteLLM proxy. The wider path (identity, request id, approvals in a portal) is in
+[`docs/RESPONSIBLE-AI-INTEGRATION.md`](../docs/RESPONSIBLE-AI-INTEGRATION.md).
 
 The first adopter artifact is the project governance profile:
 [`../adopters/profiles/apache-project-governance.example.yaml`](../adopters/profiles/apache-project-governance.example.yaml).

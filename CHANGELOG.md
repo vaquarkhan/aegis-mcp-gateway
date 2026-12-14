@@ -17,6 +17,11 @@
 
 ## 2.0.0 (unreleased)
 
+- Aegis can be registered as one MCP server in LiteLLM proxy 1.105.0 (#138). The recipe, the two
+  configuration files and a conformance test for list and call are in
+  `adopters/integrations/litellm/`. The test is bound to that LiteLLM version. See
+  `docs/RESPONSIBLE-AI-INTEGRATION.md`.
+
 - Claim-to-group rules map verified JWT claims to Aegis groups
   (`host.identity.jwt.claimGroups`, #137). A `prefix` rule maps a string or list claim, a
   `whenTrue` rule maps a boolean claim, and a `map` rule maps an exact value. The claim can be a
