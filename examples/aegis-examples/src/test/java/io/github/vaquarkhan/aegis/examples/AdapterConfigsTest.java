@@ -66,10 +66,13 @@ class AdapterConfigsTest {
    * Hudi, Kudu and Ozone files were removed because their declared HTTP routes do not exist.
    * Keeping them as product-named configuration made a contract harness look like an integration.
    */
-  static final int EXPECTED_ADAPTERS = 27;
+  static final int EXPECTED_ADAPTERS = 28;
 
-  /** The 123 tools are only those remaining in deployable configuration files. */
-  static final int EXPECTED_TOOLS = 123;
+  /** The 133 tools are only those remaining in deployable configuration files. */
+  static final int EXPECTED_TOOLS = 133;
+
+  /** Profiles counted here and driven tool by tool in their own class: IssueTriageProfileTest. */
+  static final java.util.Set<String> OWN_TEST_CLASS = java.util.Set.of("issue-triage");
 
   @TempDir Path dir;
 
@@ -489,6 +492,11 @@ class AdapterConfigsTest {
     for (Adapter a : adapters) {
       perEngine.put(a.engine(), a.tools().size());
       tools += a.tools().size();
+      if (OWN_TEST_CLASS.contains(a.engine())) {
+        // Its policy is not the users, operators and approvers triple this loop signs in as, and
+        // its address is a public API host. Its own class calls every tool it declares.
+        continue;
+      }
       CallerIdentity user = ExampleConfigsTest.who("ana", a.engine() + "-users");
       CallerIdentity op = ExampleConfigsTest.who("oscar", a.engine() + "-operators");
       CallerIdentity approver = ExampleConfigsTest.who("petra", a.engine() + "-approvers");

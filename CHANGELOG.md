@@ -37,6 +37,11 @@
   oldest first, capped at 500 and no longer hidden behind decided requests. The routes a
   portal calls are in `docs/APPROVALS-API.md`.
 
+- An issue-triage workload profile for the GitHub Issues API ships as contract-tested
+  configuration (#141). Ten tools: five reads, four approved writes, and one comment delete
+  that also needs a dry-run receipt. `IssueTriageProfileTest` drives every tool. A real
+  two-door run against GitHub is not in this tree.
+
 - Source NOTICE now contains project attribution only; trademark guidance is in the README.
   All four shaded bundles assemble binary-specific LICENSE/NOTICE files without resource collisions,
   retain upstream and nested legal texts, and verify their legal content and dependency inventory

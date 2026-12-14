@@ -72,13 +72,13 @@ class Coverage01VsTwoTest {
 
   /**
    * All configuration files in this comparison: 155 0.1-successor surface + 10 Burr + 4 AsterixDB +
-   * 3 SkyWalking.
+   * 3 SkyWalking + 10 issue triage.
    */
-  static final int EXPECTED_SHIPPED_TOOLS = 172;
+  static final int EXPECTED_SHIPPED_TOOLS = 182;
 
   /**
    * The 0.1-successor comparison surface, excluding the engines that are new in 2.0 (Burr,
-   * AsterixDB, SkyWalking).
+   * AsterixDB, SkyWalking, issue triage).
    */
   static final int EXPECTED_COMPARABLE_TOOLS = 155;
 
@@ -481,7 +481,8 @@ class Coverage01VsTwoTest {
     int newInTwoZero =
         now.getOrDefault("burr", Map.of()).size()
             + now.getOrDefault("asterixdb", Map.of()).size()
-            + now.getOrDefault("skywalking", Map.of()).size();
+            + now.getOrDefault("skywalking", Map.of()).size()
+            + now.getOrDefault("issue-triage", Map.of()).size();
     int comparable = total - newInTwoZero;
     assertEquals(
         EXPECTED_SHIPPED_TOOLS,

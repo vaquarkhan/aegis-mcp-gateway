@@ -15,7 +15,7 @@
 -->
 # Aegis 2.0 adopter catalog
 
-This directory contains **27 deployable adapter configurations and 123 tools**. Each configuration now has
+This directory contains **28 deployable adapter configurations and 133 tools**. Each configuration now has
 one named directory, one executable YAML profile and one developer README:
 
 ```text
@@ -117,7 +117,9 @@ inside the topology, set `gateway.port` to `8443` and `gateway.host` to `127.0.0
 
 Atlas, AsterixDB, Cassandra, Impala, Paimon, and SkyWalking have a profile in this catalog and no kept
 run, so they have no `HOW-TO-RUN.md` and no `ide/` folder. Do not invent a server for them. Their
-READMEs say why.
+READMEs say why. The issue-triage workload profile has no kept run either. Its `HOW-TO-RUN.md` and
+`own-host.yaml` under `examples/adopters/issue-triage/` are written by hand, not captured from a run,
+and it has no `ide/` folder.
 
 ## Inventory and developer entry points
 
@@ -140,6 +142,7 @@ READMEs say why.
 | [Hive](hive/README.md) | [`hive.yaml`](hive/hive.yaml) | HiveServer2 JDBC | jdbc | 6 | both doors passed against HiveServer2 4.0.1 |
 | [Ignite](ignite/README.md) | [`ignite.yaml`](ignite/ignite.yaml) | Ignite REST | http | 4 | both doors passed; `examples/adopters/ignite/` |
 | [Impala](impala/README.md) | [`impala.yaml`](impala/impala.yaml) | Impala coordinator | http | 4 | contract route test; no coordinator in this tree |
+| [Issue triage](issue-triage/README.md) | [`issue-triage.yaml`](issue-triage/issue-triage.yaml) | GitHub Issues REST API | http | 10 | contract-tested by `IssueTriageProfileTest`; real two-door run not yet done |
 | [NiFi](nifi/README.md) | [`nifi.yaml`](nifi/nifi.yaml) | NiFi API | http | 5 | both doors passed against NiFi 1.28.1 |
 | [Paimon](paimon/README.md) | [`paimon.yaml`](paimon/paimon.yaml) | Paimon REST catalog | http | 4 | contract route test; Apache ships no REST catalog server |
 | [Pinot](pinot/README.md) | [`pinot.yaml`](pinot/pinot.yaml) | Pinot controller | http | 4 | both doors passed against Pinot 1.2.0 |
@@ -153,11 +156,12 @@ READMEs say why.
 
 ## What the tests prove
 
-`AdapterConfigsTest` loads all **27 deployable adopter profiles and 123 tools**. It verifies the
+`AdapterConfigsTest` loads all **28 deployable adopter profiles and 133 tools**. It verifies the
 configuration surface, access classes, approval flow, dry-run flow, resource extraction, policy denials
 and audit-chain integrity. HTTP profiles run through a contract route harness. That proves Aegis renders
 and governs the configured operation; it does not establish that a target product release implements
-that route.
+that route. The issue-triage profile is counted by `AdapterConfigsTest` and driven tool by tool by
+`IssueTriageProfileTest`, because its sample policy has three roles and its address is a public API host.
 
 The generic converter tests use actual Apache software rather than hand-written protocol fixtures:
 

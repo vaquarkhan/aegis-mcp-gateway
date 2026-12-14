@@ -1,0 +1,382 @@
+# Copyright 2026 Viquar Khan and the Aegis MCP Gateway contributors
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# HAND-WRITTEN, NOT CAPTURED FROM A RUN. This is the shipped profile with a host section added at
+# the end, as a starting point for running the profile by hand. See ../HOW-TO-RUN.md.
+#
+# Issue triage: governed MCP tools over the GitHub Issues REST API, configuration only.
+# A Responsible AI workload profile for an agent that reads, labels, comments on and closes issues.
+# New in Aegis 2.0. There was no Aegis 0.1 adapter for it.
+#
+# ENDPOINTS
+# GitHub REST API, version 2022-11-28, host api.github.com. Every tool is one of these and nothing
+# else; there is no generic passthrough.
+#   GET    /repos/{owner}/{repo}/issues                                 list issues
+#   GET    /repos/{owner}/{repo}/issues/{issue_number}                  one issue
+#   GET    /repos/{owner}/{repo}/issues/{issue_number}/comments         comments on one issue
+#   GET    /repos/{owner}/{repo}/labels                                 labels of a repository
+#   GET    /repos/{owner}/{repo}/issues/comments/{comment_id}           one comment (delete preview)
+#   POST   /repos/{owner}/{repo}/issues/{issue_number}/labels           add labels
+#   DELETE /repos/{owner}/{repo}/issues/{issue_number}/labels/{name}    remove one label
+#   POST   /repos/{owner}/{repo}/issues/{issue_number}/comments         add a comment
+#   PATCH  /repos/{owner}/{repo}/issues/{issue_number}                  close an issue
+#   DELETE /repos/{owner}/{repo}/issues/comments/{comment_id}           delete a comment
+#
+# CLASSES
+#   READ         the five GET tools.
+#   MUTATE       add labels, remove a label, add a comment, close an issue. A person can undo each
+#                of these on GitHub. Every call needs an approval from someone else.
+#   DESTRUCTIVE  delete a comment. GitHub cannot restore a deleted comment, so the call needs an
+#                approval and a dry-run receipt, and the dry run reads that exact comment first.
+#
+# RESOURCE
+# Every tool turns its owner and repo arguments into the typed resource github:repo:<owner>/<repo>.
+# Policy decides on that resource, so a caller reaches the repositories you list and no others,
+# whatever the GitHub token itself could reach.
+#
+# WHAT THE GATEWAY CHECKS IN THE ARGUMENTS
+# Type, required, additionalProperties, enum, string length, numeric range and array size are
+# enforced. The gateway does not evaluate "pattern": the patterns below tell a client which shape
+# is accepted, and they are not a control. What stops a hostile owner, repo or label name is the
+# HTTP source, which refuses a path argument that is empty or contains a slash, a backslash, a
+# percent sign or "..", and the resource rule, which refuses a part that contains a slash, "..",
+# "*" or "?".
+#
+# NOT EXPOSED ON PURPOSE
+# Creating, editing, reopening, locking and transferring issues, assigning people, editing a
+# comment, and creating or editing labels and milestones. The close tool sends the literal state
+# "closed", so it cannot reopen an issue or change its title or text.
+# A label whose name contains a slash (for example area/core) cannot be removed through this
+# profile, because the HTTP source refuses a slash in a path argument. Adding such a label works,
+# because the name travels in the JSON body.
+
+gateway:
+  name: aegis-issue-triage
+
+# Example groups. project:<name> (the committers of one project) and pmc:<name> (its PMC members)
+# are group shapes an ASF sign-in mapping can issue. issue-triage-readers and
+# issue-triage-maintainers are plain local groups. None of these names is ASF policy. Replace all
+# four with the groups your identity provider issues.
+access:
+  writeGroups: ["project:example", issue-triage-maintainers]   # triagers: may call MUTATE tools
+  destructiveGroups: [issue-triage-maintainers]                 # may call the DESTRUCTIVE tool
+  approverGroups: ["pmc:example"]                               # decide approvals, never their own
+
+approval:
+  keyEnv: AEGIS_SIGNING_KEY          # >= 32 bytes; shared by every replica
+
+policy:
+  rules:
+    # One project's repositories and nothing else: apache/example itself and its example-* family
+    # (example-site, example-docs). A whole organisation would be github:repo:apache/*.
+    # GitHub compares owner and repository names without regard to case and these globs are case
+    # sensitive, so an ALLOW rule fails closed for another spelling. Do not add a DENY rule that
+    # names a repository: another spelling of the same repository would not match it.
+    - id: read
+      groups: [issue-triage-readers, "project:example", issue-triage-maintainers]
+      classes: [READ]
+      resources: ["github:repo:apache/example", "github:repo:apache/example-*"]
+    - id: triage
+      groups: ["project:example", issue-triage-maintainers]
+      classes: [MUTATE]
+      resources: ["github:repo:apache/example", "github:repo:apache/example-*"]
+    - id: moderate
+      groups: [issue-triage-maintainers]
+      classes: [DESTRUCTIVE]
+      resources: ["github:repo:apache/example", "github:repo:apache/example-*"]
+
+# Per caller. A READ costs 1 unit of the hourly budget, a MUTATE 5 and a DESTRUCTIVE 20. All
+# callers share one GitHub token and GitHub limits that token as a whole, so size these for the
+# number of callers you expect.
+rateLimits:
+  perCallerPerMinute: 60
+  perCallerPerToolPerMinute: 30
+  budgetPerHour: 1000
+
+egress:
+  # The only destination, over TLS only. No private network range is allowed, so an answer for
+  # this host that points at a private, loopback or link-local address is refused.
+  allowHosts: [api.github.com]
+  schemes: [https]
+  # Argument URL checking stays on (the default). A comment that links to any other host is
+  # refused, so the agent cannot be used to post links to arbitrary sites. If your triage comments
+  # need links to github.com, add that host to allowHosts.
+
+audit:
+  file: audit/aegis-issue-triage.jsonl
+
+sources:
+  - id: issue-triage
+    type: http
+    baseUrl: https://api.github.com
+    # The gateway holds the GitHub token and callers never see it. Use a fine-grained personal
+    # access token or a GitHub App installation token that is limited to the repositories in the
+    # policy above, with the Issues permission set to read and write and no other permission. The
+    # variable name belongs to this profile, so a GITHUB_TOKEN that happens to be in the
+    # environment is never picked up.
+    credentials: {type: bearer, tokenEnv: ISSUE_TRIAGE_GITHUB_TOKEN}
+    # Headers on every tool: the GitHub media type, the pinned API version, and a User-Agent.
+    # GitHub rejects a request without a User-Agent, and the gateway sends only the headers named
+    # here plus its own Accept, Content-Type, credential and trace headers.
+    tools:
+      - name: issue_triage_list_issues
+        description: "List issues in one repository. GitHub includes pull requests in this list."
+        class: READ
+        inputSchema:
+          type: object
+          properties:
+            owner: {type: string, minLength: 1, maxLength: 39, pattern: "^[A-Za-z0-9._-]+$"}
+            repo: {type: string, minLength: 1, maxLength: 100, pattern: "^[A-Za-z0-9._-]+$"}
+            state: {type: string, enum: [open, closed, all]}
+            # Comma separated label names; an issue must carry all of them.
+            labels: {type: string, minLength: 1, maxLength: 512}
+            # GitHub allows 100 per page. 50 keeps a page inside the default 1 MiB response bound
+            # for ordinary issues; raise response.maxBytes if you raise this.
+            perPage: {type: integer, minimum: 1, maximum: 50}
+            page: {type: integer, minimum: 1, maximum: 1000}
+          required: [owner, repo]
+          additionalProperties: false
+        request:
+          method: GET
+          path: "/repos/{owner}/{repo}/issues"
+          query: {state: "{state}", labels: "{labels}", per_page: "{perPage}", page: "{page}"}
+          headers:
+            Accept: application/vnd.github+json
+            User-Agent: aegis-issue-triage
+            X-GitHub-Api-Version: "2022-11-28"
+        resources: [{type: "github:repo", pointers: [/owner, /repo], join: "/"}]
+
+      - name: issue_triage_get_issue
+        description: "One issue: title, text, state, labels, author and assignees."
+        class: READ
+        inputSchema:
+          type: object
+          properties:
+            owner: {type: string, minLength: 1, maxLength: 39, pattern: "^[A-Za-z0-9._-]+$"}
+            repo: {type: string, minLength: 1, maxLength: 100, pattern: "^[A-Za-z0-9._-]+$"}
+            issueNumber: {type: integer, minimum: 1, maximum: 2147483647}
+          required: [owner, repo, issueNumber]
+          additionalProperties: false
+        request:
+          method: GET
+          path: "/repos/{owner}/{repo}/issues/{issueNumber}"
+          headers:
+            Accept: application/vnd.github+json
+            User-Agent: aegis-issue-triage
+            X-GitHub-Api-Version: "2022-11-28"
+        resources: [{type: "github:repo", pointers: [/owner, /repo], join: "/"}]
+
+      - name: issue_triage_list_comments
+        description: "List the comments on one issue, oldest first."
+        class: READ
+        inputSchema:
+          type: object
+          properties:
+            owner: {type: string, minLength: 1, maxLength: 39, pattern: "^[A-Za-z0-9._-]+$"}
+            repo: {type: string, minLength: 1, maxLength: 100, pattern: "^[A-Za-z0-9._-]+$"}
+            issueNumber: {type: integer, minimum: 1, maximum: 2147483647}
+            perPage: {type: integer, minimum: 1, maximum: 50}
+            page: {type: integer, minimum: 1, maximum: 1000}
+          required: [owner, repo, issueNumber]
+          additionalProperties: false
+        request:
+          method: GET
+          path: "/repos/{owner}/{repo}/issues/{issueNumber}/comments"
+          query: {per_page: "{perPage}", page: "{page}"}
+          headers:
+            Accept: application/vnd.github+json
+            User-Agent: aegis-issue-triage
+            X-GitHub-Api-Version: "2022-11-28"
+        resources: [{type: "github:repo", pointers: [/owner, /repo], join: "/"}]
+
+      - name: issue_triage_list_labels
+        description: "List the labels defined in one repository."
+        class: READ
+        inputSchema:
+          type: object
+          properties:
+            owner: {type: string, minLength: 1, maxLength: 39, pattern: "^[A-Za-z0-9._-]+$"}
+            repo: {type: string, minLength: 1, maxLength: 100, pattern: "^[A-Za-z0-9._-]+$"}
+            perPage: {type: integer, minimum: 1, maximum: 50}
+            page: {type: integer, minimum: 1, maximum: 1000}
+          required: [owner, repo]
+          additionalProperties: false
+        request:
+          method: GET
+          path: "/repos/{owner}/{repo}/labels"
+          query: {per_page: "{perPage}", page: "{page}"}
+          headers:
+            Accept: application/vnd.github+json
+            User-Agent: aegis-issue-triage
+            X-GitHub-Api-Version: "2022-11-28"
+        resources: [{type: "github:repo", pointers: [/owner, /repo], join: "/"}]
+
+      - name: issue_triage_get_comment
+        description: "One issue comment by id. Also the dry-run preview for deleting that comment."
+        class: READ
+        inputSchema:
+          type: object
+          properties:
+            owner: {type: string, minLength: 1, maxLength: 39, pattern: "^[A-Za-z0-9._-]+$"}
+            repo: {type: string, minLength: 1, maxLength: 100, pattern: "^[A-Za-z0-9._-]+$"}
+            commentId: {type: integer, minimum: 1, maximum: 9007199254740991}
+          required: [owner, repo, commentId]
+          additionalProperties: false
+        request:
+          method: GET
+          path: "/repos/{owner}/{repo}/issues/comments/{commentId}"
+          headers:
+            Accept: application/vnd.github+json
+            User-Agent: aegis-issue-triage
+            X-GitHub-Api-Version: "2022-11-28"
+        resources: [{type: "github:repo", pointers: [/owner, /repo], join: "/"}]
+
+      - name: issue_triage_add_labels
+        description: "Add labels to one issue. Labels already on the issue stay."
+        class: MUTATE
+        inputSchema:
+          type: object
+          properties:
+            owner: {type: string, minLength: 1, maxLength: 39, pattern: "^[A-Za-z0-9._-]+$"}
+            repo: {type: string, minLength: 1, maxLength: 100, pattern: "^[A-Za-z0-9._-]+$"}
+            issueNumber: {type: integer, minimum: 1, maximum: 2147483647}
+            # GitHub limits a label name to 50 characters.
+            labels:
+              type: array
+              items: {type: string, minLength: 1, maxLength: 50}
+              minItems: 1
+              maxItems: 20
+          required: [owner, repo, issueNumber, labels]
+          additionalProperties: false
+        request:
+          method: POST
+          path: "/repos/{owner}/{repo}/issues/{issueNumber}/labels"
+          body: {labels: "{labels}"}
+          headers:
+            Accept: application/vnd.github+json
+            User-Agent: aegis-issue-triage
+            X-GitHub-Api-Version: "2022-11-28"
+        resources: [{type: "github:repo", pointers: [/owner, /repo], join: "/"}]
+
+      - name: issue_triage_remove_label
+        description: "Remove one label from one issue. The label itself stays in the repository."
+        class: MUTATE
+        inputSchema:
+          type: object
+          properties:
+            owner: {type: string, minLength: 1, maxLength: 39, pattern: "^[A-Za-z0-9._-]+$"}
+            repo: {type: string, minLength: 1, maxLength: 100, pattern: "^[A-Za-z0-9._-]+$"}
+            issueNumber: {type: integer, minimum: 1, maximum: 2147483647}
+            # One path segment: a name with a slash, a backslash or a percent sign is refused.
+            name:
+              type: string
+              minLength: 1
+              maxLength: 50
+              pattern: '^[^/\\%]+$'
+          required: [owner, repo, issueNumber, name]
+          additionalProperties: false
+        request:
+          method: DELETE
+          path: "/repos/{owner}/{repo}/issues/{issueNumber}/labels/{name}"
+          headers:
+            Accept: application/vnd.github+json
+            User-Agent: aegis-issue-triage
+            X-GitHub-Api-Version: "2022-11-28"
+        resources: [{type: "github:repo", pointers: [/owner, /repo], join: "/"}]
+
+      - name: issue_triage_add_comment
+        description: "Add a comment to one issue. The comment is posted as the gateway's GitHub identity."
+        class: MUTATE
+        inputSchema:
+          type: object
+          properties:
+            owner: {type: string, minLength: 1, maxLength: 39, pattern: "^[A-Za-z0-9._-]+$"}
+            repo: {type: string, minLength: 1, maxLength: 100, pattern: "^[A-Za-z0-9._-]+$"}
+            issueNumber: {type: integer, minimum: 1, maximum: 2147483647}
+            # GitHub accepts far longer comments. 4000 characters keeps the whole comment inside
+            # the 8 KiB of evidence an approver is shown, so nobody approves text they cannot read.
+            body: {type: string, minLength: 1, maxLength: 4000}
+          required: [owner, repo, issueNumber, body]
+          additionalProperties: false
+        request:
+          method: POST
+          path: "/repos/{owner}/{repo}/issues/{issueNumber}/comments"
+          body: {body: "{body}"}
+          headers:
+            Accept: application/vnd.github+json
+            User-Agent: aegis-issue-triage
+            X-GitHub-Api-Version: "2022-11-28"
+        resources: [{type: "github:repo", pointers: [/owner, /repo], join: "/"}]
+
+      - name: issue_triage_close_issue
+        description: "Close one issue as completed or as not planned. This tool cannot reopen or edit an issue."
+        class: MUTATE
+        inputSchema:
+          type: object
+          properties:
+            owner: {type: string, minLength: 1, maxLength: 39, pattern: "^[A-Za-z0-9._-]+$"}
+            repo: {type: string, minLength: 1, maxLength: 100, pattern: "^[A-Za-z0-9._-]+$"}
+            issueNumber: {type: integer, minimum: 1, maximum: 2147483647}
+            stateReason: {type: string, enum: [completed, not_planned]}
+          required: [owner, repo, issueNumber, stateReason]
+          additionalProperties: false
+        request:
+          method: PATCH
+          path: "/repos/{owner}/{repo}/issues/{issueNumber}"
+          # "closed" is a literal, not an argument: the only state this tool can set.
+          body: {state: closed, state_reason: "{stateReason}"}
+          headers:
+            Accept: application/vnd.github+json
+            User-Agent: aegis-issue-triage
+            X-GitHub-Api-Version: "2022-11-28"
+        resources: [{type: "github:repo", pointers: [/owner, /repo], join: "/"}]
+
+      - name: issue_triage_delete_comment
+        description: "Delete one issue comment. GitHub cannot restore a deleted comment."
+        class: DESTRUCTIVE
+        inputSchema:
+          type: object
+          properties:
+            owner: {type: string, minLength: 1, maxLength: 39, pattern: "^[A-Za-z0-9._-]+$"}
+            repo: {type: string, minLength: 1, maxLength: 100, pattern: "^[A-Za-z0-9._-]+$"}
+            commentId: {type: integer, minimum: 1, maximum: 9007199254740991}
+          required: [owner, repo, commentId]
+          additionalProperties: false
+        request:
+          method: DELETE
+          path: "/repos/{owner}/{repo}/issues/comments/{commentId}"
+          headers:
+            Accept: application/vnd.github+json
+            User-Agent: aegis-issue-triage
+            X-GitHub-Api-Version: "2022-11-28"
+        resources: [{type: "github:repo", pointers: [/owner, /repo], join: "/"}]
+        # The dry run reads the exact comment, so the approver sees what would be deleted.
+        dryRun: {mode: TOOL, previewTool: issue_triage_get_comment}
+
+# Appended by hand for the own-host front door. This file was NOT captured from a run: no run of
+# this profile has been kept. Apart from the note at the top, everything above this line is the
+# shipped profile, unchanged.
+# Loopback listener and one static token per person, each read from the environment. The first
+# four variable names are the ones the other adopter examples use. The maintainer token is
+# specific to this profile, because it has a role the other profiles do not have.
+host:
+  listen: {host: 127.0.0.1, port: 8080}
+  identity:
+    type: static
+    static:
+      tokens:
+        - {tokenEnv: AEGIS_VALIDATION_TOKEN_READER, actor: guest, groups: [issue-triage-readers]}
+        - {tokenEnv: AEGIS_VALIDATION_TOKEN_OPERATOR, actor: sam, groups: ["project:example"]}
+        - {tokenEnv: AEGIS_VALIDATION_TOKEN_MAINTAINER, actor: maya, groups: [issue-triage-maintainers]}
+        - {tokenEnv: AEGIS_VALIDATION_TOKEN_APPROVER, actor: tom, groups: ["pmc:example"]}
+        - {tokenEnv: AEGIS_VALIDATION_TOKEN_OUTSIDER, actor: admin, groups: []}
