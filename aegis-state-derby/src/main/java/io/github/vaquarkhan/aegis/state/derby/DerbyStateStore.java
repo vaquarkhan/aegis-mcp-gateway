@@ -276,7 +276,7 @@ public final class DerbyStateStore implements HighWaterStateStore, AutoCloseable
           long start = nowMillis - Math.floorMod(nowMillis, width);
           Window current = windowForUpdate(key);
           long used = current == null || current.start() != start ? 0 : current.used();
-          if (cost > capacity - used) {
+          if (used < 0 || used > capacity || cost > capacity - used) {
             return false; // Crucial: a refused call does not alter the counter.
           }
           if (current == null) {
