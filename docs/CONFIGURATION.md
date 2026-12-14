@@ -90,19 +90,50 @@ records it so one id joins that system's record to the Aegis journal and span.
 It is an identifier and no control reads it. Headers that carry credentials or protocol state
 (`Authorization`, `Cookie`, `traceparent`, the `Mcp-*` headers and similar) are refused as
 `correlationHeader`, because the value is written to the journal.
+
 ## `access`, `approval`, `vrp`
 
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `access.writeGroups` | `[]` | May call MUTATE (0.1 "write unlock"); others get `READONLY_CALLER` |
 | `access.destructiveGroups` | = writeGroups | May call DESTRUCTIVE |
-| `access.approverGroups` | `[]` | May decide approvals and accept quarantined tools |
+| `access.approverGroups` | `[]` | May decide approvals for every source and accept quarantined tools |
+| `access.approverGroupsBySource` | `{}` | Source id to a non-empty list of groups that may see and decide approval requests for that source only, in addition to `approverGroups`. Each id must be a declared source. See [Approvers for one source](#approvers-for-one-source) |
 | `access.auditVerifierGroups` | `[]` | May call the fixed-journal `GET /audit/verify` endpoint. This role is independent of approvers; an empty set disables verification for every caller. |
 | `approval.keyEnv` / `approval.keyFile` | - | HMAC key, at least 32 bytes. `keyEnv` wins when both are set. Without a key or approver groups, approval-required calls are denied |
 | `approval.requiredFor` | `[MUTATE, DESTRUCTIVE]` | Classes needing per-call approval. READ stops startup. An explicit empty list turns per-call approval off for every class, so use it only in tests |
 | `approval.requestTtlSeconds` / `tokenTtlSeconds` | 1800 / 600 | Lifetimes |
 | `approval.advertiseControlArguments` | `true` | Show `approvalToken` / `dryRun` / `dryRunReceipt` as optional properties on write tools |
 | `vrp.enabled` / `vrp.ttlSeconds` | `true` / 900 | DESTRUCTIVE needs a dry-run receipt |
+
+
+### Approvers for one source
+
+`access.approverGroups` names people who may decide any request. When each project should approve
+only its own actions, name the project's group per source instead:
+
+```yaml
+access:
+  writeGroups: ["project:flink", "project:kafka"]
+  approverGroups: []                       # nobody approves across projects
+  approverGroupsBySource:
+    flink: ["pmc:flink"]
+    kafka: ["pmc:kafka"]
+```
+
+- A member of `pmc:flink` sees and decides requests for the `flink` source. A request for `kafka`
+  answers that caller exactly like an unknown id (404), and its queue is refused (403).
+- A member of a group in `approverGroups` can still decide every source.
+- A source with no gateway-wide approver group and no entry here cannot be approved by anyone. Its
+  write calls are denied with `APPROVAL_REQUIRED` and the reason "approval is required but not
+  configured on this gateway", and no request is opened.
+- Separation of duties is unchanged: the requester cannot approve, even as a member of the source's
+  group, and a delegated identity cannot approve at all.
+- Accepting a quarantined tool or prompt (`/catalog`, `/prompts`) stays with `approverGroups`. A
+  source's approvers do not get it.
+- An unknown source id, or an empty group list, stops startup.
+
+The admin routes are listed in [APPROVALS-API.md](APPROVALS-API.md).
 
 Clients pass control values in `params._meta` under `io.github.vaquarkhan.aegis/approvalToken`,
 `.../dryRun` and `.../dryRunReceipt`. The 0.1 argument names are also accepted, but only when the

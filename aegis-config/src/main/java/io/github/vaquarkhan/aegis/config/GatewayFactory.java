@@ -225,6 +225,9 @@ public final class GatewayFactory {
     Set<String> writeGroups = access.stringSet("writeGroups");
     Set<String> destructiveGroups = access.stringSet("destructiveGroups");
     Set<String> approverGroups = access.stringSet("approverGroups");
+    // Approvers for one source only (for example a project's committee), in addition to the
+    // gateway-wide approverGroups. The source ids are checked once the sources are known.
+    Map<String, Set<String>> approverGroupsBySource = approverGroupsBySource(access);
     Set<String> auditVerifierGroups = access.stringSet("auditVerifierGroups");
     // Token revocation (POST adminPath/revocations/...): off unless revoker groups are named.
     Set<String> revokerGroups = access.stringSet("revokerGroups");
@@ -431,6 +434,13 @@ public final class GatewayFactory {
         throw new ConfigException(s.path() + ".id duplicate source id '" + sb.id + "'");
       }
       sources.add(sb);
+    }
+    for (String sid : approverGroupsBySource.keySet()) {
+      // A misspelled id would silently leave that source with no approvers of its own.
+      if (!ids.contains(sid)) {
+        throw access.error(
+            "approverGroupsBySource." + sid, "names a source id that is not declared in sources");
+      }
     }
     if (sources.isEmpty()) {
       throw new ConfigException(
@@ -1064,7 +1074,8 @@ public final class GatewayFactory {
       sink = tee(sink, ctx.extraAuditSink());
     }
 
-    if (!approvalFor.isEmpty() && (signingKey == null || approverGroups.isEmpty())) {
+    if (!approvalFor.isEmpty()
+        && (signingKey == null || (approverGroups.isEmpty() && approverGroupsBySource.isEmpty()))) {
       LOG.log(
           System.Logger.Level.WARNING,
           "approval is required for "
@@ -1117,6 +1128,7 @@ public final class GatewayFactory {
             signingKey,
             state,
             approverGroups,
+            approverGroupsBySource,
             Duration.ofSeconds(requestTtl),
             Duration.ofSeconds(tokenTtl),
             ctx.clock(),
@@ -1394,6 +1406,39 @@ public final class GatewayFactory {
     }
     return new EgressGuard(
         egress.strings("allowHosts"), egress.strings("allowCidrs"), schemes, ctx.resolver());
+  }
+
+  /**
+   * {@code access.approverGroupsBySource}: source id to a non-empty list of groups. An empty list
+   * is refused, because it would read as "this source has its own approvers" while naming none.
+   */
+  private static Map<String, Set<String>> approverGroupsBySource(ConfigNode access) {
+    Object raw = access.raw("approverGroupsBySource");
+    if (raw == null) {
+      return Map.of();
+    }
+    Map<String, Object> bySource = JsonValues.asObject(raw);
+    if (bySource == null) {
+      throw access.error(
+          "approverGroupsBySource", "must be an object of source id to a list of groups");
+    }
+    Map<String, Set<String>> out = new LinkedHashMap<>();
+    for (Map.Entry<String, Object> e : bySource.entrySet()) {
+      String key = "approverGroupsBySource." + e.getKey();
+      List<Object> listed = JsonValues.asList(e.getValue());
+      if (listed == null || listed.isEmpty()) {
+        throw access.error(key, "must be a non-empty list of groups");
+      }
+      Set<String> groups = new TreeSet<>();
+      for (Object o : listed) {
+        if (!(o instanceof String g) || g.isBlank()) {
+          throw access.error(key, "must be a non-empty list of groups");
+        }
+        groups.add(g);
+      }
+      out.put(e.getKey(), groups);
+    }
+    return out;
   }
 
   private static void closeStateAfterFailedBuild(

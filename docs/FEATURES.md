@@ -270,6 +270,7 @@ Each entry has five parts:
     single-use, so it cannot be replayed on another gateway sharing the key or after the tool changed.
   - It is verified at its step and consumed atomically at commit.
   - It is evaluated after the automated controls, so approvers only see calls that would pass.
+  - Optional and off unless configured: approvers per source (F44).
 - **Design:** `engine.approval.ApprovalService`, `SignedTokens`, `mcp.admin.AdminApi`.
 - **Tests:** `GovernanceEngineTest.mutateNeedsApprovalBoundToCallerToolAndExactArgumentsAndIsSingleUse`,
   `...separationOfDutiesHoldsAcrossDelegationAndDelegatedCallersCannotApprove`, `...newApprovalRequestsPerCallerAreBounded`,
@@ -728,6 +729,24 @@ Each entry has five parts:
 - **Limit:** the trusted client is believed; the user is not verified. Prefer a signed token for the
   user (`identity.type: jwt`) where the client can carry one. Own host only.
 
+
+
+## F44. Approvers for one source, and a project's approval queue
+
+- **Issue:** approver groups were gateway-wide, so any approver could decide any project's request,
+  and a portal could not ask for one project's pending approvals.
+- **Solution:** `access.approverGroupsBySource` names the groups that may see and decide requests for
+  one source. `GET /approvals/source/{source}` lists that source's pending requests for its approvers,
+  oldest first, with the exact action, the requester and the redacted evidence. Another source's
+  request answers like an unknown id. A source that nobody can approve for denies its write calls
+  instead of opening a request. Listings read up to 5,000 request records and return at most 500
+  pending ones, with `truncated: true` when more exist.
+- **Design:** `ApprovalService.mayDecide/configuredFor/pending`, `AdminApi`, `GatewayFactory`
+  (`access.approverGroupsBySource`, source ids checked at startup).
+- **Tests:** `SourceApproversTest`, `PortalApprovalsApiTest`.
+- **Limit:** the scope is the source id. Tool and prompt acceptance stay with the gateway-wide
+  `approverGroups`. There is still no UI: [APPROVALS-API.md](APPROVALS-API.md) is the contract a portal
+  calls.
 
 ## F45. Correlation id from the calling system
 

@@ -47,6 +47,7 @@ import java.util.concurrent.Callable;
  *
  * <pre>
  *   GET  /approvals                      pending requests (approvers)
+ *   GET  /approvals/source/{source}      pending requests for one source (its approvers)
  *   GET  /approvals/{id}                 one request (requester sees the token once approved)
  *   POST /approvals/{id}/approve         approver decision
  *   POST /approvals/{id}/deny            approver decision
@@ -202,7 +203,11 @@ public final class AdminApi {
     try {
       if (parts.length >= 1 && "approvals".equals(parts[0])) {
         if (parts.length == 1 && "GET".equals(req.method())) {
-          return McpHttpResponse.json(200, Map.of("pending", approvals.pending(caller)));
+          return pendingResponse(approvals.pending(caller, null));
+        }
+        if (parts.length == 3 && "GET".equals(req.method()) && "source".equals(parts[1])) {
+          // One project's queue, for a portal: only that source, only if the caller approves it.
+          return pendingResponse(approvals.pending(caller, parts[2]));
         }
         if (parts.length == 2 && "GET".equals(req.method())) {
           return McpHttpResponse.json(200, approvals.get(parts[1], caller));
@@ -347,6 +352,18 @@ public final class AdminApi {
       return McpHttpResponse.json(
           500, Map.of("error", "admin operation failed (" + e.getClass().getSimpleName() + ")"));
     }
+  }
+
+  /**
+   * {@code truncated} is present only when true, so existing readers of the list are unaffected.
+   */
+  private McpHttpResponse pendingResponse(ApprovalService.Pending page) {
+    Map<String, Object> body = new LinkedHashMap<>();
+    body.put("pending", page.requests());
+    if (page.truncated()) {
+      body.put("truncated", true);
+    }
+    return McpHttpResponse.json(200, body);
   }
 
   private McpHttpResponse releaseResult(CallerIdentity caller, String handle) {
