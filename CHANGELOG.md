@@ -17,6 +17,12 @@
 
 ## 2.0.0 (unreleased)
 
+- Claim-to-group rules map verified JWT claims to Aegis groups
+  (`host.identity.jwt.claimGroups`, #137). A `prefix` rule maps a string or list claim, a
+  `whenTrue` rule maps a boolean claim, and a `map` rule maps an exact value. The claim can be a
+  nested path such as `/act/sub`. The rules were exercised with locally signed tokens shaped like
+  an ASF sign-in result, not with a token issued by the ASF.
+
 - Source NOTICE now contains project attribution only; trademark guidance is in the README.
   All four shaded bundles assemble binary-specific LICENSE/NOTICE files without resource collisions,
   retain upstream and nested legal texts, and verify their legal content and dependency inventory

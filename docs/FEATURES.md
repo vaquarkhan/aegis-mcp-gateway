@@ -682,6 +682,31 @@ Each entry has five parts:
 - **Design:** `gateway.PolicyTestCommand`, `GovernanceEngine.explain` (shares `preflight` with `call`).
 - **Tests:** `PolicyTestCommandTest`, `GovernanceEngineTest.explainGivesTheDecisionACallMeetsWithoutJournalingStateOrBackend`.
 
+
+## F42. Claims to groups
+
+- **Issue:** some issuers describe a caller by facts, not by a group list. An ASF sign-in result
+  carries `uid`, `projects`, `pmcs`, `isMember` and `isChair`, and nothing mapped those to an Aegis
+  caller and groups.
+- **Solution:** `host.identity.jwt.claimGroups` adds groups from verified claims. A `prefix` rule maps
+  a string or list claim (`projects: [flink]` gives `project:flink`); a `whenTrue` rule maps a boolean
+  claim. Values must be plain names, and a mapped claim of the wrong type or with an odd value refuses
+  the token, so nothing unexpected becomes a group. `subjectClaim: uid` makes the uid the caller. A
+  `map` rule gives a group for an exact value and nothing for any other, for issuers that name a team
+  by an opaque id, and `claim` can be a path such as `/act/sub` for a nested value.
+- **Design:** `JwtVerifier.ClaimGroupRule`, `JwtVerifier.Settings.claimGroups`,
+  `OwnServerSecuritySettings.claimGroups`.
+- **Tests:** `AsfIdentityBridgeTest` (a locally signed token shaped like the documented ASF sign-in
+  result resolves to the committer, project and committee groups; a user outside a project gets no group for it; wrong shapes refuse the token; a
+  nested team id is mapped exactly and an unknown id grants nothing; the documented configuration is
+  parsed and applied at the perimeter).
+- **Limit:** own host with `identity.type: jwt` only. Aegis verifies a token; it does not call the ASF
+  OAuth service, which returns a JSON result and not a signed token. The issuer in front (for example
+  the model gateway) has to put those facts into a token Aegis can verify. In Knox, map groups in the
+  topology's identity-assertion provider. The ASF fields are an example of such facts. The rules were
+  exercised with locally signed tokens shaped like the ASF sign-in result, not with a token issued by
+  the ASF. Aegis is not an Apache project.
+
 ## Deviations from 0.1 conventions (for maintainer review)
 
 1. **AGENTS.md rule:** every MUTATE and DESTRUCTIVE tool must list `approvalToken` in `required[]`.
