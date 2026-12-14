@@ -1,0 +1,123 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Copyright 2026 Viquar Khan and the Aegis MCP Gateway contributors
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="730" viewBox="0 0 1400 730" role="img" aria-labelledby="title description">
+  <title id="title">Three request flows into Aegis</title>
+  <desc id="description">Three ways an MCP call reaches the Aegis governance engine. In flow 1 an MCP client connects to the Aegis own host. In flow 2 the client connects to an Apache Knox topology, and the Aegis Knox extension receives the Knox Subject. In flow 3 an agent calls a model gateway, for example a LiteLLM proxy like the one the LLMAO project runs, which forwards the tool call to the Aegis own host with the caller's identity and its request id. All three flows end in the same engine, which applies exposure, scope, policy, egress, approval, receipt and journal controls before any backend is called.</desc>
+  <defs>
+    <linearGradient id="head" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#061e35"/><stop offset="1" stop-color="#08726f"/></linearGradient>
+    <linearGradient id="core" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e1f6f1"/><stop offset="1" stop-color="#f8fffd"/></linearGradient>
+    <filter id="shadow" x="-15%" y="-15%" width="130%" height="140%"><feDropShadow dx="0" dy="6" stdDeviation="7" flood-color="#122c3a" flood-opacity=".14"/></filter>
+    <marker id="arrow" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto"><path d="M0,1 L11,6 L0,11 Z" fill="#27768a"/></marker>
+    <style>
+      text { font-family: "Segoe UI", Arial, sans-serif; }
+      .title { font-size: 33px; font-weight: 800; fill: #fff; }
+      .sub { font-size: 17px; fill: #d6f1ee; }
+      .eyebrow { font-size: 13px; font-weight: 800; letter-spacing: 1.4px; }
+      .label { font-size: 16px; font-weight: 750; fill: #123246; }
+      .body { font-size: 13px; fill: #496976; }
+      .tiny { font-size: 12px; font-weight: 700; fill: #52717b; }
+      .step { font-size: 13px; font-weight: 700; fill: #193b4b; }
+      .line { fill: none; stroke: #27768a; stroke-width: 3; marker-end: url(#arrow); }
+    </style>
+  </defs>
+
+  <rect width="1400" height="730" fill="#f5fafb"/>
+  <rect x="25" y="22" width="1350" height="104" rx="22" fill="url(#head)"/>
+  <text x="65" y="68" class="title">Three request flows, one governance decision</text>
+  <text x="65" y="100" class="sub">Own host, Apache Knox, or a model gateway in front of the own host. Every flow ends in the same engine.</text>
+
+  <!-- Arrows sit behind the cards. -->
+  <path d="M280 239 H710" class="line"/>
+  <path d="M1020 239 H1070" class="line"/>
+  <path d="M280 399 H340" class="line"/>
+  <path d="M650 399 H710" class="line"/>
+  <path d="M1020 399 H1070" class="line"/>
+  <path d="M280 559 H340" class="line"/>
+  <path d="M650 559 H710" class="line"/>
+  <path d="M1020 559 H1070" class="line"/>
+
+  <!-- Flow 1: own host -->
+  <text x="40" y="164" class="eyebrow" fill="#0a7593">FLOW 1: OWN HOST</text>
+  <g filter="url(#shadow)">
+    <rect x="40" y="176" width="240" height="126" rx="16" fill="#fff" stroke="#5da2bb" stroke-width="2"/>
+    <rect x="710" y="176" width="310" height="126" rx="16" fill="#fff" stroke="#5da2bb" stroke-width="2"/>
+  </g>
+  <text x="62" y="210" class="label">MCP client</text>
+  <text x="62" y="236" class="body">IDE, agent or service,</text>
+  <text x="62" y="256" class="body">with its own credential</text>
+  <text x="495" y="226" class="tiny" text-anchor="middle">direct: Streamable HTTP, or stdio on a desktop</text>
+  <text x="734" y="210" class="label">Aegis own host</text>
+  <text x="734" y="236" class="body">TLS, JWT, static token or SPIFFE,</text>
+  <text x="734" y="256" class="body">route groups, scopes, exact CORS</text>
+  <text x="734" y="282" class="tiny">aegis-gateway + aegis-mcp-security</text>
+
+  <!-- Flow 2: Apache Knox -->
+  <text x="40" y="324" class="eyebrow" fill="#6a4ca5">FLOW 2: APACHE KNOX</text>
+  <g filter="url(#shadow)">
+    <rect x="40" y="336" width="240" height="126" rx="16" fill="#fff" stroke="#826ab4" stroke-width="2"/>
+    <rect x="340" y="336" width="310" height="126" rx="16" fill="#fff" stroke="#826ab4" stroke-width="2"/>
+    <rect x="710" y="336" width="310" height="126" rx="16" fill="#fff" stroke="#826ab4" stroke-width="2"/>
+  </g>
+  <text x="62" y="370" class="label">MCP client</text>
+  <text x="62" y="396" class="body">IDE, agent or service,</text>
+  <text x="62" y="416" class="body">with a Knox credential</text>
+  <text x="364" y="370" class="label">Apache Knox topology</text>
+  <text x="364" y="396" class="body">TLS, authentication, identity</text>
+  <text x="364" y="416" class="body">assertion and route admission</text>
+  <text x="364" y="442" class="tiny">Apache Knox 3.0.0</text>
+  <text x="734" y="370" class="label">Aegis Knox extension</text>
+  <text x="734" y="396" class="body">the Knox Subject becomes</text>
+  <text x="734" y="416" class="body">the Aegis caller</text>
+  <text x="734" y="442" class="tiny">aegis-knox3-extension</text>
+
+  <!-- Flow 3: model gateway -->
+  <text x="40" y="484" class="eyebrow" fill="#9a5d00">FLOW 3: MODEL GATEWAY (FOR EXAMPLE A LITELLM PROXY)</text>
+  <g filter="url(#shadow)">
+    <rect x="40" y="496" width="240" height="126" rx="16" fill="#fff" stroke="#d3a244" stroke-width="2"/>
+    <rect x="340" y="496" width="310" height="126" rx="16" fill="#fffaf0" stroke="#d3a244" stroke-width="2"/>
+    <rect x="710" y="496" width="310" height="126" rx="16" fill="#fff" stroke="#d3a244" stroke-width="2"/>
+  </g>
+  <text x="62" y="530" class="label">Agent</text>
+  <text x="62" y="556" class="body">calls a model and tools</text>
+  <text x="62" y="576" class="body">with one project key</text>
+  <text x="364" y="530" class="label">Model gateway</text>
+  <text x="364" y="556" class="body">for example a LiteLLM proxy:</text>
+  <text x="364" y="576" class="body">keys, budgets, models, prompt log</text>
+  <text x="364" y="602" class="tiny">registers Aegis as one MCP server</text>
+  <text x="734" y="530" class="label">Aegis own host</text>
+  <text x="734" y="556" class="body">takes the caller from the gateway:</text>
+  <text x="734" y="576" class="body">a signed token or asserted headers</text>
+  <text x="734" y="602" class="tiny">journals the gateway's request id</text>
+
+  <!-- The shared engine -->
+  <g filter="url(#shadow)"><rect x="1070" y="176" width="290" height="446" rx="22" fill="url(#core)" stroke="#48a392" stroke-width="2"/></g>
+  <text x="1096" y="216" style="font-size:20px;font-weight:800;fill:#123246">One Aegis decision</text>
+  <text x="1096" y="240" class="body">the same engine in every flow</text>
+  <g>
+    <rect x="1096" y="262" width="238" height="40" rx="10" fill="#fff" stroke="#9ed0c4"/><text x="1114" y="287" class="step">exposure and input</text>
+    <rect x="1096" y="312" width="238" height="40" rx="10" fill="#fff" stroke="#9ed0c4"/><text x="1114" y="337" class="step">typed scope and policy</text>
+    <rect x="1096" y="362" width="238" height="40" rx="10" fill="#fff" stroke="#9ed0c4"/><text x="1114" y="387" class="step">egress, limits, screening</text>
+    <rect x="1096" y="412" width="238" height="40" rx="10" fill="#fff" stroke="#9ed0c4"/><text x="1114" y="437" class="step">approval and dry-run receipt</text>
+    <rect x="1096" y="462" width="238" height="40" rx="10" fill="#fff" stroke="#9ed0c4"/><text x="1114" y="487" class="step">journal intent, then execute</text>
+  </g>
+  <rect x="1096" y="524" width="238" height="74" rx="12" fill="#0b5d62"/>
+  <text x="1215" y="553" style="font-size:16px;font-weight:750;fill:#fff" text-anchor="middle">Backends</text>
+  <text x="1215" y="577" style="font-size:12px;font-weight:700;fill:#cdebe6" text-anchor="middle">MCP servers, REST APIs, typed plugins</text>
+
+  <text x="700" y="668" style="font-size:15px;font-weight:750;fill:#176b61" text-anchor="middle">Flows 1 and 2 are hosts. Flow 3 is a caller in front of the own host: the model gateway keeps models, keys and budgets, and Aegis decides the action.</text>
+  <text x="700" y="696" class="tiny" text-anchor="middle">Flow 3 was run once, with LiteLLM 1.105.0 and LLMAO's hooks on a local Apache Flink 1.20.1 MiniCluster. It has not been run behind Knox.</text>
+</svg>

@@ -1,0 +1,279 @@
+<!--
+  Copyright 2026 Viquar Khan and the Aegis MCP Gateway contributors
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+-->
+# Responsible AI integration
+
+How an agent that reaches models through a model gateway (LLMAO, built on LiteLLM) reaches governed
+tools through Aegis. The model gateway decides which model an agent may call. Aegis decides which
+action a tool call may take, for whom, and with whose approval. Aegis does not become a model
+gateway and does not grow a user interface.
+
+Aegis is not an Apache project. This page is the author's own work and is not a position of the
+Apache Software Foundation, the LLMAO project or any Apache project.
+
+```text
+committer -> agent client -> model gateway (LiteLLM) -> Aegis -> the project's MCP server or REST API
+                                   |                      |
+                              prompt log            audit journal, span
+                                   +---- one request id ---+
+```
+
+This is the third of the three request flows into Aegis. The other two are an MCP client that
+connects to the own host, and a client that comes through an Apache Knox topology. Here the model
+gateway is a caller in front of the own host:
+
+![Three request flows into Aegis: own host, Apache Knox, and a model gateway in front of the own host](assets/aegis-three-flows.svg)
+
+## 1. What ships and how it was checked
+
+| Piece | What Aegis does | Checked by |
+| --- | --- | --- |
+| ASF identity bridge | Maps `uid`, `projects`, `pmcs`, `isMember`, `isChair` in a verified token to a caller and groups (F42) | `AsfIdentityBridgeTest` |
+| Registration in LiteLLM | A recipe and a conformance test for forwarded headers. The reference version is `litellm[proxy]==1.105.0` | [`conformance.py`](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/adopters/integrations/litellm/conformance.py), run against the real proxy |
+| Caller identity from the agent | A named, authenticated client states which user a call is for (F43) | `IdentityAssertionTest`, `ResponsibleAiIntegrationTest` |
+| One request id | The model gateway's request id is on the audit record and the span (F45) | `CorrelationIdTest`, `CorrelationHeaderTest`, `ResponsibleAiIntegrationTest` |
+| Workload profile | Issue triage against the GitHub Issues API, 10 typed tools | `IssueTriageProfileTest` |
+| Approvals in a portal | One project's queue, and that project's committee as its approvers (F44) | `SourceApproversTest`, `PortalApprovalsApiTest`, `ResponsibleAiIntegrationTest` |
+
+What has not been run: LLMAO's portal, a real ASF-issued token, RAI Governor as the client, and any
+of this behind Knox. Section 8 lists the open points.
+
+## 2. ASF identity bridge
+
+The ASF sign-in service describes a committer with these fields (its documented result):
+
+```json
+{"uid": "janedoe", "isMember": false, "isChair": true,
+ "pmcs": ["httpd", "openoffice", "zeppelin"],
+ "projects": ["accumulo", "httpd", "ignite", "openoffice", "zeppelin"]}
+```
+
+That result is JSON from a one-time code exchange. It is not a signed token, and Aegis does not call
+the sign-in service. Something in front has to sign the user in and issue a token that carries these
+fields: the model gateway, or an OIDC bridge. Aegis then verifies that token like any other JWT and
+maps the fields to groups.
+
+```yaml
+host:
+  identity:
+    type: jwt
+    jwt:
+      issuer: https://llmao.apache.example          # whoever signs the token
+      audience: https://aegis.apache.example/mcp    # this gateway, and only this gateway
+      jwksUri: https://llmao.apache.example/.well-known/jwks.json
+      subjectClaim: uid                             # the committer id is the caller
+      claimGroups:
+        - {claim: projects, prefix: "project:"}     # committer of flink  -> project:flink
+        - {claim: pmcs, prefix: "pmc:"}             # PMC member of flink -> pmc:flink
+        - {claim: isMember, whenTrue: asf-members}
+        - {claim: isChair, whenTrue: asf-chairs}
+
+access:
+  writeGroups: ["project:flink"]                    # committers may ask for writes
+  approverGroupsBySource:
+    flink: ["pmc:flink"]                            # the PMC approves, and only for flink
+
+policy:
+  rules:
+    - {id: flink-read, groups: ["project:flink"], classes: [READ], tools: ["flink_*"]}
+    - {id: flink-write, groups: ["project:flink"], classes: [MUTATE, DESTRUCTIVE], resources: ["flink:job:*"]}
+```
+
+With this, `janedoe` above is the caller `janedoe` in groups `project:httpd`, `pmc:httpd`,
+`asf-chairs` and so on. She is not in `project:flink`, so the Flink rules do not match her, and she is
+not in `pmc:flink`, so she cannot see or decide a Flink approval.
+
+Rules worth knowing:
+
+- A committer who is on a project and also on its PMC is in both groups. Separation of duties still
+  holds: nobody approves a request they made, whatever groups they are in.
+- A token whose `projects` or `pmcs` holds something that is not a plain name is refused. Nothing odd
+  becomes a group. See [Claims to groups](CONFIGURATION.md#claims-to-groups).
+- The caller's token is never sent to a backend. Backends get the gateway's service credential, or a
+  token from RFC 8693 token exchange when that is configured.
+
+## 3. Registering Aegis in LiteLLM
+
+The recipe, the two configuration files and the conformance test are in
+[`adopters/integrations/litellm`](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/adopters/integrations/litellm/README.md).
+The reference version is `litellm[proxy]==1.105.0`, the version LLMAO pins. The recipe is bound to
+that version. In short:
+
+- LiteLLM registers Aegis as one MCP server over Streamable HTTP with one bearer token.
+- LiteLLM negotiates MCP `2025-11-25` with Aegis and opens a new session for each operation.
+- A denial comes back as a normal tool result with `isError: true` and the stable deny code in its
+  text, so the LiteLLM client can read it.
+- LiteLLM forwards the request headers listed in `extra_headers`. Three of them matter here: the
+  asserted user, the asserted groups and the request id.
+
+## 4. Caller identity from the agent
+
+If every call arrives under the model gateway's one token, Aegis sees one caller. There are two ways
+to tell it who the call is for.
+
+| Way | What Aegis trusts | Use it when |
+| --- | --- | --- |
+| A signed token for the user (`identity.type: jwt`, section 2) | The issuer's signature | The client can obtain and present a token for each user |
+| Asserted by a trusted client (`identity.assertion`) | The named client | The client holds one credential and can only say who the user is |
+
+The recipe in section 3 uses the second way. LiteLLM holds one Aegis token and forwards the user and
+groups that its client sent. Aegis believes those headers only when they come from that named
+client.
+
+The second way, for a client called `agent-runtime`:
+
+```yaml
+host:
+  identity:
+    type: static
+    static:
+      tokens:
+        - {tokenEnv: AGENT_RUNTIME_TOKEN, actor: agent-runtime, groups: []}
+    assertion:
+      trustedActors: [agent-runtime]
+      userHeader: X-Aegis-User
+      groupsHeader: X-Aegis-Groups
+      allowedGroups: ["project:*", "pmc:*"]
+```
+
+The client then sends, with its own token:
+
+```http
+POST /mcp
+Authorization: Bearer <agent-runtime token>
+X-Aegis-User: janedoe
+X-Aegis-Groups: project:httpd,pmc:httpd
+```
+
+What Aegis guarantees about such a call:
+
+- It is governed as `janedoe`, and recorded as "agent-runtime acting for janedoe". Two users on the
+  same client connection get their own decisions, rate limits and approval requests.
+- `janedoe` gets only groups that match `allowedGroups`. A group outside them refuses the request.
+- An assertion header from any other caller refuses the request. It is never ignored.
+- The identity is delegated, so it cannot approve anything. `janedoe` cannot approve her own request
+  through the client, and the client cannot approve for a PMC member either.
+
+What it does not guarantee: that `janedoe` is really the person at the other end. The client is
+believed. Details are in
+[Identity asserted by a trusted client](CONFIGURATION.md#identity-asserted-by-a-trusted-client).
+
+## 5. One request id
+
+Set the header the model gateway uses for its request id:
+
+```yaml
+server:
+  correlationHeader: X-Request-Id
+```
+
+Aegis then writes that id to every audit record of the request as `correlationId`, returns it in the
+decision block, and exports it on the span as `aegis.correlation_id`. To find the action a prompt led
+to, search the journal for the prompt log's request id.
+
+If the id is a UUID and the request carries no W3C `traceparent`, Aegis also uses it as the trace id,
+so the trace view and the journal agree without extra work. A `traceparent` always wins. See
+[Correlation id](CONFIGURATION.md#correlation-id).
+
+## 6. Approvals in a portal
+
+A portal shows a project's pending approvals and lets its PMC members decide them. The routes,
+schemas and error texts are in [APPROVALS-API.md](APPROVALS-API.md). This section is the order of
+work for a portal team.
+
+**1. Give each project its own approvers.** One line per source, as in section 2:
+`access.approverGroupsBySource: {flink: ["pmc:flink"]}`.
+
+**2. Call the API as the person, not as the portal.** A decision needs the approver's own verified
+credential. A portal that authenticates as itself and only asserts who the approver is will be
+refused with `approvals must be made by a non-delegated identity`. Pass the PMC member's token
+through.
+
+**3. List the project's queue.**
+
+```http
+GET /aegis/v1/approvals/source/flink
+Authorization: Bearer <the PMC member's token>
+```
+
+The answer is `{"pending": [...]}`, oldest first. Each entry has what a person needs to decide:
+
+| Show | Field |
+| --- | --- |
+| What would run | `tool`, `toolClass`, `resources`, `evidence.arguments` |
+| What it would do, if the requester ran a dry run | `evidence.preview` |
+| Who asked | `effectiveSubject`, and `actor` when a client acted for them |
+| How long is left | `expiresAt` |
+
+**4. Approve or decline.**
+
+```http
+POST /aegis/v1/approvals/apr_3f.../approve      (or /deny)
+Authorization: Bearer <the PMC member's token>
+```
+
+A 200 answer has the new `status`. It never has a token. Map the other answers with the table in
+[APPROVALS-API.md](APPROVALS-API.md#3-error-to-screen-message).
+
+**5. Nothing else is needed from the portal.** The requester collects the token with
+`GET /approvals/{id}` and repeats the same call. The portal cannot run the action and should not
+try to hand the token over.
+
+Things that go wrong in practice:
+
+- **A 403 for the requester.** The person who asked is on the PMC and tries to approve their own
+  request. Show the message and move on; another member has to decide.
+- **A 404 on a request that is in someone else's list.** The viewer is on another project's PMC.
+  The API does not say whether the id exists.
+- **A 409.** Two members clicked at the same time. Refresh the list.
+- **A long queue.** A list holds at most 500 requests. When more are pending the answer also has
+  `truncated: true`; decide some and list again.
+- **Browser calls.** A page that calls the API from the browser needs its origin in
+  `server.allowedOrigins`, and in `host.cors.allowedOrigins` for preflight.
+
+## 7. Workload profile: issue triage
+
+The first Responsible AI workload profile governs an agent that reads, labels, comments on and closes
+issues through the GitHub Issues API. It has five read tools, four write tools that need an approval,
+and one destructive tool (delete a comment) that also needs a dry run. Every tool is tied to the
+resource `github:repo:<owner>/<repo>`, so policy limits the agent to the repositories you name.
+
+The profile and its guide are in
+[`adopters/configurations/adapters/issue-triage`](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/adopters/configurations/adapters/issue-triage/README.md).
+It is contract-tested. No retained run against GitHub with write access exists yet. Security scans
+and CI/CD review are not written.
+
+## 8. Open points
+
+- **The portal's token.** The ASF sign-in result is JSON, not a signed token. For approvers to reach
+  the admin API, the portal has to sign a short token for Aegis or call the admin API for the person.
+- **Control values through LiteLLM.** LiteLLM 1.105.0 drops a client's `_meta` keys other than
+  `traceparent`. The dry-run switch and receipt therefore travel as the `dryRun` and `dryRunReceipt`
+  arguments, which Aegis accepts and removes before the backend sees them. A client should take
+  these out of the tool schema it shows the model and set them itself, or the gateway can stop
+  advertising them (`approval.advertiseControlArguments: false`).
+- **Fetching the approval token through LiteLLM.** A client that only talks to LiteLLM cannot
+  collect the token from the admin API. Without another path, the client needs its own route to
+  `GET /approvals/{id}`.
+- **Header assertion through LiteLLM is as strong as LiteLLM's own client check.** `extra_headers`
+  copies what the LiteLLM client sent. With header assertion, Aegis believes what the client sent,
+  so whoever holds a LiteLLM key can name any user. Prefer a signed token for the user
+  (`identity.type: jwt`) where the client can carry one.
+- **A signed assertion.** For clients other than LiteLLM, a per-request token signed by the client
+  would let Aegis verify the user and not only believe the client. It is on the
+  [roadmap](ROADMAP.md).
+- **Knox.** Claim mapping and identity assertion are own-host features. Behind Knox, identity and
+  groups come from the topology. The correlation id and source approvers live in the shared handler
+  and engine, and have not been run behind Knox.
