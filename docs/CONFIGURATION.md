@@ -109,6 +109,7 @@ It is an identifier and no control reads it. Headers that carry credentials or p
 | `approval.promoteOnRetry` | `false` | When the same caller repeats the same call after its request was approved, use the stored approval token without the caller presenting it. See [Approval without carrying a token](#approval-without-carrying-a-token) |
 | `approval.notify.url` / `keyEnv` / `timeoutMs` | - / - / 2000 | Off unless `url` is set. Posts a signed event when a request opens and when it is decided. See [Telling the approvers](#telling-the-approvers) |
 | `vrp.enabled` / `vrp.ttlSeconds` | `true` / 900 | DESTRUCTIVE needs a dry-run receipt |
+| `vrp.previewOnHold` | `false` | The gateway runs the dry run of a held DESTRUCTIVE call itself, shows the preview to the approvers and keeps the receipt for the repeated call. See [Preview on hold](#preview-on-hold) |
 
 
 ### Approvers for one source
@@ -183,6 +184,40 @@ approval:
 
 Leave it off when requesters can reach the admin API. With it on, the first repeat of the approved
 call by that caller runs, whoever on the caller's side triggers it.
+
+### Preview on hold
+
+A DESTRUCTIVE call needs an approval and a dry-run receipt. Normally the client makes the dry run
+itself. A client that knows nothing about Aegis cannot, so the call could never complete. With
+
+```yaml
+approval:
+  promoteOnRetry: true
+  advertiseControlArguments: false
+vrp:
+  previewOnHold: true
+```
+
+the client's part is: call, be told the call is held, call again after the approval.
+
+- When a DESTRUCTIVE call is held and the client sent no receipt, the gateway runs the dry run for
+  it. The preview is a governed call of its own: every control runs, it is charged to the caller's
+  rate limit, and it is journaled as a dry run marked `previewOnHold: true`.
+- The redacted preview is shown to the approvers with the request. The receipt is kept with the
+  request and is never shown to anyone, the requester included.
+- A request that already has a usable preview keeps it: repeating a held call does not run another.
+- When the approved call is repeated, the gateway applies the kept receipt. The journal record of
+  that call carries `receiptOrigin: gateway`, so a reader knows the approvers saw the preview and
+  the requester did not have to.
+- A preview that fails is reported in the denial (`previewError`), the request opens without one,
+  and no approval can run the call: an approval given without a preview is set aside when the call
+  is repeated, and the call asks again. The same happens when the kept receipt has expired
+  (`vrp.ttlSeconds`). The gateway never runs a fresh preview that no approver saw and then executes.
+- A receipt the client presents itself still works, and wins.
+- Needs `vrp.enabled`. It changes nothing for MUTATE calls, which need no receipt.
+
+With promote on retry on, the text of the denial ends "repeat the same call once it is approved",
+which is what a model reading it should do.
 
 ### Telling the approvers
 

@@ -253,6 +253,7 @@
           <tr><td>approval.requestTtlSeconds / tokenTtlSeconds</td><td>1800 / 600</td><td>Lifetimes of a request and an approval token.</td></tr>
           <tr><td>approval.advertiseControlArguments</td><td>true</td><td>Show the control arguments on write tools.</td></tr>
           <tr><td>vrp.enabled / ttlSeconds</td><td>true / 900</td><td>Dry-run receipts for DESTRUCTIVE calls and their lifetime.</td></tr>
+          <tr><td>vrp.previewOnHold</td><td>false</td><td>The gateway runs the dry run of a held DESTRUCTIVE call, shows the preview to the approvers and keeps the receipt. Needs <code>vrp.enabled</code>.</td></tr>
           <tr><td>state.type</td><td>memory</td><td><code>memory</code>, or a provider such as <code>derby-local</code> or <code>postgres</code>.</td></tr>
           <tr><td>state.maxEntries</td><td>1000000</td><td>Bound for the memory store.</td></tr>
           <tr><td>state.settings</td><td>{}</td><td>Provider settings; must be empty for memory.</td></tr>

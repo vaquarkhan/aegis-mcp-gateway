@@ -39,6 +39,11 @@
   when it is decided. The event names the request and holds no argument map, preview, token or
   receipt. Delivery is best effort and never changes a call or a decision. Results are counted in
   `aegis_approval_notifications_total`.
+- `vrp.previewOnHold` (off by default, #146) lets a client that sends no control value complete a
+  DESTRUCTIVE call: the gateway runs the dry run when the call is held, shows the preview to the
+  approvers, and keeps the receipt for the repeated call (`receiptOrigin: gateway`). Startup fails
+  if the switch is on and `vrp.enabled` is false. With the switch off, a DESTRUCTIVE call still
+  needs the client's own receipt. MUTATE is unchanged.
 
 - Claim-to-group rules map verified JWT claims to Aegis groups
   (`host.identity.jwt.claimGroups`, #137). A `prefix` rule maps a string or list claim, a

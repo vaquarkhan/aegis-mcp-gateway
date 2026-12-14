@@ -271,6 +271,11 @@ public final class GatewayFactory {
     ConfigNode vrpNode = root.child("vrp");
     boolean vrpEnabled = vrpNode.bool("enabled", true);
     long vrpTtl = vrpNode.integer("ttlSeconds", 900);
+    // Off by default: the gateway runs the dry run of a held DESTRUCTIVE call itself.
+    boolean previewOnHold = vrpNode.bool("previewOnHold", false);
+    if (previewOnHold && !vrpEnabled) {
+      throw vrpNode.error("previewOnHold", "has no effect with vrp.enabled: false");
+    }
 
     // ---- signed server catalog (optional, read once here, before any source is constructed, so a
     // server that is not ACTIVE is never started, never discovered and never joins the egress list)
@@ -1216,6 +1221,7 @@ public final class GatewayFactory {
             breakers,
             ctx.clock(),
             checkArgumentUrls);
+    engine.previewOnHold(previewOnHold);
     if (handleRetention > 0) {
       // P-8: optional AES-256 key (read early, above) so retained bodies are encrypted at rest.
       engine.enableResultHandles(

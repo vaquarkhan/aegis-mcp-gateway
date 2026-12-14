@@ -102,6 +102,12 @@ public final class ApprovalService {
   /** Most request records one listing reads from the state store. */
   static final int SCAN_LIMIT = 5000;
 
+  /**
+   * How much longer a decided marker lives than the request. A decision that passed the expiry
+   * check just before the request expired must still find the earlier decision's marker.
+   */
+  static final Duration MARKER_MARGIN = Duration.ofMinutes(5);
+
   private final SignedTokens tokens;
   private final StateStore store;
   private final Set<String> approverGroups;
@@ -371,7 +377,9 @@ public final class ApprovalService {
         if (Status.PENDING.name().equals(r.get("status"))
             && evidence != null
             && evidence.containsKey("preview")
-            && !(r.get("evidence") instanceof Map<?, ?> ev && ev.containsKey("preview"))) {
+            && !(r.get("evidence") instanceof Map<?, ?> ev && ev.containsKey("preview"))
+            // Not while a decision is being made: writing the record read above would undo it.
+            && store.get(DECIDED + r.get("id")).isEmpty()) {
           Map<String, Object> merged = new LinkedHashMap<>(r);
           Map<String, Object> ev = new LinkedHashMap<>();
           if (r.get("evidence") instanceof Map<?, ?> old) {
@@ -481,7 +489,9 @@ public final class ApprovalService {
       throw new ApprovalException(410, "approval request has expired");
     }
     String verdict = approve ? Status.APPROVED.name() : Status.DENIED.name();
-    if (!store.putIfAbsent(DECIDED + id, verdict, reqExp)) {
+    // Markers outlive the request, so a decision that passed the expiry check above cannot
+    // replace an earlier one as the request expires.
+    if (!store.putIfAbsent(DECIDED + id, verdict, reqExp.plus(MARKER_MARGIN))) {
       throw new ApprovalException(409, "approval request was already decided");
     }
     // The decision is journaled before it takes effect: no token exists yet, so undoing the
@@ -499,7 +509,8 @@ public final class ApprovalService {
             503, "the audit journal could not record this decision, so it was not made");
       }
     }
-    Map<String, Object> updated = new LinkedHashMap<>(r);
+    // The request may have gained a preview or a receipt since it was read above.
+    Map<String, Object> updated = new LinkedHashMap<>(load(id).orElse(r));
     updated.put("decidedBy", approver.actor());
     updated.put("decidedAt", now.toString());
     if (approve) {
@@ -519,13 +530,26 @@ public final class ApprovalService {
     } else {
       updated.put("status", Status.DENIED.name());
     }
-    store.put(
-        REQ + id,
-        Json.write(updated),
-        reqExp.isAfter(now.plus(tokenTtl)) ? reqExp : now.plus(tokenTtl));
+    putDecided(id, updated, reqExp.isAfter(now.plus(tokenTtl)) ? reqExp : now.plus(tokenTtl));
     tell(ApprovalNotifier.DECIDED, updated);
     return publicView(
         updated, false); // the token is fetched by the requester, never handed to the approver
+  }
+
+  /**
+   * Stores a decided request and makes sure the decision stays stored. A preview or a kept receipt
+   * that the requester's call was writing at the same moment replaces the whole record, and would
+   * leave a decided request looking pending with nobody able to decide it again. The record is read
+   * back and written once more when that happened. Without a compare-and-set in the state store
+   * this narrows the interleaving; it cannot exclude it.
+   */
+  private void putDecided(String id, Map<String, Object> decided, Instant expiresAt) {
+    String json = Json.write(decided);
+    store.put(REQ + id, json, expiresAt);
+    Optional<Map<String, Object>> stored = load(id);
+    if (stored.isPresent() && !decided.get("status").equals(stored.get().get("status"))) {
+      store.put(REQ + id, json, expiresAt);
+    }
   }
 
   /** Requester or approver view of one request; the token is shown only to the requester. */
@@ -683,10 +707,101 @@ public final class ApprovalService {
   private static Map<String, Object> publicView(Map<String, Object> r, boolean includeToken) {
     Map<String, Object> v = new LinkedHashMap<>(r);
     v.remove("caller");
+    // Kept by the gateway for the repeated call; never shown, not even to the requester.
+    v.remove("receipt");
     if (!includeToken) {
       v.remove("token");
     }
     return v;
+  }
+
+  /**
+   * The dry-run receipt the gateway kept with this caller's open request for exactly this action
+   * (see {@link #attachReceipt}), if any. The caller of this method must still verify it.
+   */
+  public Optional<String> storedReceipt(CallerIdentity caller, String binding) {
+    Optional<String> id = store.get(OPEN + openId(caller, binding));
+    if (id.isEmpty()) {
+      return Optional.empty();
+    }
+    Optional<Map<String, Object>> rec = load(id.get());
+    if (rec.isEmpty()
+        || !caller.principalKey().equals(rec.get().get("caller"))
+        || !(rec.get().get("receipt") instanceof String receipt)) {
+      return Optional.empty();
+    }
+    // A declined request no longer stands for the call, so its preview does not either: the next
+    // request gets a preview of its own.
+    Object status = rec.get().get("status");
+    if (!Status.PENDING.name().equals(status) && !Status.APPROVED.name().equals(status)) {
+      return Optional.empty();
+    }
+    return Optional.of(receipt);
+  }
+
+  /**
+   * The kept receipt for running a call with {@code token}: present only when this caller's open
+   * request for exactly this action is approved and {@code token} is the token that approval
+   * issued. A token from an earlier request therefore never runs the call on the preview of a later
+   * request, which no approver has decided on. The caller of this method must still verify the
+   * receipt.
+   */
+  public Optional<String> approvedReceipt(CallerIdentity caller, String binding, String token) {
+    if (token == null) {
+      return Optional.empty();
+    }
+    Optional<String> id = store.get(OPEN + openId(caller, binding));
+    if (id.isEmpty()) {
+      return Optional.empty();
+    }
+    Optional<Map<String, Object>> rec = load(id.get());
+    if (rec.isEmpty()
+        || !Status.APPROVED.name().equals(rec.get().get("status"))
+        || !caller.principalKey().equals(rec.get().get("caller"))
+        || !(rec.get().get("token") instanceof String issued)
+        || !Digests.constantTimeEquals(issued, token)
+        || !(rec.get().get("receipt") instanceof String receipt)) {
+      return Optional.empty();
+    }
+    return Optional.of(receipt);
+  }
+
+  /**
+   * Keeps a dry-run receipt the gateway produced itself with this caller's pending request for
+   * exactly this action, so that the repeated call does not have to present it. A request that is
+   * no longer pending is left alone: a preview made after the decision is one no approver saw.
+   *
+   * @return true when the receipt was stored
+   */
+  public boolean attachReceipt(CallerIdentity caller, String binding, String receipt) {
+    Optional<String> id = store.get(OPEN + openId(caller, binding));
+    if (id.isEmpty() || receipt == null) {
+      return false;
+    }
+    Optional<Map<String, Object>> rec = load(id.get());
+    if (rec.isEmpty()
+        || !Status.PENDING.name().equals(rec.get().get("status"))
+        || !caller.principalKey().equals(rec.get().get("caller"))) {
+      return false;
+    }
+    if (store.get(DECIDED + id.get()).isPresent()) {
+      // A decision is being made: writing the record read above would put it back to pending.
+      return false;
+    }
+    Map<String, Object> updated = new LinkedHashMap<>(rec.get());
+    updated.put("receipt", receipt);
+    updated.put("receiptOrigin", "gateway");
+    store.put(
+        REQ + id.get(), Json.write(updated), Instant.parse((String) updated.get("expiresAt")));
+    return true;
+  }
+
+  /**
+   * Stops this caller's open request from standing for the action any longer, so that the next
+   * identical call opens a new request. The request itself is not changed.
+   */
+  public void abandon(CallerIdentity caller, String binding) {
+    store.take(OPEN + openId(caller, binding));
   }
 
   /**

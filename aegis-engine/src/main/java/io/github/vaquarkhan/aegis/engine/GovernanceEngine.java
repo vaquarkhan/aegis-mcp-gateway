@@ -147,6 +147,21 @@ public final class GovernanceEngine implements AutoCloseable {
 
   private volatile ResultHandleStore resultHandles;
 
+  private volatile boolean previewOnHold;
+
+  /**
+   * Turns preview on hold on or off (off by default). Set once by the host, before any call.
+   *
+   * <p>With it on, a DESTRUCTIVE call that is held for approval gets its dry run from the gateway:
+   * the preview is run through the whole chain like a client's dry run, shown to the approver with
+   * the request, and its receipt is kept with the request. The repeated call then needs no receipt
+   * from the client. A client that knows nothing about dry runs can therefore complete a
+   * destructive call: call, held, call again.
+   */
+  public void previewOnHold(boolean on) {
+    this.previewOnHold = on;
+  }
+
   /**
    * Enables take-once retention of redacted HANDLE_ONLY results
    * (completeControl.handleRetentionSeconds).
@@ -511,6 +526,11 @@ public final class GovernanceEngine implements AutoCloseable {
     // controls on purpose, so a human is never asked to approve a call that egress, rate,
     // breaker, screening or a hook would reject anyway. Step number stays 4 (0.1 audit format).
     ApprovalService.Check approval = null;
+    String approvalToken = null;
+    boolean vrpApplies = settings.vrpEnabled() && tool.toolClass() == ToolClass.DESTRUCTIVE;
+    // Preview on hold applies when the client brought no receipt of its own.
+    boolean gatewayPreview =
+        previewOnHold && vrpApplies && vrp.configured() && tokens.dryRunReceipt() == null;
     if (!tokens.dryRun() && settings.approvalRequiredFor().contains(tool.toolClass())) {
       String presented = tokens.approvalToken();
       if (presented == null) {
@@ -519,49 +539,21 @@ public final class GovernanceEngine implements AutoCloseable {
         // or the tool definition changed) is ignored, and the call asks for approval again.
         String stored = approvals.approvedToken(caller, t.binding).orElse(null);
         if (stored != null && approvals.verify(caller, action, t.binding, stored).ok()) {
-          presented = stored;
-          t.approvalPromoted = true;
+          if (gatewayPreview && !keptReceiptValid(caller, action, t.binding)) {
+            // The approval was given on a preview that can no longer back the call (it expired,
+            // or none was produced). The gateway does not run a new preview that no approver saw:
+            // the approval is set aside and the call asks again.
+            approvals.abandon(caller, t.binding);
+          } else {
+            presented = stored;
+            t.approvalPromoted = true;
+          }
         }
       }
       if (presented == null) {
-        if (!approvals.configuredFor(tool.sourceId())) {
-          return deny(
-              t,
-              Decision.deny(
-                  DenyCodes.APPROVAL_REQUIRED,
-                  DenyCodes.STEP_APPROVAL,
-                  "approval is required but not configured on this gateway"));
-        }
-        Map<String, Object> req;
-        try {
-          req =
-              approvals.request(
-                  caller,
-                  action,
-                  t.binding,
-                  approverEvidence(args, call.roundTrip(), null),
-                  requestContext(t));
-        } catch (ApprovalService.ApprovalException e) {
-          return deny(
-              t,
-              Decision.deny(DenyCodes.APPROVAL_REQUIRED, DenyCodes.STEP_APPROVAL, e.getMessage()));
-        }
-        t.approvalRequestId = String.valueOf(req.get("id"));
-        Map<String, Object> details = new LinkedHashMap<>();
-        details.put("approvalRequestId", req.get("id"));
-        details.put("argsDigest", action.argsDigest());
-        if (approvals.promotesOnRetry()) {
-          // Nothing but the approval is missing: repeating this exact call completes it.
-          details.put("repeatToComplete", true);
-        }
-        return deny(
-            t,
-            Decision.deny(
-                DenyCodes.APPROVAL_REQUIRED,
-                DenyCodes.STEP_APPROVAL,
-                "this " + tool.toolClass() + " call needs a per-call approval",
-                details));
+        return holdForApproval(t, vrpApplies, gatewayPreview);
       }
+      approvalToken = presented;
       approval = approvals.verify(caller, action, t.binding, presented);
       if (!approval.ok()) {
         return deny(
@@ -573,7 +565,6 @@ public final class GovernanceEngine implements AutoCloseable {
 
     // ---- step 9: VRP (verify only)
     VrpService.Check receipt = null;
-    boolean vrpApplies = settings.vrpEnabled() && tool.toolClass() == ToolClass.DESTRUCTIVE;
     if (vrpApplies) {
       if (!vrp.configured()) {
         return deny(
@@ -582,7 +573,18 @@ public final class GovernanceEngine implements AutoCloseable {
                 DenyCodes.VRP_FAILED, DenyCodes.STEP_VRP, "VRP is required but not configured"));
       }
       if (!tokens.dryRun()) {
-        receipt = vrp.verify(caller, action, t.binding, tokens.dryRunReceipt());
+        String presentedReceipt = tokens.dryRunReceipt();
+        if (presentedReceipt == null && previewOnHold) {
+          // The receipt of the preview the gateway ran when it held this call. It is used only
+          // with the approval of the request that holds it: a token from an earlier request must
+          // not run the call on a preview that its approvers never saw.
+          String kept = approvals.approvedReceipt(caller, t.binding, approvalToken).orElse(null);
+          if (kept != null) {
+            presentedReceipt = kept;
+            t.receiptOrigin = "gateway";
+          }
+        }
+        receipt = vrp.verify(caller, action, t.binding, presentedReceipt);
         if (!receipt.ok()) {
           return deny(t, Decision.deny(DenyCodes.VRP_FAILED, DenyCodes.STEP_VRP, receipt.reason()));
         }
@@ -782,8 +784,134 @@ public final class GovernanceEngine implements AutoCloseable {
     return new CallOutcome(t.requestId, Decision.allow(), guarded.result(), t.governance);
   }
 
+  /**
+   * Holds a call that every automated control allows and that no approval covers: opens the
+   * approval request (or returns the one already open) and denies with {@code APPROVAL_REQUIRED}.
+   * With preview on hold it first runs the preview the approvers will see.
+   */
+  private CallOutcome holdForApproval(Trace t, boolean vrpApplies, boolean gatewayPreview) {
+    GovernedTool tool = t.tool;
+    CallerIdentity caller = t.caller;
+    Action action = t.action;
+    if (!approvals.configuredFor(tool.sourceId())) {
+      return deny(
+          t,
+          Decision.deny(
+              DenyCodes.APPROVAL_REQUIRED,
+              DenyCodes.STEP_APPROVAL,
+              "approval is required but not configured on this gateway"));
+    }
+    String previewError = null;
+    if (gatewayPreview && !keptReceiptValid(caller, action, t.binding)) {
+      // Once per open request: a request that already has a usable preview keeps it.
+      previewError = previewForHold(t);
+    }
+    Map<String, Object> req;
+    try {
+      req =
+          approvals.request(
+              caller,
+              action,
+              t.binding,
+              approverEvidence(t.backendArgs, t.call.roundTrip(), null),
+              requestContext(t));
+    } catch (ApprovalService.ApprovalException e) {
+      return deny(
+          t, Decision.deny(DenyCodes.APPROVAL_REQUIRED, DenyCodes.STEP_APPROVAL, e.getMessage()));
+    }
+    t.approvalRequestId = String.valueOf(req.get("id"));
+    Map<String, Object> details = new LinkedHashMap<>();
+    details.put("approvalRequestId", req.get("id"));
+    details.put("argsDigest", action.argsDigest());
+    String reason = "this " + tool.toolClass() + " call needs a per-call approval";
+    // Nothing but the approval is missing: repeating this exact call completes it. With preview
+    // on hold a failed preview still needs a receipt the client does not have, so the text does
+    // not say the repeat is enough. With the switch off the flag stays as it was.
+    if (approvals.promotesOnRetry() && !(gatewayPreview && previewError != null)) {
+      details.put("repeatToComplete", true);
+    }
+    if (gatewayPreview) {
+      details.put("previewOnHold", previewError == null);
+      if (previewError != null) {
+        details.put("previewError", previewError);
+        reason +=
+            "; the preview could not be produced ("
+                + previewError
+                + "), so approvers see none and the call cannot run until one succeeds";
+      }
+    }
+    return deny(
+        t, Decision.deny(DenyCodes.APPROVAL_REQUIRED, DenyCodes.STEP_APPROVAL, reason, details));
+  }
+
   private ApprovalService.RequestContext requestContext(Trace t) {
     return new ApprovalService.RequestContext(t.correlationId, t.tc.traceId());
+  }
+
+  private boolean keptReceiptValid(CallerIdentity caller, Action action, String binding) {
+    String kept = approvals.storedReceipt(caller, binding).orElse(null);
+    return kept != null && vrp.verify(caller, action, binding, kept).ok();
+  }
+
+  /**
+   * Runs the dry run of a held DESTRUCTIVE call on the caller's behalf and keeps its receipt with
+   * the approval request. The preview is a governed call of its own: every control runs again, it
+   * is charged to the caller's rate limit, and it is journaled as a dry run marked {@code
+   * previewOnHold}.
+   *
+   * @return null when the preview succeeded, else a short reason
+   */
+  private String previewForHold(Trace held) {
+    if (held.permit != null) {
+      // The held call does not execute; give its breaker permit back so the preview can take one.
+      breakers.release(held.tool.sourceId(), held.permit);
+      held.permit = null;
+    }
+    Map<String, Object> meta = new LinkedHashMap<>(held.call.meta());
+    meta.remove(ControlTokens.META_APPROVAL);
+    meta.remove(ControlTokens.META_RECEIPT);
+    meta.put(ControlTokens.META_DRY_RUN, Boolean.TRUE);
+    // The backend arguments of the held call: control values a client sent as arguments are
+    // already removed, so the preview has the same argument digest and the same binding.
+    ToolCall previewCall =
+        new ToolCall(
+            held.call.requestId(),
+            held.call.toolName(),
+            held.backendArgs,
+            meta,
+            held.call.protocolVersion(),
+            held.call.roundTrip());
+    Trace t =
+        new Trace(
+            "req_" + randomHex(12),
+            previewCall,
+            held.caller,
+            clock.millis(),
+            TraceContext.from(previewCall.meta(), null, held.correlationId));
+    t.correlationId = held.correlationId;
+    t.heldPreview = true;
+    t.governance.put("traceId", t.tc.traceId());
+    CallOutcome outcome;
+    try {
+      outcome = govern(t);
+    } catch (RuntimeException e) {
+      LOG.log(
+          System.Logger.Level.ERROR,
+          "preview on hold failed for " + LogSafe.token(held.requestId),
+          e);
+      return "internal error";
+    }
+    if (!outcome.allowed()) {
+      return outcome.decision().code();
+    }
+    if (!(t.governance.get("dryRunReceipt") instanceof String receipt)) {
+      return "the preview returned an error";
+    }
+    if (!t.binding.equals(held.binding)
+        || !approvals.attachReceipt(held.caller, held.binding, receipt)) {
+      return "the preview could not be kept with the request";
+    }
+    return null;
   }
 
   private CallOutcome completeDryRun(Trace t, ToolResult preview) {
@@ -1018,6 +1146,13 @@ public final class GovernanceEngine implements AutoCloseable {
       // The request this call opened, reused, or (for a dry run) added its preview to.
       r.put("approvalRequestId", t.approvalRequestId);
     }
+    if (t.receiptOrigin != null) {
+      // The dry-run receipt came from the preview the gateway ran when it held the call.
+      r.put("receiptOrigin", t.receiptOrigin);
+    }
+    if (t.heldPreview) {
+      r.put("previewOnHold", true);
+    }
     if (t.resultDigest != null) {
       r.put("resultDigest", t.resultDigest);
       r.put("isError", t.isError);
@@ -1101,6 +1236,8 @@ public final class GovernanceEngine implements AutoCloseable {
     boolean approvalPromoted;
     String approvedBy;
     String approvalRequestId;
+    String receiptOrigin;
+    boolean heldPreview;
     String binding;
     Map<String, Object> backendArgs;
     String resultDigest;
