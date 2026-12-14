@@ -29,16 +29,18 @@ real engine through both Aegis front doors:
 Every retained run folder contains the exact Aegis YAML used by both doors, the actual Knox topology, a
 `HOW-TO-RUN.md` with engine and front-door commands, a sample MCP request, and retained result logs.
 `engine/` is present only where the test wrote configuration files: ActiveMQ, BookKeeper, Flume, Ignite,
-Kafka, Pulsar, and ZooKeeper. The other **4** folders (Atlas, Cassandra, Impala,
+Kafka, Pulsar, and ZooKeeper. The other **5** folders (Atlas, Cassandra, Impala, Issue triage,
 Paimon) contain `aegis/canonical.yaml`: an exact reference copy of the profile covered by
-`AdapterConfigsTest`, clearly labeled as not captured from a real-engine run. Tokens, approval receipts
+`AdapterConfigsTest`, clearly labeled as not captured from a real-engine run. The issue-triage folder
+also has a `HOW-TO-RUN.md` and an `aegis/own-host.yaml` that were written by hand; neither was captured
+from a run, and its profile is exercised by `IssueTriageProfileTest`. Tokens, approval receipts
 and credentials are not kept.
 
 At this point: **29 retained runs** (28 adopter profiles plus the Spark and Iceberg tutorial scenario) have real two-door evidence (including Docker-backed Airflow, CouchDB, Doris,
-Druid, Hadoop, HBase, Hive, NiFi, Pinot, Ranger, Storm, and Superset); **5 more** are profile/contract supported and still
-need a product Keep (Atlas, AsterixDB, Cassandra, Impala, Paimon; see [adopter real-engine status](../../docs/evidence/ADOPTER-REAL-ENGINE-STATUS.md)):
+Druid, Hadoop, HBase, Hive, NiFi, Pinot, Ranger, Storm, and Superset); **6 more** are profile/contract supported and still
+need a product Keep (Atlas, AsterixDB, Cassandra, Impala, Paimon, and the issue-triage workload profile; see [adopter real-engine status](../../docs/evidence/ADOPTER-REAL-ENGINE-STATUS.md)):
 Paimon and Cassandra are HTTP like other Docker Keeps; Impala still needs a coordinator; Atlas needs
-its full stack; AsterixDB needs a running cluster on its API port. Spark Connect does not substitute for Atlas, Cassandra, Paimon, or for Arrow Flight / Beam. Release-process items
+its full stack; AsterixDB needs a running cluster on its API port; issue triage needs a GitHub token with issues scope on a test repository. Spark Connect does not substitute for Atlas, Cassandra, Paimon, or for Arrow Flight / Beam. Release-process items
 are tracked separately in [release assurance](../../docs/evidence/RELEASE-ASSURANCE.md#release-process-items);
 product work is in [docs/ROADMAP.md](../../docs/ROADMAP.md).
 
@@ -67,6 +69,7 @@ Iceberg, Flink), see [break-glass MCP servers](../break-glass-mcp-servers/README
 | [Iceberg REST catalog](iceberg/) | supported | 1.10.1 | passed | passed | official REST catalog server with a JDBC catalog |
 | [Ignite](ignite/) | supported | 2.18.0 | passed | passed | real Ignite node with REST v1 |
 | [Impala](impala/) | supported | not run | not run | not run | Coordinator HTTP ops today; SQL should use jdbc like Hive when an Impala endpoint exists |
+| [Issue triage (GitHub Issues)](issue-triage/) | supported | not run | not run | not run | GitHub Issues REST profile for a triage agent; contract-tested by `IssueTriageProfileTest`; a real run needs a GitHub token with issues scope on a test repository |
 | [Kafka and Kafka Connect](kafka/) | supported | 3.9.1 | passed | passed | real KRaft broker and standalone Connect worker |
 | [Existing MCP server](existing-mcp-server/) | supported | MCP SDK 2.2.0 plus filesystem server | passed | passed | real HTTP/stdio downstream MCP; 2026 stateless and 2025 session paths recorded |
 | [NiFi](nifi/) | supported | 1.28.1 | passed | passed | official NiFi Docker; HTTP + revision-aware calls; Keep 2026-10-05 |

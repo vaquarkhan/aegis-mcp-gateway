@@ -367,6 +367,7 @@ class DocumentationAssetsTest {
             Map.entry("hbase", "hbase"),
             Map.entry("hive", "hive"),
             Map.entry("impala", "impala"),
+            Map.entry("issue-triage", "issue-triage"),
             Map.entry("nifi", "nifi"),
             Map.entry("paimon", "paimon"),
             Map.entry("pinot", "pinot"),
@@ -374,7 +375,7 @@ class DocumentationAssetsTest {
             Map.entry("storm", "storm"),
             Map.entry("superset", "superset"));
     assertEquals(
-        16, canonicalToSource.size(), "update this list only when adopter evidence status changes");
+        17, canonicalToSource.size(), "update this list only when adopter evidence status changes");
     for (Map.Entry<String, String> profile : canonicalToSource.entrySet()) {
       String adopter = profile.getKey();
       String canonical = "examples/adopters/" + adopter + "/aegis/canonical.yaml";
