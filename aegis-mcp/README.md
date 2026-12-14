@@ -163,8 +163,9 @@ and an authenticated caller (401). Unknown routes get 404.
 
 | Method | Path | Who may call it | What it does |
 | --- | --- | --- | --- |
-| GET | `/approvals` | Approver groups | Lists pending approval requests |
-| GET | `/approvals/{id}` | The requester or an approver | Returns one request; only the requester sees the token once approved |
+| GET | `/approvals` | Approver groups, gateway-wide or of any source | Lists the pending requests the caller may decide, oldest first, at most 500 (`truncated: true` when more exist) |
+| GET | `/approvals/source/{source}` | Approvers of that source | Lists that source's pending requests; 403 for an approver of another source only |
+| GET | `/approvals/{id}` | The requester or an approver for that source | Returns one request; only the requester sees the token once approved |
 | POST | `/approvals/{id}/approve` | Approver groups, non-delegated, not a requester | Approves; journaled before it takes effect; 409 if decided, 410 if expired |
 | POST | `/approvals/{id}/deny` | Same as approve | Denies the request |
 | GET | `/audit/verify` | Audit verifier groups | 200 `verified: true`, 409 `verified: false`, 503 when unavailable; 404 without a verifier |

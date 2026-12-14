@@ -1,0 +1,292 @@
+<!--
+  Copyright 2026 Viquar Khan and the Aegis MCP Gateway contributors
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+-->
+# Approvals API
+
+The contract an external portal or script uses to show pending approvals and to approve or decline
+them. Aegis has no approval screen of its own. It is the API and the decision point; the portal
+renders.
+
+## 0. Summary
+
+| Question | Answer |
+| --- | --- |
+| What is it | JSON routes: list pending requests, list one source's pending requests, read one request, approve or decline one request |
+| Base path, own host | `host.listen.adminPath`, default `/aegis/v1`, on the MCP listener or on `host.adminListen` when that is set |
+| Base path, Knox | `/gateway/<topology>/aegis-mcp/v1/admin` |
+| Who is the caller | The person, with their own credential. The portal passes that credential through. An identity that a proxy only asserts can read its own requests and can never decide |
+| Who may decide | A member of `access.approverGroups` (any source) or of `access.approverGroupsBySource[source]` (that source), who is not the requester |
+| Request bodies | None. `POST` bodies are ignored |
+| Response type | `application/json`, `Cache-Control: no-store` |
+| Where the token goes | To the requester only, from `GET /approvals/{id}`. An approver never receives it |
+| What a decision changes | Nothing runs. An approval lets the requester repeat the same call once |
+
+## 1. Routes
+
+### 1.1 `GET /approvals`
+
+Every pending request the caller may decide, oldest first.
+
+| Status | Body | When |
+| --- | --- | --- |
+| 200 | [`PendingList`](#pendinglist) | The caller is in an approver group |
+| 403 | [`Error`](#error) `caller is not in an approver group` | The caller is in no gateway-wide and no source approver group |
+
+A member of only one source's approver group gets that source's requests. A member of a gateway-wide
+approver group gets every source.
+
+### 1.2 `GET /approvals/source/{source}`
+
+The pending requests of one source, oldest first. `source` is the `sources[].id` from the gateway
+configuration. This is the route for one project's queue.
+
+| Status | Body | When |
+| --- | --- | --- |
+| 200 | [`PendingList`](#pendinglist) | The caller may decide requests for this source. An unknown source id gives an empty list to a gateway-wide approver |
+| 403 | `Error` `caller is not in an approver group` | The caller approves nothing on this gateway |
+| 403 | `Error` `caller is not an approver for this source` | The caller approves other sources but not this one |
+
+### 1.3 `GET /approvals/{id}`
+
+One request, in any status, until it expires.
+
+| Status | Body | When |
+| --- | --- | --- |
+| 200 | [`ApprovalRequest`](#approvalrequest) with `token` | The caller is the requester and the request is approved |
+| 200 | `ApprovalRequest` without `token` | The caller is the requester and the request is pending or declined, or the caller may decide requests for its source |
+| 404 | `Error` `approval request not found or expired` | Unknown or expired id, a malformed id, or a caller who is neither the requester nor an approver for its source |
+
+### 1.4 `POST /approvals/{id}/approve` and `POST /approvals/{id}/deny`
+
+Approve or decline. The checks run in this order and the first failure answers.
+
+| Status | Body | When |
+| --- | --- | --- |
+| 200 | `ApprovalRequest` with `status`, `decidedBy`, `decidedAt` and no `token` | The decision was journaled and recorded |
+| 503 | `Error` `approval is not configured` | The gateway has no approval signing key or no approver group |
+| 403 | `Error` `caller is not in an approver group` | The caller approves nothing on this gateway |
+| 403 | `Error` `approvals must be made by a non-delegated identity` | The caller acts for someone else: a token with an `act` claim, or an identity asserted by a trusted client |
+| 404 | `Error` `approval request not found or expired` | Unknown or expired id, or the caller is not an approver for the request's source |
+| 403 | `Error` `separation of duties: a requester cannot approve their own request` | The caller is the requester, the user the requester acted for, or any party in its delegation chain. Names are compared after Unicode NFKC normalisation and case folding |
+| 410 | `Error` `approval request has expired` | The request passed its `expiresAt` |
+| 409 | `Error` `approval request was already decided` | Someone decided first. Read the request to see the outcome |
+| 503 | `Error` `the audit journal could not record this decision, so it was not made` | The journal is unavailable. Nothing changed; retry later |
+
+A refused attempt (403, the source 404, or the 409 for an already decided request) is written
+to the audit journal as `APPROVAL_REFUSED`. A
+decision is written as `APPROVAL_DECISION` before it takes effect.
+
+### 1.5 Answers every route can give
+
+| Status | Body | When |
+| --- | --- | --- |
+| 401 | `Error` `authentication required`, with a `WWW-Authenticate` challenge | No credential, or one that does not verify |
+| 403 | `Error` `origin not allowed` | The request has an `Origin` header that is not in `server.allowedOrigins` |
+| 403 | `Error` `caller is not allowed to reach this route` | `host.routes.adminGroups` is set and the caller is in none of them |
+| 403 | `Error` `token lacks a required scope` | `host.routes.adminScopes` is set and the token does not carry them |
+| 403 | `Error` `identity assertion refused` | A bad or unauthorised identity assertion (own host with `host.identity.assertion`) |
+| 404 | `Error` `not found` | Any other path or method |
+| 429 | `Error`, with `Retry-After` | The per-address limiter refused the request (`host.limits`) |
+| 500 | `Error` `admin operation failed (<type>)` | An unexpected failure. No exception text is returned |
+| 500 | `Error` `internal error` | Own host only: an unexpected failure before the admin API was reached. No exception text is returned |
+
+## 2. Schemas
+
+### PendingList
+
+```yaml
+PendingList:
+  type: object
+  required: [pending]
+  properties:
+    pending:
+      type: array
+      maxItems: 500
+      description: Pending requests the caller may decide, oldest first.
+      items: {$ref: "#/ApprovalRequest"}
+    truncated:
+      type: boolean
+      description: >
+        Present and true only when more pending requests exist than were returned. Decide some and
+        list again.
+```
+
+Example:
+
+```json
+{
+  "pending": [
+    {
+      "id": "apr_3f9c1d5e7a2b4c6d8e0f1a2b3c4d5e6f",
+      "status": "PENDING",
+      "actor": "janedoe",
+      "effectiveSubject": "janedoe",
+      "tool": "flink_stop_job",
+      "toolClass": "DESTRUCTIVE",
+      "source": "flink",
+      "resources": ["flink:job:4134a1b2", "flink:job-name:orders-enrichment"],
+      "createdAt": "2026-12-12T10:00:00Z",
+      "expiresAt": "2026-12-12T10:30:00Z"
+    }
+  ]
+}
+```
+
+The example leaves out `issuer`, `actorChain`, `argsDigest`, `binding` and `evidence`.
+
+### ApprovalRequest
+
+```yaml
+ApprovalRequest:
+  type: object
+  required: [id, status, actor, effectiveSubject, issuer, actorChain, tool, toolClass, source,
+             resources, argsDigest, binding, createdAt, expiresAt]
+  properties:
+    id:
+      type: string
+      pattern: "^apr_[0-9a-f]{32}$"
+    status:
+      type: string
+      enum: [PENDING, APPROVED, DENIED]
+    actor:
+      type: string
+      description: The authenticated party that made the call. For an asserted identity, the client.
+    effectiveSubject:
+      type: string
+      description: The user the call acts for. Equal to actor unless the identity is delegated.
+    issuer:
+      type: string
+      description: Identity source of the requester, for example the JWT issuer.
+    actorChain:
+      type: array
+      items: {type: string}
+      description: Delegation chain, outermost first. Empty for a direct caller.
+    tool:
+      type: string
+      description: Exposed tool name.
+    toolClass:
+      type: string
+      enum: [MUTATE, DESTRUCTIVE]
+    source:
+      type: string
+      description: The sources[].id the tool belongs to.
+    resources:
+      type: array
+      items: {type: string}
+      description: Typed resources the call touches, for example "flink:job:a1b2".
+    argsDigest:
+      type: string
+      description: sha256 digest of the canonical arguments the backend would receive.
+    binding:
+      type: string
+      description: >
+        Digest over the gateway name, tool, class, source, resources, argsDigest and the pinned tool
+        definition. The approval is valid for this binding only.
+    evidence:
+      type: object
+      description: What the approver decides on. Redacted like tool output, at most 8 KiB each.
+      properties:
+        arguments:
+          description: The arguments the backend would receive.
+        preview:
+          description: The dry-run result, when the requester ran a dry run first.
+        inputResponses:
+          description: Multi round-trip answers that would also reach the backend.
+        requestStateDigest:
+          type: string
+    createdAt: {type: string, format: date-time}
+    expiresAt:
+      type: string
+      format: date-time
+      description: After this the request is gone. Default 30 minutes after createdAt.
+    decidedBy:
+      type: string
+      description: The approver. Present once decided.
+    decidedAt: {type: string, format: date-time}
+    tokenExpiresAt:
+      type: string
+      format: date-time
+      description: Present once approved. At most 15 minutes after decidedAt.
+    token:
+      type: string
+      description: >
+        The single-use approval token. Present only for the requester, only when status is APPROVED.
+```
+
+When an evidence value is larger than 8 KiB it is replaced by
+`{"truncated": true, "bytes": <size>, "head": "<first 4 KiB>"}`.
+
+### Error
+
+```yaml
+Error:
+  type: object
+  required: [error]
+  properties:
+    error: {type: string}
+```
+
+## 3. Error to screen message
+
+Messages a portal can show. The `error` text is stable; match on status and text, not on text alone.
+
+| Status | `error` | Suggested message | Offer a retry |
+| --- | --- | --- | --- |
+| 401 | `authentication required` | Your sign-in has expired. Sign in again. | After sign-in |
+| 403 | `caller is not in an approver group` | You are not an approver on this gateway. | No |
+| 403 | `caller is not an approver for this source` | You are not an approver for this project. | No |
+| 403 | `approvals must be made by a non-delegated identity` | Approvals need your own sign-in. This session acts on your behalf and cannot approve. | After a direct sign-in |
+| 403 | `separation of duties: a requester cannot approve their own request` | You asked for this action, so someone else has to approve it. | No |
+| 403 | `caller is not allowed to reach this route` | Your account cannot use the approvals page. | No |
+| 403 | `token lacks a required scope` | Your sign-in does not carry the permission the approvals page needs. | After a sign-in that carries it |
+| 403 | `identity assertion refused` | The portal could not act for your account. Contact the portal administrator. | No |
+| 403 | `origin not allowed` | This portal address is not registered with the gateway. | No |
+| 404 | `approval request not found or expired` | This request no longer exists, or it belongs to another project. | No, refresh the list |
+| 404 | `not found` | The gateway has no such page. Check the gateway address this portal uses. | No |
+| 409 | `approval request was already decided` | Someone else already decided this request. | No, refresh the list |
+| 410 | `approval request has expired` | This request expired before it was decided. The requester has to ask again. | No |
+| 429 | any | Too many requests. Try again shortly. | After `Retry-After` seconds |
+| 503 | `the audit journal could not record this decision, so it was not made` | The decision could not be recorded, so it was not made. Try again. | Yes |
+| 503 | `approval is not configured` | Approvals are not set up on this gateway. | No |
+| 500 | `admin operation failed (...)` | Something went wrong on the gateway. | Yes, once |
+| 500 | `internal error` | Something went wrong on the gateway. | Yes, once |
+
+## 4. Rules a client can rely on
+
+- **A decision is final.** A request is decided once. There is no undo route; a declined request
+  has to be asked for again by repeating the call.
+- **An approval is for one exact call.** It is bound to the requester, the tool, its class, the
+  source, the resources, the arguments and the tool definition in force. Changing any of them needs a
+  new request.
+- **The token is single use and short lived.** It expires at `tokenExpiresAt` and is spent by the
+  first call that passes every other control.
+- **Listing does not change state.** The list routes and the read route are safe to poll.
+- **New fields may appear.** Additions to an answer are new fields; an existing field keeps its
+  meaning. A client should ignore a field it does not know.
+- **Requests are deduplicated.** Repeating the same call while its request is pending or approved
+  returns the same `id`, so an agent that retries does not fill the queue.
+- **One caller can open 100 new requests an hour.** Beyond that the tool call is denied with
+  `APPROVAL_REQUIRED` and a message to retry later.
+
+## 5. What is not here
+
+No route creates, edits or cancels a request, changes the tool catalog, or contains a server. Tool
+and prompt acceptance (`/catalog`, `/prompts`), token revocation, result release and audit
+verification are separate admin routes. Acceptance uses `access.approverGroups`. Token revocation
+(`access.revokerGroups`), result release (`access.resultReleaseGroups`) and audit verification
+(`access.auditVerifierGroups`) each have their own group key; see
+[CONFIGURATION.md](CONFIGURATION.md#access-approval-vrp).
+
+No screen is here either, and the gateway serves none.

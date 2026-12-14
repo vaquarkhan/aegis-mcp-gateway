@@ -29,6 +29,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -54,6 +55,10 @@ import java.util.Set;
  * <p>Informed approval. The request carries evidence for the human: the redacted, size-bounded
  * arguments and, when the call was dry run first, the redacted preview result. An approver decides
  * on what the call would do, not on a digest.
+ *
+ * <p>Who may approve. Members of a gateway-wide approver group may decide any request. A source can
+ * also name its own approver groups; their members may see and decide requests for that source
+ * only. A request for a source that nobody can approve for is never opened.
  *
  * <p>Separation of duties. An approver must be in an approver group, must not be a delegated
  * identity, and must not match the actor, the subject acted for, or any party in the delegation
@@ -90,9 +95,16 @@ public final class ApprovalService {
   /** Longest an approval token may stay valid after the decision. */
   public static final Duration MAX_TOKEN_TTL = Duration.ofMinutes(15);
 
+  /** Most pending requests one listing returns; a longer queue is reported as truncated. */
+  public static final int MAX_LISTED = 500;
+
+  /** Most request records one listing reads from the state store. */
+  static final int SCAN_LIMIT = 5000;
+
   private final SignedTokens tokens;
   private final StateStore store;
   private final Set<String> approverGroups;
+  private final Map<String, Set<String>> approverGroupsBySource;
   private final Duration requestTtl;
   private final Duration tokenTtl;
   private final Clock clock;
@@ -128,9 +140,53 @@ public final class ApprovalService {
       Clock clock,
       AuditSink journal,
       String gatewayName) {
+    this(
+        signingKey,
+        store,
+        approverGroups,
+        Map.of(),
+        requestTtl,
+        tokenTtl,
+        clock,
+        journal,
+        gatewayName);
+  }
+
+  /**
+   * @param approverGroups groups whose members may decide a request for any source
+   * @param approverGroupsBySource source id to the groups whose members may decide requests for
+   *     that source only, in addition to {@code approverGroups}. This is how one project's
+   *     committee approves that project's actions and nobody else's: a caller who is only in a
+   *     source's groups cannot see or decide a request for another source.
+   */
+  public ApprovalService(
+      byte[] signingKey,
+      StateStore store,
+      Set<String> approverGroups,
+      Map<String, Set<String>> approverGroupsBySource,
+      Duration requestTtl,
+      Duration tokenTtl,
+      Clock clock,
+      AuditSink journal,
+      String gatewayName) {
     this.tokens = signingKey == null ? null : new SignedTokens("aat1", signingKey);
     this.store = store;
     this.approverGroups = approverGroups == null ? Set.of() : Set.copyOf(approverGroups);
+    Map<String, Set<String>> bySource = new LinkedHashMap<>();
+    if (approverGroupsBySource != null) {
+      for (Map.Entry<String, Set<String>> e : approverGroupsBySource.entrySet()) {
+        if (e.getKey() == null || e.getKey().isBlank()) {
+          throw new IllegalArgumentException("approver groups need a source id");
+        }
+        if (e.getValue() == null || e.getValue().isEmpty()) {
+          // An empty list would read as "this source has approvers" while naming none.
+          throw new IllegalArgumentException(
+              "approver groups for source '" + e.getKey() + "' must not be empty");
+        }
+        bySource.put(e.getKey(), Set.copyOf(e.getValue()));
+      }
+    }
+    this.approverGroupsBySource = Map.copyOf(bySource);
     this.requestTtl = requestTtl;
     if (tokenTtl == null
         || tokenTtl.isZero()
@@ -152,7 +208,45 @@ public final class ApprovalService {
   }
 
   public boolean configured() {
-    return tokens != null && !approverGroups.isEmpty();
+    return tokens != null && (!approverGroups.isEmpty() || !approverGroupsBySource.isEmpty());
+  }
+
+  /**
+   * True when somebody could approve a request for {@code sourceId}: the signing key is present and
+   * either a gateway-wide approver group or a group for that source is configured. A source nobody
+   * can approve for is treated as "approval not configured", so its write calls are denied with
+   * that reason instead of opening a request that could never be decided.
+   */
+  public boolean configuredFor(String sourceId) {
+    return tokens != null
+        && (!approverGroups.isEmpty()
+            || (sourceId != null && approverGroupsBySource.containsKey(sourceId)));
+  }
+
+  /** True when the caller is in a gateway-wide approver group or in any source's approver group. */
+  public boolean isApprover(CallerIdentity caller) {
+    if (caller.inAnyGroup(approverGroups)) {
+      return true;
+    }
+    for (Set<String> groups : approverGroupsBySource.values()) {
+      if (caller.inAnyGroup(groups)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * True when the caller's groups allow deciding a request for {@code sourceId}: a gateway-wide
+   * approver group, or a group configured for exactly that source. Group membership only;
+   * separation of duties and the non-delegation rule are checked by {@link #decide}.
+   */
+  public boolean mayDecide(CallerIdentity caller, String sourceId) {
+    if (caller.inAnyGroup(approverGroups)) {
+      return true;
+    }
+    Set<String> scoped = sourceId == null ? null : approverGroupsBySource.get(sourceId);
+    return scoped != null && caller.inAnyGroup(scoped);
   }
 
   /**
@@ -301,7 +395,7 @@ public final class ApprovalService {
     if (!configured()) {
       throw new ApprovalException(503, "approval is not configured");
     }
-    if (!approver.inAnyGroup(approverGroups)) {
+    if (!isApprover(approver)) {
       throw refused(id, approver, approve, 403, "caller is not in an approver group");
     }
     // Approvals are a human decision: a delegated caller (an agent acting for someone, or an
@@ -314,6 +408,13 @@ public final class ApprovalService {
     Map<String, Object> r =
         load(id)
             .orElseThrow(() -> new ApprovalException(404, "approval request not found or expired"));
+    // An approver for one source has no say over another source's requests. The answer is the
+    // same 404 an unknown id gets, so such a caller cannot probe which request ids exist.
+    if (!mayDecide(approver, sourceOf(r))) {
+      // The journal records the real reason; the caller is told nothing about the request.
+      refused(id, approver, approve, 403, "caller is not an approver for this source");
+      throw new ApprovalException(404, "approval request not found or expired");
+    }
     // Separation of duties across every identity involved in the request: the actor, the subject
     // acted for, and each party in the delegation chain.
     Set<String> requesterIds = new HashSet<>();
@@ -391,24 +492,74 @@ public final class ApprovalService {
         load(id)
             .orElseThrow(() -> new ApprovalException(404, "approval request not found or expired"));
     boolean requester = viewer.principalKey().equals(r.get("caller"));
-    if (!requester && !viewer.inAnyGroup(approverGroups)) {
+    if (!requester && !mayDecide(viewer, sourceOf(r))) {
       throw new ApprovalException(404, "approval request not found or expired");
     }
     return publicView(r, requester);
   }
 
+  /** Every pending request the caller's groups allow them to decide. */
   public List<Map<String, Object>> pending(CallerIdentity approver) {
-    if (!approver.inAnyGroup(approverGroups)) {
+    return pending(approver, null).requests();
+  }
+
+  /**
+   * One listing of pending requests.
+   *
+   * @param requests oldest first, at most {@link #MAX_LISTED}
+   * @param truncated true when more pending requests exist than were returned
+   */
+  public record Pending(List<Map<String, Object>> requests, boolean truncated) {
+    public Pending {
+      requests = List.copyOf(requests);
+    }
+  }
+
+  /**
+   * The pending requests the caller may decide, optionally for one source. This is the read a
+   * portal makes for one project's queue.
+   *
+   * <p>Only requests the caller's groups cover are returned: a member of a gateway-wide approver
+   * group sees every source, a member of only a source's groups sees that source. Asking for a
+   * source the caller cannot approve for is refused, not answered with an empty list, so a missing
+   * group is visible to whoever configures the portal.
+   *
+   * @param sourceId restrict the listing to this source; null lists every source the caller covers
+   */
+  public Pending pending(CallerIdentity approver, String sourceId) {
+    if (!isApprover(approver)) {
       throw new ApprovalException(403, "caller is not in an approver group");
     }
-    List<Map<String, Object>> out = new ArrayList<>();
-    for (String v : store.scan(REQ, 500).values()) {
+    if (sourceId != null && !mayDecide(approver, sourceId)) {
+      throw new ApprovalException(403, "caller is not an approver for this source");
+    }
+    Map<String, String> scanned = store.scan(REQ, SCAN_LIMIT);
+    List<Map<String, Object>> matched = new ArrayList<>();
+    for (String v : scanned.values()) {
       Map<String, Object> r = Json.parseObject(v);
-      if (Status.PENDING.name().equals(r.get("status"))) {
-        out.add(publicView(r, false));
+      if (!Status.PENDING.name().equals(r.get("status"))) {
+        continue;
+      }
+      String source = sourceOf(r);
+      if (sourceId != null && !sourceId.equals(source)) {
+        continue;
+      }
+      if (mayDecide(approver, source)) {
+        matched.add(publicView(r, false));
       }
     }
-    return out;
+    // Oldest first, so the request that has waited longest is at the top of a queue. The id breaks
+    // ties, which keeps two listings of the same state identical.
+    matched.sort(
+        Comparator.comparing((Map<String, Object> r) -> String.valueOf(r.get("createdAt")))
+            .thenComparing(r -> String.valueOf(r.get("id"))));
+    boolean truncated = scanned.size() >= SCAN_LIMIT || matched.size() > MAX_LISTED;
+    return new Pending(
+        matched.size() > MAX_LISTED ? matched.subList(0, MAX_LISTED) : matched, truncated);
+  }
+
+  private static String sourceOf(Map<String, Object> request) {
+    return request.get("source") instanceof String s ? s : null;
   }
 
   /** Journals a refused decision attempt (best effort) and returns the exception to throw. */
@@ -448,6 +599,10 @@ public final class ApprovalService {
     rec.put("event", event);
     rec.put("approvalRequestId", id == null ? "" : id);
     rec.put("approver", approver.actor());
+    if (!approver.actor().equals(approver.effectiveSubject())) {
+      // A delegated attempt (always refused): name who the client claimed to act for as well.
+      rec.put("approverSubject", approver.effectiveSubject());
+    }
     rec.put("approverIssuer", approver.issuer());
     rec.put("approverAuthMethod", approver.authMethod());
     rec.put("decision", verdict);

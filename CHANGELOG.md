@@ -32,6 +32,11 @@
   (`server.correlationHeader`, #140). A valid configured header wins over a client's
   `_meta` correlation id.
 
+- Approver groups can be set per source, and `GET /approvals/source/{source}` lists one
+  project's pending requests (`access.approverGroupsBySource`, #142). Pending lists are
+  oldest first, capped at 500 and no longer hidden behind decided requests. The routes a
+  portal calls are in `docs/APPROVALS-API.md`.
+
 - Source NOTICE now contains project attribution only; trademark guidance is in the README.
   All four shaded bundles assemble binary-specific LICENSE/NOTICE files without resource collisions,
   retain upstream and nested legal texts, and verify their legal content and dependency inventory

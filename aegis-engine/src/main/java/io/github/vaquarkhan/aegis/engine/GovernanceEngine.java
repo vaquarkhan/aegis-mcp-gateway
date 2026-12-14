@@ -513,7 +513,7 @@ public final class GovernanceEngine implements AutoCloseable {
     ApprovalService.Check approval = null;
     if (!tokens.dryRun() && settings.approvalRequiredFor().contains(tool.toolClass())) {
       if (tokens.approvalToken() == null) {
-        if (!approvals.configured()) {
+        if (!approvals.configuredFor(tool.sourceId())) {
           return deny(
               t,
               Decision.deny(
@@ -766,7 +766,8 @@ public final class GovernanceEngine implements AutoCloseable {
         t.governance.put("dryRunReceipt", r.token());
         t.governance.put("dryRunReceiptExpiresAt", r.expiresAt().toString());
       }
-      if (settings.approvalRequiredFor().contains(t.tool.toolClass()) && approvals.configured()) {
+      if (settings.approvalRequiredFor().contains(t.tool.toolClass())
+          && approvals.configuredFor(t.tool.sourceId())) {
         try {
           Map<String, Object> req =
               approvals.request(
