@@ -141,6 +141,32 @@ class OtlpSpanExporterTest {
   }
 
   @Test
+  void theCallingSystemsRequestIdIsASpanAttributeOnlyWhenOneWasSupplied() {
+    DecisionListener.Event base = toolEvent("ALLOWED", 0);
+    assertNull(
+        attribute(
+            firstSpan(OtlpSpanExporter.document(List.of(base), "aegis")), "aegis.correlation_id"),
+        "no request id was supplied: the attribute is absent, not empty");
+    DecisionListener.Event correlated =
+        new DecisionListener.Event(
+            base.requestId(),
+            base.traceId(),
+            base.method(),
+            base.kind(),
+            base.toolClass(),
+            base.sourceId(),
+            base.outcome(),
+            base.step(),
+            base.reachedBackend(),
+            base.durationMillis(),
+            base.span(),
+            "llmao-req-7");
+    Map<String, Object> span = firstSpan(OtlpSpanExporter.document(List.of(correlated), "aegis"));
+    assertEquals("llmao-req-7", attribute(span, "aegis.correlation_id"));
+    assertEquals(TRACE, span.get("traceId"), "the trace id is unchanged by the attribute");
+  }
+
+  @Test
   void noCallerIdentityArgumentsOrResultsAreExported() {
     // The whole document is checked as text: correlate to the audit journal by request id instead.
     String json =

@@ -51,6 +51,8 @@ public interface DecisionListener {
    * @param reachedBackend whether the backend was called
    * @param durationMillis gateway time for the whole request
    * @param span span identity and start time, or null when the producer does not track spans
+   * @param correlationId the request id supplied by the system in front of the gateway (see {@link
+   *     io.github.vaquarkhan.aegis.engine.model.CorrelationId}), or null when none was supplied
    */
   record Event(
       String requestId,
@@ -63,7 +65,36 @@ public interface DecisionListener {
       int step,
       boolean reachedBackend,
       long durationMillis,
-      Span span) {
+      Span span,
+      String correlationId) {
+
+    /** Without a correlation id: for producers and tests written before it existed. */
+    public Event(
+        String requestId,
+        String traceId,
+        String method,
+        String kind,
+        String toolClass,
+        String sourceId,
+        String outcome,
+        int step,
+        boolean reachedBackend,
+        long durationMillis,
+        Span span) {
+      this(
+          requestId,
+          traceId,
+          method,
+          kind,
+          toolClass,
+          sourceId,
+          outcome,
+          step,
+          reachedBackend,
+          durationMillis,
+          span,
+          null);
+    }
 
     /** Without span identity: for embedders and tests that only observe outcomes. */
     public Event(

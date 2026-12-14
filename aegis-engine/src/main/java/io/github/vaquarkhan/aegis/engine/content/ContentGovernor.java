@@ -29,6 +29,7 @@ import io.github.vaquarkhan.aegis.engine.json.JsonValues;
 import io.github.vaquarkhan.aegis.engine.model.Action;
 import io.github.vaquarkhan.aegis.engine.model.CallerIdentity;
 import io.github.vaquarkhan.aegis.engine.model.ControlTokens;
+import io.github.vaquarkhan.aegis.engine.model.CorrelationId;
 import io.github.vaquarkhan.aegis.engine.model.Decision;
 import io.github.vaquarkhan.aegis.engine.model.DenyCodes;
 import io.github.vaquarkhan.aegis.engine.model.Digests;
@@ -1441,7 +1442,8 @@ public final class ContentGovernor {
             d.step(),
             reachedBackend,
             clock.millis() - t.startMillis,
-            new DecisionListener.Span(t.tc.spanId(), t.tc.parentSpanId(), t.startMillis));
+            new DecisionListener.Span(t.tc.spanId(), t.tc.parentSpanId(), t.startMillis),
+            t.correlationId);
     Listeners.notify(settings.listeners(), e);
   }
 
@@ -1508,6 +1510,9 @@ public final class ContentGovernor {
     r.put("spanId", t.tc.spanId());
     if (t.tc.parentSpanId() != null) {
       r.put("parentSpanId", t.tc.parentSpanId());
+    }
+    if (t.correlationId != null) {
+      r.put("correlationId", t.correlationId);
     }
     r.put("protocolVersion", safe(t.protocolVersion));
     r.put("actor", t.caller.actor());
@@ -1592,6 +1597,7 @@ public final class ContentGovernor {
     final String method;
     final String protocolVersion;
     final TraceContext tc;
+    final String correlationId;
     final long startMillis;
     final List<String> hookAudit = new ArrayList<>();
     Binding binding;
@@ -1615,7 +1621,8 @@ public final class ContentGovernor {
       this.caller = caller;
       this.method = method;
       this.protocolVersion = protocolVersion;
-      this.tc = TraceContext.continueFrom(traceparent);
+      this.correlationId = CorrelationId.current().orElse(null);
+      this.tc = TraceContext.from(null, traceparent, this.correlationId);
       this.startMillis = startMillis;
     }
   }
