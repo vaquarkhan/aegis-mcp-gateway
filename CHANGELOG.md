@@ -22,6 +22,16 @@
   `adopters/integrations/litellm/`. The test is bound to that LiteLLM version. See
   `docs/RESPONSIBLE-AI-INTEGRATION.md`.
 
+- A stdio MCP child that exits after a timeout no longer fails the next call on the replacement
+  child. The reader of the stopped process ignores that exit once the client has started a new one.
+- A second JWT issuer (`host.identity.secondary.jwt`, #163) is tried only when the primary identity
+  refuses the request. Each issuer keeps its own issuer, audience, algorithms and key. Startup logs
+  a warning that a person must carry the same name on both issuers.
+- `approval.promoteOnRetry` (off by default, #163) lets the same caller complete an approved call by
+  repeating it, without collecting the token from the admin API. The journal marks such a call with
+  `approvalPromoted`. An approved request whose token expired unused no longer blocks a new request
+  for the same call.
+
 - Claim-to-group rules map verified JWT claims to Aegis groups
   (`host.identity.jwt.claimGroups`, #137). A `prefix` rule maps a string or list claim, a
   `whenTrue` rule maps a boolean claim, and a `map` rule maps an exact value. The claim can be a

@@ -110,6 +110,7 @@ public final class ApprovalService {
   private final Clock clock;
   private final AuditSink journal;
   private final String gatewayName;
+  private volatile boolean promoteOnRetry;
   private final SecureRandom random = new SecureRandom();
 
   /**
@@ -332,7 +333,11 @@ public final class ApprovalService {
     Optional<String> existing = store.get(openKey);
     if (existing.isPresent()) {
       Optional<Map<String, Object>> rec = load(existing.get());
-      if (rec.isPresent() && !Status.DENIED.name().equals(rec.get().get("status"))) {
+      // A declined request, or an approval whose token expired unused, no longer stands for this
+      // call: asking again opens a new request instead of returning one that can never promote.
+      if (rec.isPresent()
+          && !Status.DENIED.name().equals(rec.get().get("status"))
+          && !tokenExpired(rec.get())) {
         Map<String, Object> r = rec.get();
         if (Status.PENDING.name().equals(r.get("status"))
             && evidence != null
@@ -643,6 +648,55 @@ public final class ApprovalService {
       v.remove("token");
     }
     return v;
+  }
+
+  /**
+   * Turns promote-on-retry on or off (off by default). Set once by the host, before any call.
+   *
+   * <p>With it on, the requester does not have to fetch the approval token and present it: when the
+   * same caller repeats the same call and its request has been approved, the engine uses the stored
+   * token itself. Nothing about the approval changes. The token is still bound to that caller and
+   * that exact action, still expires, is still single use and is still consumed only when every
+   * other control has passed. It is for callers that cannot reach the admin API to collect a token,
+   * such as an agent behind a model gateway.
+   */
+  public ApprovalService promoteOnRetry(boolean on) {
+    this.promoteOnRetry = on;
+    return this;
+  }
+
+  /** True when the requester's repeat of an approved call uses the stored token. */
+  public boolean promotesOnRetry() {
+    return promoteOnRetry;
+  }
+
+  /**
+   * The stored token of this caller's approved, still open request for exactly this action, when
+   * promote-on-retry is on. Empty in every other case. The caller must still pass {@link #verify}.
+   */
+  public Optional<String> approvedToken(CallerIdentity caller, String binding) {
+    if (!promoteOnRetry || tokens == null) {
+      return Optional.empty();
+    }
+    Optional<String> id = store.get(OPEN + openId(caller, binding));
+    if (id.isEmpty()) {
+      return Optional.empty();
+    }
+    Optional<Map<String, Object>> rec = load(id.get());
+    if (rec.isEmpty()
+        || !Status.APPROVED.name().equals(rec.get().get("status"))
+        || !caller.principalKey().equals(rec.get().get("caller"))
+        || !(rec.get().get("token") instanceof String token)) {
+      return Optional.empty();
+    }
+    return Optional.of(token);
+  }
+
+  /** True for an approved request whose token lifetime has passed. */
+  private boolean tokenExpired(Map<String, Object> request) {
+    return Status.APPROVED.name().equals(request.get("status"))
+        && request.get("tokenExpiresAt") instanceof String exp
+        && clock.instant().isAfter(Instant.parse(exp));
   }
 
   private static String openId(CallerIdentity caller, String binding) {

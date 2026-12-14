@@ -46,6 +46,8 @@ gateway is a caller in front of the own host:
 | One request id | The model gateway's request id is on the audit record and the span (F45) | `CorrelationIdTest`, `CorrelationHeaderTest`, `ResponsibleAiIntegrationTest` |
 | Workload profile | Issue triage against the GitHub Issues API, 10 typed tools | `IssueTriageProfileTest` |
 | Approvals in a portal | One project's queue, and that project's committee as its approvers (F44) | `SourceApproversTest`, `PortalApprovalsApiTest`, `ResponsibleAiIntegrationTest` |
+| People on a second issuer | Approvers sign in elsewhere and reach the admin API with that issuer's token (F46) | `AsfIdentityBridgeTest`, `GatewayHostTest` |
+| Approval without carrying a token | The repeated call uses the stored approval (F47) | `PromoteOnRetryTest` |
 
 What has not been run: LLMAO's portal, a real ASF-issued token, RAI Governor as the client, and any
 of this behind Knox. Section 8 lists the open points.
@@ -170,6 +172,30 @@ What it does not guarantee: that `janedoe` is really the person at the other end
 believed. Details are in
 [Identity asserted by a trusted client](CONFIGURATION.md#identity-asserted-by-a-trusted-client).
 
+People who approve can arrive with a token from another issuer. `identity.secondary.jwt` is tried
+only when the primary identity does not accept the request. Each issuer checks its own signing
+keys. A person must carry the same name on both issuers.
+
+```yaml
+host:
+  identity:
+    type: jwt
+    jwt:                                   # tool calls
+      issuer: https://llmao.apache.example
+      audience: aegis
+      jwksUri: https://llmao.apache.example/.well-known/jwks.json
+    secondary:
+      jwt:                                 # people, signed in at the portal
+        issuer: https://portal.apache.example
+        audience: aegis-admin
+        jwksUri: https://portal.apache.example/jwks
+        subjectClaim: uid
+        claimGroups:
+          - {claim: pmcs, prefix: "pmc:"}
+```
+
+See [A second issuer](CONFIGURATION.md#a-second-issuer).
+
 ## 5. One request id
 
 Set the header the model gateway uses for its request id:
@@ -228,8 +254,11 @@ A 200 answer has the new `status`. It never has a token. Map the other answers w
 [APPROVALS-API.md](APPROVALS-API.md#3-error-to-screen-message).
 
 **5. Nothing else is needed from the portal.** The requester collects the token with
-`GET /approvals/{id}` and repeats the same call. The portal cannot run the action and should not
-try to hand the token over.
+`GET /approvals/{id}` and repeats the same call. A requester that cannot reach the admin API, such
+as an agent behind the model gateway, just repeats the call when the gateway sets
+`approval.promoteOnRetry: true` (see
+[Approval without carrying a token](CONFIGURATION.md#approval-without-carrying-a-token)). The portal
+cannot run the action and should not try to hand the token over.
 
 Things that go wrong in practice:
 
@@ -259,14 +288,16 @@ and CI/CD review are not written.
 
 - **The portal's token.** The ASF sign-in result is JSON, not a signed token. For approvers to reach
   the admin API, the portal has to sign a short token for Aegis or call the admin API for the person.
+  `host.identity.secondary.jwt` (F46) accepts that token beside the model gateway's. A person must
+  carry the same name on both issuers; the gateway cannot check this.
 - **Control values through LiteLLM.** LiteLLM 1.105.0 drops a client's `_meta` keys other than
   `traceparent`. The dry-run switch and receipt therefore travel as the `dryRun` and `dryRunReceipt`
   arguments, which Aegis accepts and removes before the backend sees them. A client should take
   these out of the tool schema it shows the model and set them itself, or the gateway can stop
   advertising them (`approval.advertiseControlArguments: false`).
 - **Fetching the approval token through LiteLLM.** A client that only talks to LiteLLM cannot
-  collect the token from the admin API. Without another path, the client needs its own route to
-  `GET /approvals/{id}`.
+  collect the token from the admin API. `approval.promoteOnRetry` (F47) removes the need. Without
+  it, the client needs its own path to `GET /approvals/{id}`.
 - **Header assertion through LiteLLM is as strong as LiteLLM's own client check.** `extra_headers`
   copies what the LiteLLM client sent. With header assertion, Aegis believes what the client sent,
   so whoever holds a LiteLLM key can name any user. Prefer a signed token for the user

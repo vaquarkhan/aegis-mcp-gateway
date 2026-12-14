@@ -773,6 +773,45 @@ Each entry has five parts:
 - **Limit:** an identifier only; no control reads it. Without a configured header the id is the
   client's own `_meta` value.
 
+## F46. A second token issuer
+
+- **Issue:** behind a model gateway, tool calls arrive with tokens the gateway signs, and the people
+  who approve arrive with tokens from a portal. The own host accepted one JWT issuer, so one of the
+  two had to fall back to static tokens.
+- **Solution:** `host.identity.secondary.jwt` adds a second issuer, configured with the same
+  settings as `identity.jwt` and verified with its own signing keys. It is tried only when the
+  primary identity does not accept the request. Each block checks its own issuer, audience,
+  algorithms and key, so a token is never accepted by one on the strength of the other. Revocation
+  binding and the complete-control checks cover both verifiers. At startup the gateway logs a
+  warning that a person must carry the same name on both issuers.
+- **Design:** `security.identity.IdentityChain`, `OwnServerSecuritySettings` (`secondary.jwt`,
+  `startupWarnings`), `AegisServer` (iterates `IdentityChain.jwtVerifiers`, logs the warnings).
+- **Tests:** `AsfIdentityBridgeTest.aSecondIssuerIsTriedOnlyWhenTheFirstRefusesAndNeitherAcceptsTheOthersTokens`,
+  `AsfIdentityBridgeTest.aSecondIssuerComesWithAStartupWarningThatAPersonNeedsOneNameOnBothIssuers`,
+  `GatewayHostTest.aSecondIssuerIsAnnouncedAtStartupWithTheOperatorsDutyAboutNames`.
+- **Limit:** one secondary issuer, JWT only, own host only, and not with `identity.type: spiffe`.
+  Names are not linked across issuers. Separation of duties and one vote per approver compare
+  names (NFKC and case folded), so a person named differently on the two issuers is not recognised
+  as the requester. Giving each person one name is the operator's duty.
+
+## F47. Approval promoted on retry
+
+- **Issue:** the approval token is shown only to the requester on the admin API. An agent that
+  reaches Aegis through a model gateway has no route to the admin API, so an approved call could not
+  be completed without giving the agent the gateway's own credential.
+- **Solution:** with `approval.promoteOnRetry: true`, a call that arrives without a token uses the
+  stored token of the same caller's approved request for exactly that action. The token keeps every
+  property it had: bound to the caller and the action, time limited, single use, and spent only when
+  every other control has passed. The journal marks the call with `approvalPromoted: true`. An
+  approved request whose token expired unused no longer blocks a new request for the same call.
+- **Design:** `ApprovalService.promoteOnRetry/approvedToken/tokenExpired`, `GovernanceEngine` step 4,
+  `GatewayFactory` (`approval.promoteOnRetry`, default false).
+- **Tests:** `PromoteOnRetryTest` (promoted once; off by default and a presented token still works; an
+  expired approval is not promoted and can be requested again; a declined request is never promoted;
+  a destructive call still needs its dry-run receipt and the approval is not spent without it).
+- **Limit:** opt in. With it on, the first repeat of the approved call by that caller runs, whoever
+  on the caller's side triggers it. Leave it off when requesters can reach the admin API.
+
 ## Deviations from 0.1 conventions (for maintainer review)
 
 1. **AGENTS.md rule:** every MUTATE and DESTRUCTIVE tool must list `approvalToken` in `required[]`.

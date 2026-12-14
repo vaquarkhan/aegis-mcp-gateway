@@ -81,7 +81,7 @@ public final class StdioMcpClient implements McpClient {
   private final ConcurrentHashMap<Long, CompletableFuture<Map<String, Object>>> pending =
       new ConcurrentHashMap<>();
   private final Object writeLock = new Object();
-  private Process process;
+  private volatile Process process;
   private volatile OutputStream stdin;
   private volatile HttpMcpClient.Era resolved;
 
@@ -325,20 +325,33 @@ public final class StdioMcpClient implements McpClient {
       int c;
       while ((c = r.read()) >= 0) {
         if (c == '\n') {
-          handleLine(line.toString().trim(), limits);
+          if (owns(p)) {
+            handleLine(line.toString().trim(), limits);
+          }
           line.setLength(0);
         } else if (line.length() < maxLineChars) {
           line.append((char) c);
-        } else {
+        } else if (owns(p)) {
           failAll(new IOException("stdio MCP line exceeds " + maxLineChars + " characters"));
           p.destroyForcibly();
+          return;
+        } else {
           return;
         }
       }
     } catch (IOException e) {
       // stream closed
     }
-    failAll(new IOException("stdio MCP server exited"));
+    // A reader belongs to one child. After a timeout the next call starts a new child before this
+    // reader has finished. Failing every pending call here would reject that new child's request.
+    if (owns(p)) {
+      failAll(new IOException("stdio MCP server exited"));
+    }
+  }
+
+  /** True while {@code p} is still the child this client is using. */
+  private boolean owns(Process p) {
+    return process == p;
   }
 
   private void handleLine(String line, JsonLimits limits) {
@@ -396,6 +409,9 @@ public final class StdioMcpClient implements McpClient {
   private void stopProcess() {
     if (process != null) {
       Process p = process;
+      // Drop ownership before the reader sees EOF, so a late exit cannot fail the next child.
+      process = null;
+      stdin = null;
       // Descendants first prevents a launcher or server from leaving helpers behind after timeout.
       p.toHandle()
           .descendants()
@@ -436,8 +452,6 @@ public final class StdioMcpClient implements McpClient {
                 });
         p.destroyForcibly();
       }
-      process = null;
-      stdin = null;
     }
   }
 

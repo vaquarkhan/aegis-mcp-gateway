@@ -512,7 +512,18 @@ public final class GovernanceEngine implements AutoCloseable {
     // breaker, screening or a hook would reject anyway. Step number stays 4 (0.1 audit format).
     ApprovalService.Check approval = null;
     if (!tokens.dryRun() && settings.approvalRequiredFor().contains(tool.toolClass())) {
-      if (tokens.approvalToken() == null) {
+      String presented = tokens.approvalToken();
+      if (presented == null) {
+        // Promote on retry (off unless configured): the same caller repeating the same call uses
+        // the token of its own approved request. A stored token that no longer verifies (expired,
+        // or the tool definition changed) is ignored, and the call asks for approval again.
+        String stored = approvals.approvedToken(caller, t.binding).orElse(null);
+        if (stored != null && approvals.verify(caller, action, t.binding, stored).ok()) {
+          presented = stored;
+          t.approvalPromoted = true;
+        }
+      }
+      if (presented == null) {
         if (!approvals.configuredFor(tool.sourceId())) {
           return deny(
               t,
@@ -531,15 +542,22 @@ public final class GovernanceEngine implements AutoCloseable {
               t,
               Decision.deny(DenyCodes.APPROVAL_REQUIRED, DenyCodes.STEP_APPROVAL, e.getMessage()));
         }
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("approvalRequestId", req.get("id"));
+        details.put("argsDigest", action.argsDigest());
+        if (approvals.promotesOnRetry()) {
+          // Nothing but the approval is missing: repeating this exact call completes it.
+          details.put("repeatToComplete", true);
+        }
         return deny(
             t,
             Decision.deny(
                 DenyCodes.APPROVAL_REQUIRED,
                 DenyCodes.STEP_APPROVAL,
                 "this " + tool.toolClass() + " call needs a per-call approval",
-                Map.of("approvalRequestId", req.get("id"), "argsDigest", action.argsDigest())));
+                details));
       }
-      approval = approvals.verify(caller, action, t.binding, tokens.approvalToken());
+      approval = approvals.verify(caller, action, t.binding, presented);
       if (!approval.ok()) {
         return deny(
             t,
@@ -981,6 +999,10 @@ public final class GovernanceEngine implements AutoCloseable {
     if (t.approvedBy != null) {
       r.put("approvedBy", t.approvedBy);
     }
+    if (t.approvalPromoted) {
+      // The requester did not present the token; the engine used the stored one on a retry.
+      r.put("approvalPromoted", true);
+    }
     if (t.resultDigest != null) {
       r.put("resultDigest", t.resultDigest);
       r.put("isError", t.isError);
@@ -1061,6 +1083,7 @@ public final class GovernanceEngine implements AutoCloseable {
     boolean dryRun;
     CircuitBreakers.Permit permit;
     String correlationId;
+    boolean approvalPromoted;
     String approvedBy;
     String binding;
     Map<String, Object> backendArgs;

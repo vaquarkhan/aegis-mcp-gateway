@@ -380,6 +380,29 @@ class GatewayFactoryTest {
   }
 
   @Test
+  void promoteOnRetryIsOffUnlessTheConfigurationTurnsItOn() throws Exception {
+    Map<String, Object> off =
+        Json.parseObject(
+            """
+            {"approval":{"keyEnv":"AEGIS_SIGNING_KEY"},
+             "access":{"writeGroups":["operators"],"approverGroups":["approvers"]},
+             "policy":{"rules":[{"id":"r","groups":["*"],"classes":["READ","MUTATE","DESTRUCTIVE"]}]},
+             "egress":{"allowCidrs":["127.0.0.0/8"]},
+             "audit":{"file":"promote-off.jsonl"},
+             "sources":[{"id":"s","type":"http","baseUrl":"http://127.0.0.1:1",
+               "tools":[{"name":"t","description":"d","class":"READ"}]}]}""");
+    try (Gateway g = GatewayFactory.build(off, ctx())) {
+      assertFalse(g.engine().approvals().promotesOnRetry());
+    }
+    Map<String, Object> on = new LinkedHashMap<>(off);
+    on.put("approval", Map.of("keyEnv", "AEGIS_SIGNING_KEY", "promoteOnRetry", true));
+    on.put("audit", Map.of("file", "promote-on.jsonl"));
+    try (Gateway g = GatewayFactory.build(on, ctx())) {
+      assertTrue(g.engine().approvals().promotesOnRetry());
+    }
+  }
+
+  @Test
   void unknownKeysAnywhereFailStartup() throws Exception {
     Map<String, Object> cfg =
         new LinkedHashMap<>(
