@@ -41,7 +41,7 @@ Shipped capabilities are not repeated here; they live in [FEATURES.md](FEATURES.
 | Live OpenTelemetry Collector run | Trace export confirmed against a real collector | OTLP span exporter |
 | Sender-constrained tokens | DPoP or mTLS-bound access tokens on the own host | JWT identity, mutual TLS |
 | SPIRE integration | Workload API client, JWT-SVIDs and trust-bundle rotation without restart | SPIFFE X.509-SVID identity |
-| Trusted-proxy identity assertion | Caller identity accepted from a configured, authenticated proxy | identity resolver |
+| Signed identity assertion | A trusted client's assertion carried as a signed token per request, so the asserted user is verified and not only believed | trusted-client identity assertion (F43) |
 | Dynamic secrets | Leased Vault credentials, rotation without restart, HashiCorp Vault namespaces | `secrets.source: vault` |
 | Kafka Admin client security | SASL and SSL client properties with secrets referenced by name (`clientPropertiesEnv`) | `kafka-admin` source |
 | Verifiable dry-run receipts | Signed or Merkle receipts in addition to HMAC receipts | dry-run receipts |

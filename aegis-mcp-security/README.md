@@ -84,7 +84,12 @@ and no governance logic: an admitted caller still goes through every engine cont
    list of project names becomes `project:<name>`, a boolean becomes a named group, an exact value
    listed in a `map` becomes the group written next to it); the claim can be a nested path such as
    `/act/sub`. A mapped claim of the wrong type or with a value that is not a plain name rejects the
-   token. Only `JwtVerifier` carries scopes (`carriesScopes()` is true there and
+   token. When
+   `identity.assertion` is set, `OwnServerPerimeter.admit` then lets a named, authenticated client
+   state the user and groups of the request in headers. The result is a delegated identity (the
+   client is the actor, the user the subject), the groups must match `allowedGroups`, and an
+   assertion from any other caller is refused with 403.
+   Only `JwtVerifier` carries scopes (`carriesScopes()` is true there and
    false by default). Each route has groups (`routes.mcpGroups`, `routes.adminGroups`,
    `metrics.allowedGroups`; empty means any authenticated caller) and optional scopes
    (`routes.mcpScopes`, `routes.adminScopes`, `metrics.requiredScopes`). Required scopes with a
@@ -167,6 +172,7 @@ and no governance logic: an admitted caller still goes through every engine cont
 | --- | --- |
 | `IdentityResolver` | Interface: `resolve`, `authenticate` (returns `Authenticated(caller, scopes)`), `carriesScopes`, `bearer` |
 | `JwtVerifier` (`Settings`, `ClaimGroupRule`) | JWT verification with HS256, or RS256 and ES256 through a cached JWKS; claim-to-group rules |
+| `IdentityAssertion` (`Settings`, `Result`) | Trusted-client identity assertion: who may assert, which groups, and the delegated identity that results |
 | `StaticTokenIdentity` (`Entry`) | SHA-256 token digests mapped to fixed identities |
 | `SpiffeIdentity` | X.509-SVID from the verified TLS client chain, mapped by SPIFFE ID |
 | `OwnServerSecuritySettings` (`CorsPolicy`) | Strict `host` parsing, challenge strings, per-route required scopes |

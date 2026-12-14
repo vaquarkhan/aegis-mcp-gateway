@@ -637,6 +637,7 @@ Before adapting the profile, obtain community agreement on action classes and re
 | `identity.spiffe` | - | `trustDomain` plus `ids[]: {id, actor, groups}`. Needs `tls.clientAuth: require`; `clientCaFile` is the SPIFFE trust bundle. The verified leaf must be an X.509-SVID: not a CA, exactly one URI SAN, a `spiffe://<trustDomain>/<path>` ID with no port, user-info, query, fragment or empty, `.` or `..` segments, and, when key usage is present, `digitalSignature` without `keyCertSign`. An ID that is valid but not listed gets 401. The SVID is read once per request from the TLS session; this host does not fetch SVIDs from a SPIRE agent |
 | `identity.jwt` | see meaning | `issuer`, `audience` (both required), `algorithms` [RS256], `jwksUri`, `hmacSecretEnv`, `groupsClaim` groups, `subjectClaim` sub, `clockSkewSeconds` 60, `jwksTtlSeconds` 3600, `jwksRefreshCooldownSeconds` 30 |
 | `identity.jwt.claimGroups[]` | `[]` | Rules that turn a verified claim into groups: `{claim, prefix}` for a string or list-of-strings claim (each value `v` gives the group `prefix + v`), `{claim, whenTrue}` for a boolean claim, or `{claim, map}` for exact values. `claim` is a top-level name or a path such as `/act/sub`. See [Claims to groups](#claims-to-groups) |
+| `identity.assertion` | off | Trusted-proxy identity assertion: `trustedActors` (required), `userHeader` (required), `groupsHeader`, `allowedGroups`, `defaultGroups`, `required` (true). See [Identity asserted by a trusted client](#identity-asserted-by-a-trusted-client) |
 | `identity.static.tokens[]` | - | `{tokenEnv or sha256, actor, groups}`. A token read from `tokenEnv` must be at least 16 characters; only its SHA-256 digest is kept |
 | `oauth.resource` / `authorizationServers` / `scopesSupported` / `documentation` | - | Off unless `resource` is set. Publishes RFC 9728 protected-resource metadata at `/.well-known/oauth-protected-resource` plus the resource path (unauthenticated by design, like `/healthz`), and adds `resource_metadata` to every 401 `WWW-Authenticate` challenge. `authorizationServers` and `documentation` must be https (http only for loopback), because clients open them. Setting any of the other `oauth` keys without `resource` stops startup, because nothing would be published |
 | `oauth.allowAudienceMismatch` | `false` | `oauth.resource` must equal `identity.jwt.audience`, because MCP requires audience-bound tokens. Set `true` only when your authorization server uses a different audience value on purpose |
@@ -697,3 +698,57 @@ claimGroups:
 The fields an ASF sign-in returns (`uid`, `projects`, `pmcs`, `isMember`, `isChair`) are the
 worked example. The rules were exercised with locally signed tokens shaped like that sign-in
 result, not with a token issued by the ASF. Aegis is not an Apache project.
+
+### Identity asserted by a trusted client
+
+One agent runtime or model gateway often serves many people with a single credential. Without more
+information every call looks like the same caller. `identity.assertion` lets a named, authenticated
+client say which user a request is for.
+
+```yaml
+host:
+  identity:
+    type: static                       # jwt and spiffe work the same way
+    static:
+      tokens:
+        - {tokenEnv: AGENT_RUNTIME_TOKEN, actor: agent-runtime, groups: []}
+    assertion:
+      trustedActors: [agent-runtime]   # only these authenticated clients may assert
+      userHeader: X-Aegis-User         # the user the request is for
+      groupsHeader: X-Aegis-Groups     # optional: comma-separated groups
+      allowedGroups: ["project:*", "pmc:*"]
+      defaultGroups: []                # groups every asserted user receives
+      required: true                   # a trusted client without a user is refused
+```
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `trustedActors` | required | Actor names of the clients that may assert. Exact match. The client must be a plain identity, not one that already acts for someone |
+| `userHeader` | required | Header with the user name: a letter or digit, then letters, digits and `. _ @ -`, at most 128 characters |
+| `groupsHeader` | - | Header with a comma-separated group list, at most 64 groups |
+| `allowedGroups` | `[]` | Required with `groupsHeader`. Each entry is an exact group name or a prefix ending in `*`. A bare `*` is refused |
+| `defaultGroups` | `[]` | Groups added to every asserted identity |
+| `required` | `true` | When `false`, a trusted client that sends no user is served as itself with its own groups |
+
+What the gateway does with it:
+
+- The client is authenticated first, by the configured identity type. Assertion never replaces
+  authentication, and a wrong token is still 401.
+- The request is then governed as a delegated identity. The audit record has `actor` (the client),
+  `effectiveSubject` (the asserted user), `actorChain` and `authMethod: asserted:<client method>`.
+- Policy, route groups, rate limits, sessions and approval requests use the asserted user and the
+  asserted groups. The client's own groups are not inherited.
+- An asserted identity can never approve a request, accept a quarantined definition, revoke a token
+  or release a retained result. Those need the person's own credential.
+- The client's token is never offered to RFC 8693 token exchange as the user's token.
+
+Requests that are refused with 403 `identity assertion refused` (the reason is logged, not returned):
+
+- an assertion header from a caller that is not in `trustedActors`;
+- a trusted client without a user while `required` is true;
+- a repeated assertion header, groups without a user, or a user equal to the client's own name;
+- a user or group that is not a plain name, a group outside `allowedGroups`, or more than 64 groups.
+
+What it does not do: it does not verify the user. The trusted client is believed, so a client that
+forwards a header its own caller set passes that trust on. Use a signed token for the user where
+the client can carry one.

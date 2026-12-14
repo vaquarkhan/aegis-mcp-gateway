@@ -707,6 +707,27 @@ Each entry has five parts:
   exercised with locally signed tokens shaped like the ASF sign-in result, not with a token issued by
   the ASF. Aegis is not an Apache project.
 
+
+## F43. Identity asserted by a trusted client
+
+- **Issue:** an agent runtime or model gateway that serves many people with one credential makes
+  every call look like the same caller, so per-caller policy and separation of duties collapse.
+- **Solution:** `host.identity.assertion` lets a named, authenticated client state the user and groups
+  of a request in headers. The result is always a delegated identity: the client stays the actor and
+  the only entry in the actor chain, the asserted user is the subject. Policy, route groups, rate
+  limits, sessions and approval requests follow the asserted user. Groups must match the operator's
+  `allowedGroups`, the client's own groups are not inherited, and an assertion from anyone else is
+  refused, not ignored. Because the identity is delegated, it can never approve, accept a quarantined
+  definition, revoke a token or release a result, and the client's token is never used for token
+  exchange.
+- **Design:** `security.identity.IdentityAssertion`, `OwnServerPerimeter.admit`,
+  `OwnServerSecuritySettings.assertion`.
+- **Tests:** `IdentityAssertionTest` (a trusted client asserts a delegated identity with only allowed
+  groups; an assertion from anyone else is refused, not ignored; two callers through one client are
+  distinct).
+- **Limit:** the trusted client is believed; the user is not verified. Prefer a signed token for the
+  user (`identity.type: jwt`) where the client can carry one. Own host only.
+
 ## Deviations from 0.1 conventions (for maintainer review)
 
 1. **AGENTS.md rule:** every MUTATE and DESTRUCTIVE tool must list `approvalToken` in `required[]`.
