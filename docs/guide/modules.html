@@ -124,7 +124,7 @@
         <thead><tr><th>Order</th><th>Control (step)</th><th>What is checked</th><th>Denial</th></tr></thead>
         <tbody>
           <tr><td>1</td><td>Exposure (1)</td><td>Tool exists and is active; quarantined entries are hidden; <code>allowedGroups</code>; write and destructive groups for MUTATE and DESTRUCTIVE tools.</td><td><code>NOT_EXPOSED</code>, <code>CATALOG_INTEGRITY</code>, <code>READONLY_CALLER</code></td></tr>
-          <tr><td>2</td><td>Input and scope (2)</td><td>Schema validation (depth 64), control-token parsing, typed resources by JSON pointer, per-tool <code>actionScopes</code> (exact verified OAuth scopes), resource scopes.</td><td><code>INVALID_INPUT</code>, <code>SCOPE_DENIED</code></td></tr>
+          <tr><td>2</td><td>Input and scope (2)</td><td>Schema validation (depth 64), control-token parsing, typed resources by JSON pointer, per-tool <code>actionScopes</code> (exact verified OAuth scopes), resource scopes. A resource rule with a <code>lookup</code> then runs one READ tool of the same source to turn an id into a stable name, and the scope check runs again on that name; a lookup that fails denies.</td><td><code>INVALID_INPUT</code>, <code>SCOPE_DENIED</code></td></tr>
           <tr><td>3</td><td>Policy (3)</td><td>Rule policy (deny overrides, default deny) and optional OPA. A missing or failed decision denies.</td><td><code>POLICY_DENIED</code></td></tr>
           <tr><td>4</td><td>Egress (5)</td><td>Every executor target and every URL found in the arguments: scheme, host allow list, user-info, and every DNS answer against denied address classes unless an allowed CIDR covers it.</td><td><code>EGRESS_DENIED</code></td></tr>
           <tr><td>5</td><td>Rate and budget (6)</td><td>Per-caller and per-caller-per-tool windows and an hourly cost budget.</td><td><code>RATE_LIMITED</code>, <code>BUDGET_EXCEEDED</code></td></tr>
@@ -141,6 +141,7 @@
       <ul>
         <li><strong>Signed tokens.</strong> HMAC-SHA256; the key must be at least 32 bytes. Tokens longer than 8 KiB are refused, and token JSON is parsed with an 8 KiB, depth-4 limit.</li>
         <li><strong>Approvals.</strong> At most 100 new requests per principal per hour (429 above that). Request ids must match <code>apr_[0-9a-f]{32}</code>. A requester cannot approve their own request, a delegated identity cannot approve, and a decision is journaled before it takes effect; if the journal write fails, the decision is not made (503).</li>
+        <li><strong>Resource lookups.</strong> A resource rule with <code>lookup: {tool, pointer, type}</code> runs a READ tool of the same source before policy and adds the result as a second typed resource, for example <code>flink:job-name:orders-enrichment</code>. The lookup uses the source's credential, is egress checked, breaker guarded and charged as one READ, fails closed with <code>SCOPE_DENIED</code>, is bound into approvals and receipts, and is journaled in <code>resolvedResources</code>. Nothing is cached.</li>
         <li><strong>Catalog integrity.</strong> Modes <code>TOFU</code> and <code>REQUIRE_PINS</code>. A changed definition is quarantined. Acceptance through the admin API requires the reviewed digest in <code>Aegis-Definition-Digest</code> and succeeds only if the current definition still has that digest.</li>
         <li><strong>Audit journal.</strong> Append-only JSONL, each record hash-linked to the previous one from a zero genesis hash, with one writer per file (a second writer in the same or another process is refused, and the tail is read under the writer lock), optional fsync, an 8 MiB per-record bound, and a refusal to continue on a partial, oversized or unverifiable last record. Verification reads a stable prefix and does not hold the writer lock.</li>
         <li><strong>JSON limits.</strong> Inbound documents default to 1 MiB and depth 32; configuration and audit records allow 8 MiB and depth 64.</li>
@@ -148,7 +149,7 @@
         <li><strong>Breaker accounting.</strong> Only failures a source marks as availability failures count toward the breaker, so a caller cannot open a shared breaker with requests the backend rejects for that caller alone.</li>
       </ul>
       <p class="boundary"><strong>Operator responsibility.</strong> Tool classes and resource pointers are operator-authored. Use <code>REQUIRE_PINS</code> for catalogs with MUTATE or DESTRUCTIVE tools; in TOFU mode the first definition seen becomes the pin. The egress guard covers HTTP destinations Aegis contacts; stdio children, database and ZooKeeper clients, and plugins that open their own sockets need a default-deny network policy around the process. Screening and redaction reduce risk and are heuristic. Between the egress check and the executor's own connection a name can be re-resolved; use IP literals or CIDRs where that matters. A local hash chain is tamper-evident when its head is also retained elsewhere: <code>AuditCheckpointPolicy</code> makes the journal export its head to a separate file and refuse to reopen a journal that is shorter than or different at the last exported head, and <code>AuditCheckpointVerifier</code> checks every exported head offline. <code>SignedCatalogManifest</code> verifies Ed25519-signed pin lists before reading them.</p>
-      <p><strong>Tests:</strong> GovernanceEngineTest, ControlsTest, OutputGuardTest, ContentGovernorTest, HooksTest, ContentHooksTest, SeparationOfDutiesTest, HashChainFileAuditSinkTest, AuditCheckpointTest, SignedCatalogManifestTest, JsonTest, ObservabilityTest.</p>
+      <p><strong>Tests:</strong> GovernanceEngineTest, ControlsTest, OutputGuardTest, ContentGovernorTest, HooksTest, ContentHooksTest, SeparationOfDutiesTest, ResourceLookupTest, HashChainFileAuditSinkTest, AuditCheckpointTest, SignedCatalogManifestTest, JsonTest, ObservabilityTest.</p>
     </section>
 
     <section id="aegis-mcp" class="module">
@@ -278,6 +279,7 @@
           <tr><td>mcp: resources.uriPatterns / prompts.names / completions</td><td>off</td><td>Resources need specific URI globs (<code>*</code> is refused); prompts and completions are opt-in.</td></tr>
           <tr><td>http: baseUrl / tools[]</td><td>required</td><td>Declarative REST tools: name, description, inputSchema, request (method GET, path, query, body, headers), response (pointer, status check, maxBytes 1 MiB).</td></tr>
           <tr><td>tools.&lt;name&gt;.class / resources / dryRun / allowedGroups / actionScopes / timeoutMs</td><td>see CONFIGURATION</td><td>Per-tool classification, typed resources, preview mode (GATEWAY, ARGUMENT, TOOL), visibility, required OAuth scopes and timeout.</td></tr>
+          <tr><td>tools.&lt;name&gt;.resources[].lookup</td><td>off</td><td><code>{tool, pointer, type}</code> on a rule with one pointer: a READ tool of the same source, run before policy, whose result at <code>pointer</code> becomes a second typed resource. Fails closed with <code>SCOPE_DENIED</code>. The offline policy test takes the value from the case (<code>lookups</code>).</td></tr>
           <tr><td>settings</td><td>{}</td><td>Plugin source settings, validated strictly.</td></tr>
         </tbody>
       </table></div>
@@ -308,7 +310,7 @@
         </tbody>
       </table></div>
       <p class="boundary"><strong>Operator responsibility.</strong> The <code>sql-readonly</code> hook is a keyword and shape guard: a statement that passes may still call a writing function, so pair READ SQL tools with a read-only database credential or classify them MUTATE. Every secret the file names is read through one <code>secrets.source</code>: the environment, one file per name in a mounted directory, or one Vault KV v2 secret read at start-up (validated against OpenBao 2.7.1). Values are not refreshed while the gateway runs.</p>
-      <p><strong>Tests:</strong> GatewayFactoryTest, HttpSourcesAndWiringTest, RemoteHookTest, SqlReadOnlyHookTest, DryRunPreviewToolTest, OpaPolicyTest, SecretProvidersTest, AuditCheckpointAndManifestConfigTest, and, with <code>-Pvault-integration</code>, VaultKvSecretProviderIT.</p>
+      <p><strong>Tests:</strong> GatewayFactoryTest, HttpSourcesAndWiringTest, RemoteHookTest, SqlReadOnlyHookTest, DryRunPreviewToolTest, OpaPolicyTest, SecretProvidersTest, AuditCheckpointAndManifestConfigTest, ResourceLookupConfigTest, and, with <code>-Pvault-integration</code>, VaultKvSecretProviderIT.</p>
     </section>
 
     <section id="aegis-mcp-security" class="module">

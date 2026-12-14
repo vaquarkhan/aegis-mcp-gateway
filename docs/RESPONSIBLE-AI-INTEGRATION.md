@@ -50,6 +50,7 @@ gateway is a caller in front of the own host:
 | Approval without carrying a token | The repeated call uses the stored approval (F47) | `PromoteOnRetryTest` |
 | Approver notification | A signed event when a request opens and when it is decided (F49) | `ApprovalNotifyTest`, `ApprovalNotifyConfigTest`, `ApprovalWebhookTest` |
 | Preview on hold | The gateway runs the dry run of a held DESTRUCTIVE call and keeps the receipt (F50) | `PreviewOnHoldTest`, `ApprovalRaceTest`, `PreviewOnHoldConfigTest` |
+| Resource lookups | Policy names a job by a stable attribute, not only by the id in the call (F51) | `ResourceLookupTest`, `ResourceLookupConfigTest`, `PolicyTestCommandTest` |
 
 What has not been run: LLMAO's portal, a real ASF-issued token, RAI Governor as the client, and any
 of this behind Knox. Section 8 lists the open points.

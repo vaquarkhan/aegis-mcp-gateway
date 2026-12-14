@@ -236,4 +236,71 @@ class PolicyTestCommandTest {
     assertEquals(credentials, isolatedSource.get("credentials"));
     assertEquals("operator-pins.json", isolatedCatalog.get("pinFile"));
   }
+
+  @Test
+  void aLookupCaseUsesTheSuppliedValueAndTouchesNoBackend() throws Exception {
+    AtomicInteger backendHits = new AtomicInteger();
+    HttpServer backend = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+    backend.createContext(
+        "/",
+        ex -> {
+          backendHits.incrementAndGet();
+          ex.sendResponseHeaders(200, -1);
+          ex.close();
+        });
+    backend.start();
+    try {
+      Path cfg =
+          Files.writeString(
+              dir.resolve("lookup.json"),
+              """
+                    {"gateway": {"name": "gw-lookup"},
+                     "access": {"writeGroups": ["project:flink"], "destructiveGroups": ["project:flink"], "approverGroups": ["approvers"]},
+                     "approval": {"keyEnv": "AEGIS_SIGNING_KEY"},
+                     "policy": {"rules": [
+                       {"id": "read", "groups": ["project:flink"], "classes": ["READ"]},
+                       {"id": "ops", "groups": ["project:flink"], "classes": ["DESTRUCTIVE"],
+                        "resources": ["flink:job:*", "flink:job-name:*"]},
+                       {"id": "protected-job", "effect": "DENY", "groups": ["*"],
+                        "tools": ["flink_stop_job"], "resources": ["flink:job-name:clickstream-*"]}]},
+                     "egress": {"allowCidrs": ["127.0.0.0/8"]},
+                     "audit": {"file": "real-audit.jsonl"},
+                     "sources": [{"id": "flink", "type": "http", "baseUrl": "http://127.0.0.1:%d", "tools": [
+                       {"name": "flink_get_job", "description": "Get.", "class": "READ",
+                        "inputSchema": {"type": "object", "properties": {"jobId": {"type": "string"}},
+                                        "required": ["jobId"]},
+                        "request": {"method": "GET", "path": "/jobs/{jobId}"}},
+                       {"name": "flink_stop_job", "description": "Stop.", "class": "DESTRUCTIVE",
+                        "inputSchema": {"type": "object",
+                          "properties": {"jobId": {"type": "string"}}, "required": ["jobId"]},
+                        "request": {"method": "POST", "path": "/jobs/{jobId}/stop"},
+                        "resources": [{"type": "flink:job", "pointer": "/jobId",
+                                       "lookup": {"tool": "flink_get_job", "pointer": "/name",
+                                                  "type": "flink:job-name"}}]}]}]}
+                    """
+                  .formatted(backend.getAddress().getPort()));
+      Path cases =
+          Files.writeString(
+              dir.resolve("lookup-cases.json"),
+              """
+                    {"cases": [
+                      {"name": "protected by name", "caller": {"actor": "janedoe", "groups": ["project:flink"]},
+                       "tool": "flink_stop_job", "arguments": {"jobId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+                       "lookups": {"flink:job-name": "clickstream-sessionize"}, "expect": "POLICY_DENIED"},
+                      {"name": "without the looked-up value", "caller": {"actor": "janedoe", "groups": ["project:flink"]},
+                       "tool": "flink_stop_job", "arguments": {"jobId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+                       "expect": "SCOPE_DENIED"},
+                      {"name": "an allowed job still needs approval",
+                       "caller": {"actor": "janedoe", "groups": ["project:flink"]},
+                       "tool": "flink_stop_job", "arguments": {"jobId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
+                       "lookups": {"flink:job-name": "orders-enrichment"}, "expect": "APPROVAL_REQUIRED"}]}
+                    """);
+      Run ok = cli("--policy-test", cfg.toString(), cases.toString());
+      assertEquals(Main.OK, ok.code(), ok.out() + ok.err());
+      assertTrue(ok.out().contains("OK cases=3 passed=3 failed=0"), ok.out());
+      assertEquals(0, backendHits.get(), "the offline test does not call the backend");
+    } finally {
+      backend.stop(0);
+    }
+  }
 }

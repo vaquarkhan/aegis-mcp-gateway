@@ -1566,6 +1566,10 @@ public final class GatewayFactory {
     String deploymentSubjectDigest;
     Map<String, ToolSettings> tools = new LinkedHashMap<>();
     Map<String, ToolExecutor> executorsByName = new LinkedHashMap<>();
+
+    /** Input schemas of this source's tools where the gateway has them without a round trip. */
+    Map<String, Map<String, Object>> schemasByName = new LinkedHashMap<>();
+
     ContentSettings content;
     ContentSource contentSource;
     Supplier<Map<String, String>> discovery;
@@ -1587,6 +1591,9 @@ public final class GatewayFactory {
         try {
           for (ToolSource.SourcedTool st : source.discover()) {
             found.put(st.descriptor().name(), st.executor());
+            if (st.descriptor().inputSchema() != null) {
+              schemasByName.putIfAbsent(st.descriptor().name(), st.descriptor().inputSchema());
+            }
           }
         } catch (Exception e) {
           throw new ConfigException(
@@ -1600,6 +1607,83 @@ public final class GatewayFactory {
         sourceExecutors = found;
       }
       return sourceExecutors;
+    }
+
+    /**
+     * Resolves each resource lookup to the executor of the READ tool it names, with the rules a
+     * {@code dryRun.previewTool} follows: another tool of this source, listed and explicitly READ.
+     */
+    private List<ResourceRule> withLookupExecutors(
+        List<ResourceRule> rules, String upstream, ToolSource.SourcedTool st) {
+      List<ResourceRule> out = new ArrayList<>();
+      for (ResourceRule rule : rules) {
+        ResourceRule.Lookup lookup = rule.lookup();
+        if (lookup == null) {
+          out.add(rule);
+          continue;
+        }
+        String where =
+            "source "
+                + id
+                + " tool "
+                + upstream
+                + ": resources lookup tool '"
+                + lookup.tool()
+                + "'";
+        if (lookup.tool().equals(upstream)) {
+          throw new ConfigException(where + " must be a different tool");
+        }
+        ToolSettings ls = tools.get(lookup.tool());
+        if (ls == null || ls.toolClass() != ToolClass.READ) {
+          throw new ConfigException(
+              where
+                  + " must be listed in this source's tools: section with class READ,"
+                  + " because a lookup runs before the call is decided and must not change anything");
+        }
+        ToolExecutor executor = executorsByName.get(lookup.tool());
+        if (executor == null && !st.executor().dispatchesByUpstreamName()) {
+          executor = executorsOfSource().get(lookup.tool());
+          if (executor == null) {
+            throw new ConfigException(where + " is not a tool of this source");
+          }
+        }
+        if (executor == null) {
+          executor = st.executor();
+        }
+        // The lookup tool receives one argument and nothing else. Where its input schema is
+        // known here, a name the tool does not take, or a tool that needs more than that one
+        // value, would deny every call at run time; say so at startup instead.
+        Map<String, Object> schema = schemasByName.get(lookup.tool());
+        if (schema == null) {
+          schema = ls.inputSchema();
+        }
+        if (schema != null) {
+          Map<String, Object> props = JsonValues.object(schema, "properties");
+          if (props != null && !props.containsKey(lookup.argument())) {
+            throw new ConfigException(
+                where
+                    + ": lookup.argument '"
+                    + lookup.argument()
+                    + "' is not a property of that tool's input schema");
+          }
+          List<Object> needed = JsonValues.asList(schema.get("required"));
+          if (needed != null) {
+            for (Object name : needed) {
+              if (!lookup.argument().equals(name)) {
+                throw new ConfigException(
+                    where
+                        + " requires the argument '"
+                        + name
+                        + "', and a lookup sends only '"
+                        + lookup.argument()
+                        + "'");
+              }
+            }
+          }
+        }
+        out.add(rule.withLookupExecutor(executor));
+      }
+      return out;
     }
 
     Optional<GovernedTool> bind(ToolSource.SourcedTool st) {
@@ -1746,7 +1830,7 @@ public final class GatewayFactory {
               id,
               st.descriptor(),
               cls,
-              s == null ? List.of() : s.resources(),
+              s == null ? List.of() : withLookupExecutors(s.resources(), upstream, st),
               dry,
               s == null ? Set.of() : s.allowedGroups(),
               s == null ? Set.of() : s.actionScopes(),
@@ -2121,6 +2205,7 @@ public final class GatewayFactory {
           ToolSettings ts = toolSettings(t, true);
           sb.tools.put(name, ts);
           sb.executorsByName.put(name, exec);
+          sb.schemasByName.put(name, schema);
           tools.add(new ToolSource.SourcedTool(d, exec));
         }
         if (tools.isEmpty()) {
@@ -2258,9 +2343,39 @@ public final class GatewayFactory {
       for (String p : r.strings("pointers")) {
         ptrs.add(JsonPointer.parse(p));
       }
-      res.add(
-          new ResourceRule(
-              r.requiredString("type"), ptrs, r.string("join", "."), r.bool("required", true)));
+      ResourceRule.Lookup lookup = null;
+      if (r.has("lookup")) {
+        // A second resource read from the backend: a stable attribute of what the call names by
+        // id. The tool is resolved to its executor when the source is bound.
+        ConfigNode lk = r.child("lookup");
+        try {
+          lookup =
+              new ResourceRule.Lookup(
+                  lk.requiredString("type"),
+                  lk.requiredString("tool"),
+                  JsonPointer.parse(lk.requiredString("pointer")),
+                  // The lookup tool's argument that receives the value. Unset: the name the call
+                  // used, the last segment of this rule's pointer.
+                  lk.string("argument", null),
+                  null);
+        } catch (IllegalArgumentException e) {
+          throw new ConfigException(lk.path() + ": " + e.getMessage());
+        }
+        if (lookup.type().equals(r.requiredString("type"))) {
+          throw lk.error("type", "must differ from the type of the resource it is looked up for");
+        }
+      }
+      try {
+        res.add(
+            new ResourceRule(
+                r.requiredString("type"),
+                ptrs,
+                r.string("join", "."),
+                r.bool("required", true),
+                lookup));
+      } catch (IllegalArgumentException e) {
+        throw new ConfigException(r.path() + ": " + e.getMessage());
+      }
     }
     ConfigNode dry = t.child("dryRun");
     String mode = dry.has("mode") ? dry.requiredString("mode").toUpperCase(Locale.ROOT) : null;

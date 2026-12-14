@@ -187,6 +187,13 @@ ApprovalRequest:
       type: array
       items: {type: string}
       description: Typed resources the call touches, for example "flink:job:a1b2".
+    resolvedResources:
+      type: array
+      items: {type: string}
+      description: >
+        The entries of resources that the call did not name: a resource lookup read them from the
+        backend (resources[].lookup). Every entry is also in resources. Absent when the call has
+        no looked-up resource. The journal field of the same name holds the same values.
     argsDigest:
       type: string
       description: sha256 digest of the canonical arguments the backend would receive.
@@ -244,6 +251,7 @@ Fields that appear only when the call that opened the request carried them:
 | `correlationId` | The call that opened the request carried a request id |
 | `traceId` | The call that opened the request had a trace id. Requests stored before this change may have none |
 | `receiptOrigin` | `gateway`: the preview in `evidence` was run by the gateway when it held the call |
+| `resolvedResources` | The call's resources include a value a resource lookup read from the backend |
 
 ### Error
 

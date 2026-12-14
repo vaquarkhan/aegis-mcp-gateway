@@ -77,7 +77,8 @@ import java.util.Optional;
  *
  * <pre>
  *  1 exposure      tool exists, is not quarantined, caller may see it, write unlock
- *  2 input+scope   control values split out, schema subset, resources by JSON pointer, scopes
+ *  2 input+scope   control values split out, schema subset, resources by JSON pointer, scopes;
+ *                  a configured resource lookup (one screened value, LOOKUP_INTENT journaled first)
  *  3 policy        PDP over the full canonical action (deny-overrides, default deny)
  *  5 egress        declared targets and nested HTTP(S) URLs; every DNS answer returned by the check
  *  6 rate/budget   atomic counters, charged for every admitted attempt
@@ -92,6 +93,12 @@ import java.util.Optional;
  * </pre>
  *
  * Any exception inside a control is a denial (fail-closed).
+ *
+ * <p>The one exception to "never before" is a resource lookup ({@code resources[].lookup}, off
+ * unless configured): a READ at step 2 that uses the source credential before policy. It is sent
+ * only the value the rule's pointer selects, after that value is screened and URL checked, and a
+ * {@code LOOKUP_INTENT} record is journaled before the backend is contacted. A failed lookup denies
+ * with {@code SCOPE_DENIED}.
  */
 public final class GovernanceEngine implements AutoCloseable {
 
@@ -221,8 +228,19 @@ public final class GovernanceEngine implements AutoCloseable {
    * offline policy test.
    */
   public Explanation explain(CallerIdentity caller, ToolCall call) {
+    return explain(caller, call, Map.of());
+  }
+
+  /**
+   * As {@link #explain(CallerIdentity, ToolCall)}, for tools whose resources include a lookup. An
+   * explanation touches no backend, so the value a lookup would return is supplied here, keyed by
+   * the lookup's resource type. A lookup without a supplied value denies, as a failed lookup does.
+   */
+  public Explanation explain(CallerIdentity caller, ToolCall call, Map<String, String> lookedUp) {
     Trace t =
         new Trace("explain", call, caller, clock.millis(), TraceContext.from(call.meta(), null));
+    t.offline = true;
+    t.suppliedLookups = lookedUp == null ? Map.of() : lookedUp;
     Decision denial;
     try {
       denial = preflight(t);
@@ -362,6 +380,23 @@ public final class GovernanceEngine implements AutoCloseable {
       }
       resources.addAll(ex.resources());
     }
+    if (hasLookups(tool)
+        && caller.scopes().containsAll(tool.actionScopes())
+        && (settings.scopes().isEmpty() || !resources.isEmpty())) {
+      // A lookup reads the backend, so it runs only for a call that has passed everything checked
+      // so far, including the scope of the resources it names itself.
+      if (!settings.scopes().isEmpty()) {
+        String out = ScopeRule.firstOutOfScope(settings.scopes(), caller, resources);
+        if (out != null) {
+          return Decision.deny(
+              DenyCodes.SCOPE_DENIED, DenyCodes.STEP_SCOPE, "resource out of scope: " + out);
+        }
+      }
+      Decision lookupDenial = resolveLookups(t, tool, args, resources);
+      if (lookupDenial != null) {
+        return lookupDenial;
+      }
+    }
     // The digest an approval or dry-run receipt is bound to must cover EVERYTHING the backend will
     // receive. On an MRTR retry that includes the client's elicitation answers and the opaque
     // requestState, so an approver sees them and a token cannot be reused with different answers.
@@ -404,8 +439,15 @@ public final class GovernanceEngine implements AutoCloseable {
     if (!settings.scopes().isEmpty() && !resources.isEmpty()) {
       String out = ScopeRule.firstOutOfScope(settings.scopes(), caller, resources);
       if (out != null) {
+        // A looked-up value is backend text the caller did not send. The denial names its type
+        // only; the value stays in the journal (resolvedResources).
+        String attribute = t.resolvedTypes.get(out);
         return Decision.deny(
-            DenyCodes.SCOPE_DENIED, DenyCodes.STEP_SCOPE, "resource out of scope: " + out);
+            DenyCodes.SCOPE_DENIED,
+            DenyCodes.STEP_SCOPE,
+            attribute == null
+                ? "resource out of scope: " + out
+                : "resource attribute " + attribute + " is out of scope");
       }
     }
 
@@ -845,7 +887,203 @@ public final class GovernanceEngine implements AutoCloseable {
   }
 
   private ApprovalService.RequestContext requestContext(Trace t) {
-    return new ApprovalService.RequestContext(t.correlationId, t.tc.traceId());
+    return new ApprovalService.RequestContext(t.correlationId, t.tc.traceId(), t.resolved);
+  }
+
+  private static boolean hasLookups(GovernedTool tool) {
+    for (ResourceRule rule : tool.resources()) {
+      if (rule.lookup() != null) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Adds the looked-up resources of the call to {@code resources}.
+   *
+   * @return a denial, or null when every lookup produced a resource
+   */
+  private Decision resolveLookups(
+      Trace t, GovernedTool tool, Map<String, Object> args, List<String> resources) {
+    for (ResourceRule rule : tool.resources()) {
+      ResourceRule.Lookup lookup = rule.lookup();
+      if (lookup == null) {
+        continue;
+      }
+      int named = rule.extract(args).resources().size();
+      if (named == 0) {
+        continue; // an optional resource the call does not name has nothing to look up
+      }
+      if (named > 1) {
+        return Decision.deny(
+            DenyCodes.SCOPE_DENIED,
+            DenyCodes.STEP_SCOPE,
+            "resource attribute " + lookup.type() + " needs a call that names one " + rule.type());
+      }
+      // The lookup tool gets the one value the rule's pointer selected, under the argument name
+      // the rule gives it, and nothing else of the call. Policy has not decided yet, so the rest
+      // of the caller's arguments must not reach the backend.
+      Object selected = rule.pointers().get(0).resolve(args).orElse(null);
+      if (selected instanceof List<?> one && one.size() == 1) {
+        selected = one.get(0);
+      }
+      if (selected == null) {
+        return Decision.deny(
+            DenyCodes.SCOPE_DENIED,
+            DenyCodes.STEP_SCOPE,
+            "resource attribute " + lookup.type() + " could not be looked up (no value)");
+      }
+      Map<String, Object> lookupArgs = Map.of(lookup.argument(), selected);
+      // The value is screened before it is sent, as step 8 would screen it later.
+      if (settings.argumentScreen().mode() != ControlMode.OFF) {
+        Optional<String> hit = settings.argumentScreen().firstMatch(lookupArgs);
+        if (hit.isPresent()) {
+          if (settings.argumentScreen().mode() == ControlMode.ENFORCE) {
+            return Decision.deny(
+                DenyCodes.PROMPT_INJECTION,
+                DenyCodes.STEP_INJECTION,
+                "arguments match an injection pattern");
+          }
+          t.governance.put("screeningMatch", hit.get());
+        }
+      }
+      ResourceRule.Extraction found;
+      if (t.offline) {
+        String supplied = t.suppliedLookups.get(lookup.type());
+        if (supplied == null) {
+          return Decision.deny(
+              DenyCodes.SCOPE_DENIED,
+              DenyCodes.STEP_SCOPE,
+              "resource attribute "
+                  + lookup.type()
+                  + " comes from a backend lookup; an offline evaluation has to supply it");
+        }
+        found = lookup.resourceFor(supplied);
+      } else {
+        // The lookup is a backend read made for this caller, so it is charged like one.
+        Action probe =
+            new Action(
+                lookup.tool(),
+                ToolClass.READ,
+                tool.sourceId(),
+                List.copyOf(resources),
+                Digests.canonicalSha256(lookupArgs),
+                List.of());
+        String rateCode = settings.rateLimiter().admit(state, t.caller, probe, clock.instant());
+        if (rateCode != null) {
+          return Decision.deny(
+              rateCode,
+              DenyCodes.STEP_RATE,
+              rateCode.equals(DenyCodes.RATE_LIMITED)
+                  ? "call rate limit reached"
+                  : "call budget exhausted");
+        }
+        found = runLookup(t, tool, lookup, lookupArgs, resources);
+      }
+      if (!found.ok()) {
+        return Decision.deny(DenyCodes.SCOPE_DENIED, DenyCodes.STEP_SCOPE, found.error());
+      }
+      resources.addAll(found.resources());
+      t.resolved.addAll(found.resources());
+      for (String r : found.resources()) {
+        t.resolvedTypes.put(r, lookup.type());
+      }
+    }
+    return null;
+  }
+
+  /**
+   * One lookup: egress check, breaker, a journal record of the intent, the gateway's credential, a
+   * bounded read. Fails closed: when the intent cannot be journaled, no credential is resolved and
+   * the backend is not contacted.
+   *
+   * @param lookupArgs the one argument the lookup tool receives
+   * @param named the resources the call names itself, for the intent record
+   */
+  private ResourceRule.Extraction runLookup(
+      Trace t,
+      GovernedTool tool,
+      ResourceRule.Lookup lookup,
+      Map<String, Object> lookupArgs,
+      List<String> named) {
+    String what = "resource attribute " + lookup.type() + " could not be looked up";
+    if (lookup.executor() == null) {
+      return new ResourceRule.Extraction(List.of(), what + " (no executor)");
+    }
+    try {
+      List<URI> targets = new ArrayList<>(lookup.executor().egressTargets(lookupArgs));
+      if (checkArgumentUrls) {
+        targets.addAll(EgressGuard.urlsIn(lookupArgs));
+      }
+      for (URI u : targets) {
+        String why = settings.egressGuard().check(u);
+        if (why != null) {
+          return new ResourceRule.Extraction(List.of(), what + " (egress: " + why + ")");
+        }
+      }
+    } catch (RuntimeException e) {
+      return new ResourceRule.Extraction(List.of(), what + " (egress target unknown)");
+    }
+    CircuitBreakers.Permit permit = breakers.acquire(tool.sourceId());
+    if (permit == CircuitBreakers.Permit.DENIED) {
+      return new ResourceRule.Extraction(List.of(), what + " (backend circuit is open)");
+    }
+    // The read happens before the call is decided, so it gets an intent record of its own. As
+    // with ALLOW_INTENT, a journal that cannot record it stops the read.
+    try {
+      Map<String, Object> intent = record(t, "LOOKUP_INTENT", Decision.allow());
+      intent.remove("outcome"); // the call itself is not decided yet
+      intent.put("lookupTool", lookup.tool());
+      intent.put("lookupType", lookup.type());
+      intent.put("resources", List.copyOf(named));
+      audit.append(intent);
+    } catch (Exception e) {
+      breakers.release(tool.sourceId(), permit);
+      LOG.log(
+          System.Logger.Level.ERROR,
+          "audit journal unavailable; resource lookup refused for " + LogSafe.token(t.requestId),
+          e);
+      return new ResourceRule.Extraction(
+          List.of(), what + " (the audit journal could not record the lookup)");
+    }
+    Map<String, String> creds;
+    try {
+      creds = credentials.credentialsFor(tool.sourceId(), t.caller);
+    } catch (Exception e) {
+      breakers.release(tool.sourceId(), permit);
+      return new ResourceRule.Extraction(List.of(), what + " (credentials unavailable)");
+    }
+    ToolResult result;
+    try {
+      result =
+          lookup
+              .executor()
+              .execute(
+                  new ExecutionContext(
+                      t.requestId,
+                      lookup.tool(),
+                      lookupArgs,
+                      t.caller,
+                      creds,
+                      tool.timeoutMillis(),
+                      false,
+                      t.tc.header(),
+                      RoundTrip.NONE));
+      breakers.success(tool.sourceId(), permit);
+    } catch (ToolExecutor.ExecutionException e) {
+      if (e.availabilityFailure()) {
+        breakers.failure(tool.sourceId(), permit);
+      } else {
+        breakers.release(tool.sourceId(), permit);
+      }
+      return new ResourceRule.Extraction(
+          List.of(), what + (e.timeout() ? " (timeout)" : " (backend error)"));
+    } catch (RuntimeException e) {
+      breakers.failure(tool.sourceId(), permit);
+      return new ResourceRule.Extraction(List.of(), what + " (backend error)");
+    }
+    return lookup.resolve(result);
   }
 
   private boolean keptReceiptValid(CallerIdentity caller, Action action, String binding) {
@@ -1153,6 +1391,10 @@ public final class GovernanceEngine implements AutoCloseable {
     if (t.heldPreview) {
       r.put("previewOnHold", true);
     }
+    if (!t.resolved.isEmpty()) {
+      // Resources that were read from the backend by a lookup, not named by the call.
+      r.put("resolvedResources", List.copyOf(t.resolved));
+    }
     if (t.resultDigest != null) {
       r.put("resultDigest", t.resultDigest);
       r.put("isError", t.isError);
@@ -1238,6 +1480,13 @@ public final class GovernanceEngine implements AutoCloseable {
     String approvalRequestId;
     String receiptOrigin;
     boolean heldPreview;
+    boolean offline;
+    Map<String, String> suppliedLookups = Map.of();
+    final List<String> resolved = new ArrayList<>();
+
+    /** Looked-up resource to its type, so a denial can name the type without the value. */
+    final Map<String, String> resolvedTypes = new LinkedHashMap<>();
+
     String binding;
     Map<String, Object> backendArgs;
     String resultDigest;
