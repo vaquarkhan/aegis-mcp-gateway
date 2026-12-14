@@ -20,6 +20,7 @@ import io.github.vaquarkhan.aegis.config.ConfigNode;
 import io.github.vaquarkhan.aegis.engine.model.CallerIdentity;
 import io.github.vaquarkhan.aegis.engine.model.Digests;
 import io.github.vaquarkhan.aegis.security.identity.IdentityAssertion;
+import io.github.vaquarkhan.aegis.security.identity.IdentityChain;
 import io.github.vaquarkhan.aegis.security.identity.IdentityResolver;
 import io.github.vaquarkhan.aegis.security.identity.JwtVerifier;
 import io.github.vaquarkhan.aegis.security.identity.SpiffeIdentity;
@@ -176,6 +177,23 @@ public record OwnServerSecuritySettings(
     return adminPort >= 0;
   }
 
+  /** What {@link #startupWarnings} says when {@code host.identity.secondary.jwt} is configured. */
+  public static final String SECOND_ISSUER_WARNING =
+      "host.identity.secondary.jwt is configured: separation of duties and one vote per approver"
+          + " recognise a person by name only (NFKC and case folded), whichever issuer signed"
+          + " the token. A person must carry the same name on both issuers (the value of each"
+          + " block's subjectClaim), or that person can approve a request their own call opened."
+          + " Aegis cannot check this; it is the operator's duty.";
+
+  /**
+   * Notices about this configuration that the host logs once, at WARNING, when it starts. They
+   * describe a duty the operator has that the gateway cannot check; they do not stop startup.
+   */
+  public List<String> startupWarnings() {
+    // An identity chain exists only for host.identity.secondary.jwt.
+    return identity instanceof IdentityChain ? List.of(SECOND_ISSUER_WARNING) : List.of();
+  }
+
   /** OAuth scopes a token must carry to reach {@code route}; empty means no scope requirement. */
   public Set<String> requiredScopes(OwnServerPerimeter.RouteGroup route) {
     return requiredScopes.getOrDefault(route, Set.of());
@@ -330,44 +348,8 @@ public record OwnServerSecuritySettings(
     String jwtAudience = null;
     if ("jwt".equals(type)) {
       ConfigNode j = id.child("jwt");
-      String secretEnv = j.string("hmacSecretEnv", null);
-      byte[] secret = null;
-      if (secretEnv != null) {
-        String v = env.apply(secretEnv);
-        if (v == null) {
-          throw new ConfigException(
-              "config.host.identity.jwt.hmacSecretEnv names " + secretEnv + " which is not set");
-        }
-        secret = v.getBytes(StandardCharsets.UTF_8);
-      }
-      String jwks = j.string("jwksUri", null);
-      List<String> algs = j.strings("algorithms");
       jwtAudience = j.string("audience", null);
-      try {
-        resolver =
-            new JwtVerifier(
-                new JwtVerifier.Settings(
-                    j.requiredString("issuer"),
-                    j.requiredString("audience"),
-                    Set.copyOf(algs.isEmpty() ? List.of("RS256") : algs),
-                    secret,
-                    jwks == null ? null : URI.create(jwks),
-                    j.string("groupsClaim", "groups"),
-                    j.string("subjectClaim", "sub"),
-                    j.integer("clockSkewSeconds", 60),
-                    j.integer("jwksTtlSeconds", 3600),
-                    j.integer("jwksRefreshCooldownSeconds", 30),
-                    claimGroups(j)),
-                clock,
-                // requireJti: refuse tokens without a token id. requireRevocation: refuse every
-                // token
-                // until the gateway's shared revocation list is bound (AegisServer binds it at
-                // start).
-                new JwtVerifier.TokenIdPolicy(
-                    j.bool("requireJti", false), j.bool("requireRevocation", false)));
-      } catch (IllegalArgumentException e) {
-        throw new ConfigException("config.host.identity.jwt: " + e.getMessage());
-      }
+      resolver = jwtVerifier(j, env, clock);
       id.child("static");
     } else if ("static".equals(type)) {
       List<StaticTokenIdentity.Entry> entries = new ArrayList<>();
@@ -432,6 +414,20 @@ public record OwnServerSecuritySettings(
     } else {
       throw new ConfigException(
           "config.host.identity.type must be jwt, static or spiffe (anonymous access is not supported)");
+    }
+
+    // A second JWT issuer, tried only when the primary identity does not accept the request. It
+    // exists for deployments where tool calls arrive with tokens from one issuer (a model gateway
+    // signing for its users) and people reach the admin API with tokens from another (a portal).
+    // Each verifier checks its own issuer, audience and key, so a token is never accepted by one
+    // on the strength of the other.
+    ConfigNode secondary = id.child("secondary");
+    if (secondary.has("jwt")) {
+      if ("spiffe".equals(type)) {
+        throw secondary.error("jwt", "cannot be combined with identity.type spiffe");
+      }
+      resolver =
+          new IdentityChain(List.of(resolver, jwtVerifier(secondary.child("jwt"), env, clock)));
     }
 
     // Trusted-proxy identity assertion: off unless a client is named. It applies after whichever
@@ -633,6 +629,44 @@ public record OwnServerSecuritySettings(
         adminHost,
         adminPort,
         assertion);
+  }
+
+  /** A JWT verifier from one {@code jwt} block ({@code identity.jwt} or {@code secondary.jwt}). */
+  private static JwtVerifier jwtVerifier(ConfigNode j, Function<String, String> env, Clock clock) {
+    String secretEnv = j.string("hmacSecretEnv", null);
+    byte[] secret = null;
+    if (secretEnv != null) {
+      String v = env.apply(secretEnv);
+      if (v == null) {
+        throw new ConfigException(
+            j.path() + ".hmacSecretEnv names " + secretEnv + " which is not set");
+      }
+      secret = v.getBytes(StandardCharsets.UTF_8);
+    }
+    String jwks = j.string("jwksUri", null);
+    List<String> algs = j.strings("algorithms");
+    try {
+      return new JwtVerifier(
+          new JwtVerifier.Settings(
+              j.requiredString("issuer"),
+              j.requiredString("audience"),
+              Set.copyOf(algs.isEmpty() ? List.of("RS256") : algs),
+              secret,
+              jwks == null ? null : URI.create(jwks),
+              j.string("groupsClaim", "groups"),
+              j.string("subjectClaim", "sub"),
+              j.integer("clockSkewSeconds", 60),
+              j.integer("jwksTtlSeconds", 3600),
+              j.integer("jwksRefreshCooldownSeconds", 30),
+              claimGroups(j)),
+          clock,
+          // requireJti: refuse tokens without a token id. requireRevocation: refuse every token
+          // until the gateway's shared revocation list is bound (AegisServer binds it at start).
+          new JwtVerifier.TokenIdPolicy(
+              j.bool("requireJti", false), j.bool("requireRevocation", false)));
+    } catch (IllegalArgumentException e) {
+      throw new ConfigException(j.path() + ": " + e.getMessage());
+    }
   }
 
   /** {@code identity.jwt.claimGroups}: rules that turn verified claims into groups. */

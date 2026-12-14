@@ -273,6 +273,9 @@ Messages a portal can show. The `error` text is stable; match on status and text
   new request.
 - **The token is single use and short lived.** It expires at `tokenExpiresAt` and is spent by the
   first call that passes every other control.
+- **A requester may not need the token.** When the gateway sets `approval.promoteOnRetry: true`,
+  the requester repeats the same call after the approval and the gateway applies the stored token
+  itself. The token keeps the properties above. A portal's part is the same either way.
 - **Listing does not change state.** The list routes and the read route are safe to poll.
 - **New fields may appear.** Additions to an answer are new fields; an existing field keeps its
   meaning. A client should ignore a field it does not know.

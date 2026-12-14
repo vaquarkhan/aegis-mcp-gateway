@@ -104,6 +104,7 @@ It is an identifier and no control reads it. Headers that carry credentials or p
 | `approval.requiredFor` | `[MUTATE, DESTRUCTIVE]` | Classes needing per-call approval. READ stops startup. An explicit empty list turns per-call approval off for every class, so use it only in tests |
 | `approval.requestTtlSeconds` / `tokenTtlSeconds` | 1800 / 600 | Lifetimes |
 | `approval.advertiseControlArguments` | `true` | Show `approvalToken` / `dryRun` / `dryRunReceipt` as optional properties on write tools |
+| `approval.promoteOnRetry` | `false` | When the same caller repeats the same call after its request was approved, use the stored approval token without the caller presenting it. See [Approval without carrying a token](#approval-without-carrying-a-token) |
 | `vrp.enabled` / `vrp.ttlSeconds` | `true` / 900 | DESTRUCTIVE needs a dry-run receipt |
 
 
@@ -153,6 +154,32 @@ arguments (the same `output` redaction rules as tool results, capped at 8 KiB) a
 preview. That evidence is stored in the state store with the request until it expires, so treat the
 state store like the audit journal. Every decision is journaled as `APPROVAL_DECISION` before it takes
 effect; if the journal cannot record it, the decision is not made and the caller gets 503.
+
+### Approval without carrying a token
+
+Normally the requester collects the approval token with `GET /approvals/{id}` and presents it on
+the repeated call. A caller that reaches Aegis only through another gateway cannot do that: an agent
+behind a model gateway has no route to the admin API. For that case:
+
+```yaml
+approval:
+  keyEnv: AEGIS_APPROVAL_KEY
+  promoteOnRetry: true
+```
+
+- When a call arrives without a token and the same caller has an approved, unused request for
+  exactly this action, Aegis uses the stored token itself. The journal record of that call carries
+  `approvalPromoted: true` next to `approvedBy`.
+- Nothing else about the approval changes. The token is bound to that caller and that exact action,
+  it expires after `tokenTtlSeconds`, it works once, and it is spent only when every other control
+  has passed. A DESTRUCTIVE call still needs its dry-run receipt, and a call without one does not
+  spend the approval.
+- A stored token that no longer verifies (it expired, or the tool definition changed) is ignored and
+  the call opens a new request. A declined request is never promoted.
+- A presented token still works when this is on.
+
+Leave it off when requesters can reach the admin API. With it on, the first repeat of the approved
+call by that caller runs, whoever on the caller's side triggers it.
 
 ## `sources[]`
 
@@ -692,6 +719,7 @@ Before adapting the profile, obtain community agreement on action classes and re
 | `identity.spiffe` | - | `trustDomain` plus `ids[]: {id, actor, groups}`. Needs `tls.clientAuth: require`; `clientCaFile` is the SPIFFE trust bundle. The verified leaf must be an X.509-SVID: not a CA, exactly one URI SAN, a `spiffe://<trustDomain>/<path>` ID with no port, user-info, query, fragment or empty, `.` or `..` segments, and, when key usage is present, `digitalSignature` without `keyCertSign`. An ID that is valid but not listed gets 401. The SVID is read once per request from the TLS session; this host does not fetch SVIDs from a SPIRE agent |
 | `identity.jwt` | see meaning | `issuer`, `audience` (both required), `algorithms` [RS256], `jwksUri`, `hmacSecretEnv`, `groupsClaim` groups, `subjectClaim` sub, `clockSkewSeconds` 60, `jwksTtlSeconds` 3600, `jwksRefreshCooldownSeconds` 30 |
 | `identity.jwt.claimGroups[]` | `[]` | Rules that turn a verified claim into groups: `{claim, prefix}` for a string or list-of-strings claim (each value `v` gives the group `prefix + v`), `{claim, whenTrue}` for a boolean claim, or `{claim, map}` for exact values. `claim` is a top-level name or a path such as `/act/sub`. See [Claims to groups](#claims-to-groups) |
+| `identity.secondary.jwt` | off | A second JWT issuer, configured with the same settings as `identity.jwt` and verified with its own signing keys, tried only when the primary identity does not accept the request. Not with `identity.type: spiffe`. See [A second issuer](#a-second-issuer) |
 | `identity.assertion` | off | Trusted-proxy identity assertion: `trustedActors` (required), `userHeader` (required), `groupsHeader`, `allowedGroups`, `defaultGroups`, `required` (true). See [Identity asserted by a trusted client](#identity-asserted-by-a-trusted-client) |
 | `identity.static.tokens[]` | - | `{tokenEnv or sha256, actor, groups}`. A token read from `tokenEnv` must be at least 16 characters; only its SHA-256 digest is kept |
 | `oauth.resource` / `authorizationServers` / `scopesSupported` / `documentation` | - | Off unless `resource` is set. Publishes RFC 9728 protected-resource metadata at `/.well-known/oauth-protected-resource` plus the resource path (unauthenticated by design, like `/healthz`), and adds `resource_metadata` to every 401 `WWW-Authenticate` challenge. `authorizationServers` and `documentation` must be https (http only for loopback), because clients open them. Setting any of the other `oauth` keys without `resource` stops startup, because nothing would be published |
@@ -753,6 +781,42 @@ claimGroups:
 The fields an ASF sign-in returns (`uid`, `projects`, `pmcs`, `isMember`, `isChair`) are the
 worked example. The rules were exercised with locally signed tokens shaped like that sign-in
 result, not with a token issued by the ASF. Aegis is not an Apache project.
+
+### A second issuer
+
+Tool calls and people can arrive with tokens from different issuers: a model gateway signs for the
+calls it forwards, and a portal signs for the people who approve. `identity.secondary.jwt` adds the
+second one.
+
+```yaml
+host:
+  identity:
+    type: jwt
+    jwt:                                   # tool calls, signed by the model gateway
+      issuer: https://llmao.example.org
+      audience: aegis
+      jwksUri: https://llmao.example.org/.well-known/jwks.json
+    secondary:
+      jwt:                                 # people, signed by the portal
+        issuer: https://portal.example.org
+        audience: aegis-admin
+        jwksUri: https://portal.example.org/jwks
+        subjectClaim: uid
+        claimGroups:
+          - {claim: pmcs, prefix: "pmc:"}
+```
+
+- The secondary issuer is tried only when the primary identity does not accept the request. A request
+  neither accepts is unauthenticated (401).
+- Each block is a complete check of its own: issuer, audience, algorithms and key. A token is never
+  accepted by one block on the strength of the other, so give the two different audiences.
+- Both blocks take the same keys, including `claimGroups`, `requireJti` and `requireRevocation`.
+- It cannot be combined with `identity.type: spiffe`.
+- Separation of duties and one vote per approver recognise a person by name, after NFKC and case
+  folding, whichever issuer signed the token. Nothing links two different names. Make sure a person
+  carries the same name on both issuers (the value of each block's `subjectClaim`), or that person
+  can approve a request their own call opened. The gateway cannot check this and logs it as a
+  warning at startup.
 
 ### Identity asserted by a trusted client
 

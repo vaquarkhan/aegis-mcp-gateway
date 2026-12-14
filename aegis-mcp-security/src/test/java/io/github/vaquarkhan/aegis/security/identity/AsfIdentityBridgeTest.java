@@ -232,6 +232,98 @@ class AsfIdentityBridgeTest {
   }
 
   @Test
+  void aSecondIssuerIsTriedOnlyWhenTheFirstRefusesAndNeitherAcceptsTheOthersTokens()
+      throws Exception {
+    Map<String, String> env =
+        Map.of(
+            "ASF_BRIDGE_SECRET",
+            SECRET_TEXT,
+            "OTHER_SECRET",
+            "another-issuer-secret-0123456789abcdef");
+    String config =
+        """
+        {"listen":{"host":"127.0.0.1","port":0},
+         "identity":{"type":"jwt",
+           "jwt":{"issuer":"https://gateway.example","audience":"aegis",
+             "algorithms":["HS256"],"hmacSecretEnv":"OTHER_SECRET"},
+           "secondary":{"jwt":{"issuer":"https://llmao.apache.example",
+             "audience":"https://aegis.apache.example/mcp",
+             "algorithms":["HS256"],"hmacSecretEnv":"ASF_BRIDGE_SECRET","subjectClaim":"uid",
+             "claimGroups":[{"claim":"pmcs","prefix":"pmc:"}]}}}}""";
+    OwnServerPerimeter perimeter =
+        new OwnServerPerimeter(
+            OwnServerSecuritySettings.parse(
+                Json.parseObject(config), dir, env::get, new JwtVerifierTest.MutableClock()));
+    // A portal token (second issuer) is accepted and mapped by the second issuer's rules.
+    OwnServerPerimeter.Admission portal =
+        perimeter.admit(OwnServerPerimeter.RouteGroup.ADMIN, bearer(token(janedoe())));
+    assertTrue(portal.allowed());
+    assertEquals("https://llmao.apache.example", portal.caller().issuer());
+    assertTrue(portal.caller().groups().contains("pmc:httpd"));
+    // The same claims signed with the second issuer's key but naming the first issuer: refused.
+    Map<String, Object> forged = janedoe();
+    forged.put("iss", "https://gateway.example");
+    forged.put("aud", "aegis");
+    forged.put("sub", "janedoe");
+    assertEquals(
+        401, perimeter.admit(OwnServerPerimeter.RouteGroup.ADMIN, bearer(token(forged))).status());
+    // A first-issuer token is accepted by the first issuer and carries none of the portal groups.
+    String first =
+        JwtVerifierTest.sign(
+            Map.of("alg", "HS256", "typ", "JWT"),
+            forged,
+            env.get("OTHER_SECRET").getBytes(StandardCharsets.UTF_8));
+    OwnServerPerimeter.Admission gateway =
+        perimeter.admit(OwnServerPerimeter.RouteGroup.MCP, bearer(first));
+    assertTrue(gateway.allowed());
+    assertEquals("https://gateway.example", gateway.caller().issuer());
+    assertEquals(Set.of(), gateway.caller().groups());
+  }
+
+  @Test
+  void aSecondIssuerComesWithAStartupWarningThatAPersonNeedsOneNameOnBothIssuers()
+      throws Exception {
+    Map<String, String> env =
+        Map.of(
+            "ASF_BRIDGE_SECRET",
+            SECRET_TEXT,
+            "OTHER_SECRET",
+            "another-issuer-secret-0123456789abcdef");
+    String primary =
+        """
+        "jwt":{"issuer":"https://gateway.example","audience":"aegis",
+          "algorithms":["HS256"],"hmacSecretEnv":"OTHER_SECRET"}""";
+    String secondary =
+        """
+        ,"secondary":{"jwt":{"issuer":"https://llmao.apache.example",
+          "audience":"https://aegis.apache.example/mcp",
+          "algorithms":["HS256"],"hmacSecretEnv":"ASF_BRIDGE_SECRET","subjectClaim":"uid"}}""";
+    String head = "{\"listen\":{\"host\":\"127.0.0.1\",\"port\":0},\"identity\":{\"type\":\"jwt\",";
+    OwnServerSecuritySettings two =
+        OwnServerSecuritySettings.parse(
+            Json.parseObject(head + primary + secondary + "}}"),
+            dir,
+            env::get,
+            new JwtVerifierTest.MutableClock());
+    assertEquals(
+        List.of(OwnServerSecuritySettings.SECOND_ISSUER_WARNING),
+        two.startupWarnings(),
+        "separation of duties compares names, and nothing links a name across issuers");
+    String warning = two.startupWarnings().get(0);
+    assertTrue(warning.contains("host.identity.secondary.jwt"), warning);
+    assertTrue(warning.contains("same name on both issuers"), warning);
+    assertTrue(warning.contains("operator's duty"), warning);
+
+    OwnServerSecuritySettings one =
+        OwnServerSecuritySettings.parse(
+            Json.parseObject(head + primary + "}}"),
+            dir,
+            env::get,
+            new JwtVerifierTest.MutableClock());
+    assertEquals(List.of(), one.startupWarnings(), "one issuer, nothing to warn about");
+  }
+
+  @Test
   void rulesAreValidatedWhenConfigured() {
     assertThrows(
         IllegalArgumentException.class, () -> new JwtVerifier.ClaimGroupRule("", "p:", null));

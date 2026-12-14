@@ -602,6 +602,79 @@ class GatewayHostTest {
   }
 
   @Test
+  void aSecondIssuerIsAnnouncedAtStartupWithTheOperatorsDutyAboutNames() throws Exception {
+    List<String> seen = Collections.synchronizedList(new ArrayList<>());
+    HttpServer backend = rest(seen);
+    List<String> warnings = Collections.synchronizedList(new ArrayList<>());
+    java.util.logging.Logger serverLog =
+        java.util.logging.Logger.getLogger(AegisServer.class.getName());
+    java.util.logging.Handler capture =
+        new java.util.logging.Handler() {
+          @Override
+          public void publish(java.util.logging.LogRecord record) {
+            if (record.getLevel() == java.util.logging.Level.WARNING) {
+              warnings.add(record.getMessage());
+            }
+          }
+
+          @Override
+          public void flush() {}
+
+          @Override
+          public void close() {}
+        };
+    serverLog.addHandler(capture);
+    try {
+      // One issuer: nothing is said.
+      Path cfg = config(backend.getAddress().getPort());
+      try (Gateway single =
+              GatewayFactory.build(cfg, BuildContext.defaults(dir).withEnv(ENV::get));
+          AegisServer server =
+              new AegisServer(
+                  single,
+                  OwnServerSecuritySettings.parse(
+                      single.hostSection("host"), dir, ENV::get, Clock.systemUTC()))) {
+        server.start();
+      }
+      assertFalse(warnings.contains(OwnServerSecuritySettings.SECOND_ISSUER_WARNING));
+
+      // With host.identity.secondary.jwt the gateway says what it cannot check.
+      Map<String, Object> raw = new LinkedHashMap<>(Json.parseObject(Files.readString(cfg)));
+      Map<String, Object> host = new LinkedHashMap<>(JsonValues.asObject(raw.get("host")));
+      Map<String, Object> identity = new LinkedHashMap<>(JsonValues.asObject(host.get("identity")));
+      identity.put(
+          "secondary",
+          Map.of(
+              "jwt",
+              Map.of(
+                  "issuer",
+                  "https://portal.test",
+                  "audience",
+                  "aegis-admin",
+                  "algorithms",
+                  List.of("HS256"),
+                  "hmacSecretEnv",
+                  "JWT_SECRET")));
+      host.put("identity", identity);
+      raw.put("host", host);
+      Files.writeString(cfg, Json.write(raw));
+      try (Gateway two = GatewayFactory.build(cfg, BuildContext.defaults(dir).withEnv(ENV::get));
+          AegisServer server =
+              new AegisServer(
+                  two,
+                  OwnServerSecuritySettings.parse(
+                      two.hostSection("host"), dir, ENV::get, Clock.systemUTC()))) {
+        server.start();
+      }
+      assertTrue(
+          warnings.contains(OwnServerSecuritySettings.SECOND_ISSUER_WARNING), warnings.toString());
+    } finally {
+      serverLog.removeHandler(capture);
+      backend.stop(0);
+    }
+  }
+
+  @Test
   void corsPreflightCannotAdvertiseAnOriginTheMcpHandlerRejects() throws Exception {
     List<String> seen = Collections.synchronizedList(new ArrayList<>());
     HttpServer backend = rest(seen);

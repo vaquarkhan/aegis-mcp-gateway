@@ -28,6 +28,7 @@ import io.github.vaquarkhan.aegis.engine.spi.ScopeChallenge;
 import io.github.vaquarkhan.aegis.engine.spi.SubjectToken;
 import io.github.vaquarkhan.aegis.mcp.http.McpHttpRequest;
 import io.github.vaquarkhan.aegis.mcp.http.McpHttpResponse;
+import io.github.vaquarkhan.aegis.security.identity.IdentityChain;
 import io.github.vaquarkhan.aegis.security.identity.JwtVerifier;
 import io.github.vaquarkhan.aegis.security.perimeter.ClientAddressLimiter;
 import io.github.vaquarkhan.aegis.security.perimeter.OwnServerPerimeter;
@@ -155,17 +156,18 @@ public final class AegisServer implements AutoCloseable {
               + "preflight must never advertise an origin the MCP handler will reject");
     }
     checkCompleteControlPerimeter(gateway.completeControl(), settings);
-    if (settings.identity() instanceof JwtVerifier jwt
-        && jwt.idPolicy().requireRevocation()
-        && !gateway.durableState()) {
-      // O-3 A: a revocation that lives only in one replica's memory is lost on restart.
-      throw new IllegalArgumentException(
-          "host.identity.jwt.requireRevocation needs a durable, shared state store"
-              + " (state.type derby-local or postgres); the in-memory store forgets revocations on restart");
-    }
-    // Gateway-side token revocation: the JWT verifier consults the gateway's shared state store.
-    if (settings.identity() instanceof JwtVerifier jwt && gateway.revocations() != null) {
-      jwt.bindRevocations(gateway.revocations());
+    // Every JWT verifier counts: the primary one and, with host.identity.secondary, the second.
+    for (JwtVerifier jwt : IdentityChain.jwtVerifiers(settings.identity())) {
+      if (jwt.idPolicy().requireRevocation() && !gateway.durableState()) {
+        // O-3 A: a revocation that lives only in one replica's memory is lost on restart.
+        throw new IllegalArgumentException(
+            "host.identity.jwt.requireRevocation needs a durable, shared state store"
+                + " (state.type derby-local or postgres); the in-memory store forgets revocations on restart");
+      }
+      // Gateway-side token revocation: the JWT verifier consults the gateway's shared state store.
+      if (gateway.revocations() != null) {
+        jwt.bindRevocations(gateway.revocations());
+      }
     }
     SSLContext ssl = null;
     if (settings.keystore() != null) {
@@ -242,11 +244,12 @@ public final class AegisServer implements AutoCloseable {
           "completeControl.enabled requires host.adminListen (the admin API must"
               + " not share the MCP listener)");
     }
-    if (settings.identity() instanceof JwtVerifier jwt
-        && !(jwt.idPolicy().requireJti() && jwt.idPolicy().requireRevocation())) {
-      throw new IllegalArgumentException(
-          "completeControl.enabled requires host.identity.jwt.requireJti and"
-              + " requireRevocation (a stolen token must be revocable at the gateway)");
+    for (JwtVerifier jwt : IdentityChain.jwtVerifiers(settings.identity())) {
+      if (!(jwt.idPolicy().requireJti() && jwt.idPolicy().requireRevocation())) {
+        throw new IllegalArgumentException(
+            "completeControl.enabled requires host.identity.jwt.requireJti and"
+                + " requireRevocation (a stolen token must be revocable at the gateway)");
+      }
     }
   }
 
@@ -291,6 +294,9 @@ public final class AegisServer implements AutoCloseable {
             + ":"
             + port()
             + settings.mcpPath());
+    for (String warning : settings.startupWarnings()) {
+      LOG.log(System.Logger.Level.WARNING, warning);
+    }
   }
 
   public int port() {

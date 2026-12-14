@@ -264,6 +264,7 @@ public final class GatewayFactory {
               + "; an approver's group membership is only checked when they decide, so a token must be spent promptly");
     }
     boolean advertiseControls = approval.bool("advertiseControlArguments", true);
+    boolean promoteOnRetry = approval.bool("promoteOnRetry", false);
 
     ConfigNode vrpNode = root.child("vrp");
     boolean vrpEnabled = vrpNode.bool("enabled", true);
@@ -1134,6 +1135,7 @@ public final class GatewayFactory {
             ctx.clock(),
             sink,
             gatewayName);
+    approvals.promoteOnRetry(promoteOnRetry);
     VrpService vrp = new VrpService(signingKey, state, Duration.ofSeconds(vrpTtl), ctx.clock());
     GovernanceSettings settings =
         new GovernanceSettings(

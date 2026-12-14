@@ -42,6 +42,8 @@ codes that need maintainer review before they become part of the registry.
 Notes:
 
 - Approval is evaluated after steps 5 to 8 (see ARCHITECTURE.md section 4) but keeps step number 4.
+- `approval.promoteOnRetry` does not change a code or a step. A call without a presented token is
+  not denied with `APPROVAL_REQUIRED` when a stored approval for that exact call is used.
 - `tools/call` denials are tool results with `isError: true` and the decision in `_meta`, so the
   agent can read the reason (and the approval request id).
 - Resources, prompts and completion use the same codes and steps. Because their MCP results have
