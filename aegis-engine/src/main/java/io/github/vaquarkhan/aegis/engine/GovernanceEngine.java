@@ -35,6 +35,7 @@ import io.github.vaquarkhan.aegis.engine.json.Json;
 import io.github.vaquarkhan.aegis.engine.model.Action;
 import io.github.vaquarkhan.aegis.engine.model.CallerIdentity;
 import io.github.vaquarkhan.aegis.engine.model.ControlTokens;
+import io.github.vaquarkhan.aegis.engine.model.CorrelationId;
 import io.github.vaquarkhan.aegis.engine.model.Decision;
 import io.github.vaquarkhan.aegis.engine.model.DenyCodes;
 import io.github.vaquarkhan.aegis.engine.model.Digests;
@@ -247,8 +248,16 @@ public final class GovernanceEngine implements AutoCloseable {
   public CallOutcome call(CallerIdentity caller, ToolCall call) {
     String rid = "req_" + randomHex(12);
     long t0 = clock.millis();
-    Trace trace = new Trace(rid, call, caller, t0, TraceContext.from(call.meta(), null));
+    // A request id from the system in front of the gateway (bound by the front door) is journaled
+    // and exported with the decision; a valid traceparent still decides the trace id.
+    String correlationId = CorrelationId.current().orElse(null);
+    Trace trace =
+        new Trace(rid, call, caller, t0, TraceContext.from(call.meta(), null, correlationId));
+    trace.correlationId = correlationId;
     trace.governance.put("traceId", trace.tc.traceId());
+    if (correlationId != null) {
+      trace.governance.put("correlationId", correlationId);
+    }
     try {
       return govern(trace);
     } catch (RuntimeException e) {
@@ -826,7 +835,8 @@ public final class GovernanceEngine implements AutoCloseable {
             d.step(),
             reachedBackend,
             clock.millis() - t.startMillis,
-            span);
+            span,
+            t.correlationId);
     Listeners.notify(settings.listeners(), e);
   }
 
@@ -937,6 +947,9 @@ public final class GovernanceEngine implements AutoCloseable {
     if (t.tc.parentSpanId() != null) {
       r.put("parentSpanId", t.tc.parentSpanId());
     }
+    if (t.correlationId != null) {
+      r.put("correlationId", t.correlationId);
+    }
     r.put("protocolVersion", safe(t.call.protocolVersion()));
     r.put("actor", t.caller.actor());
     r.put("effectiveSubject", t.caller.effectiveSubject());
@@ -1046,6 +1059,7 @@ public final class GovernanceEngine implements AutoCloseable {
     Action action;
     boolean dryRun;
     CircuitBreakers.Permit permit;
+    String correlationId;
     String approvedBy;
     String binding;
     Map<String, Object> backendArgs;

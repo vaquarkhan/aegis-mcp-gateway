@@ -65,7 +65,31 @@ The own host parses `host:` with the same lookup, so `host.identity.static.token
 | `maxRequestBytes` | 1 MiB | Inbound JSON bound |
 | `sessionIdleSeconds` / `maxSessions` | 1800 / 10000 | Legacy session limits |
 | `name` / `version` | gateway name / build | serverInfo |
+| `correlationHeader` | - | Name of the HTTP request header that carries the calling system's request id, for example `X-Request-Id`. Off unless set. See [Correlation id](#correlation-id) |
 
+
+### Correlation id
+
+A system in front of the gateway (a model gateway, a portal) usually has its own request id. Aegis
+records it so one id joins that system's record to the Aegis journal and span.
+
+- **Where it is read.** The single-valued HTTP header named in `server.correlationHeader` first,
+  when one is configured and it carries an accepted value. That header is set by the system in
+  front of the gateway, so the client cannot replace it: a value in
+  `params._meta["io.github.vaquarkhan.aegis/correlationId"]` is then ignored. Without a configured
+  header, or without an accepted value in it, the `_meta` value is used, on every transport.
+- **What is accepted.** 1 to 128 characters from `A-Z a-z 0-9 . _ : -`. Anything else, or a repeated
+  header, is ignored. When neither carries an accepted value, the request is served without a
+  correlation id.
+- **Where it goes.** Every audit record of the request (`correlationId`), the decision block returned
+  to the client, and the span attribute `aegis.correlation_id`.
+- **Trace id.** A valid W3C `traceparent` always decides the trace id. When the request has none and
+  the correlation id is a UUID or 32 hex characters, it is also used as the trace id (lower case, no
+  dashes). Any other correlation id leaves the trace id random.
+
+It is an identifier and no control reads it. Headers that carry credentials or protocol state
+(`Authorization`, `Cookie`, `traceparent`, the `Mcp-*` headers and similar) are refused as
+`correlationHeader`, because the value is written to the journal.
 ## `access`, `approval`, `vrp`
 
 | Key | Default | Meaning |

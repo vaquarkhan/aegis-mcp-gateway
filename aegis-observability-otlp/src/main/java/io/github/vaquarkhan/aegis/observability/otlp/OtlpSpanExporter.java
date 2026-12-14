@@ -247,6 +247,11 @@ public final class OtlpSpanExporter implements DecisionListener, AutoCloseable {
     if (!e.sourceId().isEmpty()) {
       attrs.add(attribute("aegis.source", e.sourceId()));
     }
+    if (e.correlationId() != null && !e.correlationId().isEmpty()) {
+      // The request id of the system in front of the gateway (a model gateway's prompt-log id),
+      // so a span can be joined to that system's record. An identifier, never a credential.
+      attrs.add(attribute("aegis.correlation_id", e.correlationId()));
+    }
     attrs.add(intAttribute("aegis.step", e.step()));
     attrs.add(boolAttribute("aegis.reached_backend", e.reachedBackend()));
 

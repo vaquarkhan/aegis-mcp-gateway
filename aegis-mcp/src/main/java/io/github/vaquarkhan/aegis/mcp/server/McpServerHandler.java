@@ -22,6 +22,7 @@ import io.github.vaquarkhan.aegis.engine.json.Json;
 import io.github.vaquarkhan.aegis.engine.json.JsonException;
 import io.github.vaquarkhan.aegis.engine.json.JsonValues;
 import io.github.vaquarkhan.aegis.engine.model.CallerIdentity;
+import io.github.vaquarkhan.aegis.engine.model.CorrelationId;
 import io.github.vaquarkhan.aegis.engine.model.Decision;
 import io.github.vaquarkhan.aegis.engine.model.RoundTrip;
 import io.github.vaquarkhan.aegis.engine.model.ToolCall;
@@ -196,6 +197,8 @@ public final class McpServerHandler {
     String modernVersion =
         meta == null ? null : JsonValues.string(meta, McpVersions.META_PROTOCOL_VERSION);
 
+    // The calling system's request id, bound for this request so the engine journals it.
+    CorrelationId.Scope correlation = CorrelationId.bind(correlationId(req, meta));
     try {
       if (modernVersion != null
           || (meta != null && meta.containsKey(McpVersions.META_PROTOCOL_VERSION))) {
@@ -205,7 +208,30 @@ public final class McpServerHandler {
     } catch (RpcError e) {
       return McpHttpResponse.json(
           e.httpStatus, JsonRpc.error(notification ? null : id, e.code, e.getMessage(), e.data));
+    } finally {
+      correlation.close();
     }
+  }
+
+  /**
+   * The correlation id of a request. The single-valued HTTP header named in {@code
+   * server.correlationHeader} wins when it carries a valid value: it is set by the system in front
+   * of the gateway, and {@code params._meta} is written by the client, which must not be able to
+   * replace the operator's id with one of its own. Without a configured header, or without a valid
+   * value in it (absent, repeated, not a plain token), {@code params._meta} is used. When neither
+   * is valid the request is still served, with no correlation id.
+   *
+   * @param req the HTTP request; null on stdio, which has no headers
+   */
+  private String correlationId(McpHttpRequest req, Map<String, Object> meta) {
+    String header = options.correlationHeader();
+    if (req != null && header != null && req.headerCount(header) == 1) {
+      String fromHeader = CorrelationId.accept(req.header(header));
+      if (fromHeader != null) {
+        return fromHeader;
+      }
+    }
+    return meta == null ? null : CorrelationId.accept(meta.get(CorrelationId.META_KEY));
   }
 
   private McpHttpResponse modernHttp(
@@ -397,6 +423,7 @@ public final class McpServerHandler {
       }
       Map<String, Object> params = po == null ? Map.of() : JsonValues.asObject(po);
       Map<String, Object> meta = JsonValues.object(params, "_meta");
+      CorrelationId.Scope correlation = CorrelationId.bind(correlationId(null, meta));
       try {
         Object result;
         if (meta != null && meta.containsKey(McpVersions.META_PROTOCOL_VERSION)) {
@@ -440,6 +467,8 @@ public final class McpServerHandler {
         return notification ? null : Json.write(JsonRpc.result(id, result));
       } catch (RpcError e) {
         return notification ? null : Json.write(JsonRpc.error(id, e.code, e.getMessage(), e.data));
+      } finally {
+        correlation.close();
       }
     }
   }

@@ -79,6 +79,24 @@ public record TraceContext(String traceId, String spanId, String parentSpanId, b
   }
 
   /**
+   * As {@link #from(Map, String)}, with a fallback for callers that have a request id but no trace
+   * context: when neither carrier holds a valid {@code traceparent} and {@code correlationId} is a
+   * UUID or 32 hex characters (see {@link CorrelationId#traceId}), a new root adopts it as the
+   * trace id. A valid {@code traceparent} always wins, and any other correlation id leaves the
+   * trace id random as before.
+   */
+  public static TraceContext from(Map<String, Object> meta, String header, String correlationId) {
+    Object m = meta == null ? null : meta.get(META_KEY);
+    String inbound = m instanceof String s && parse(s).isPresent() ? s : header;
+    if (parse(inbound).isPresent()) {
+      return continueFrom(inbound);
+    }
+    return CorrelationId.traceId(correlationId)
+        .map(traceId -> new TraceContext(traceId, hex(8, ZERO_SPAN), null, false))
+        .orElseGet(TraceContext::newRoot);
+  }
+
+  /**
    * Strict W3C parse: {@code version-traceid-parentid-flags}; version {@code ff} is invalid, a
    * version 00 value must have exactly 4 fields, ids must be lower-case hex and not all zero.
    */

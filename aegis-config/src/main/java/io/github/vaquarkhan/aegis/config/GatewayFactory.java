@@ -904,7 +904,10 @@ public final class GatewayFactory {
               server.stringSet("allowedOrigins"),
               server.integer("toolsListTtlMs", 0),
               server.string("instructions", null),
-              JsonLimits.DEFAULT.withMaxBytes((int) server.integer("maxRequestBytes", 1 << 20)));
+              JsonLimits.DEFAULT.withMaxBytes((int) server.integer("maxRequestBytes", 1 << 20)),
+              // The calling system's request id header (a model gateway's prompt-log id), journaled
+              // as correlationId. Off unless named.
+              server.string("correlationHeader", null));
     } catch (IllegalArgumentException e) {
       throw new ConfigException(server.path() + ": " + e.getMessage(), e);
     }

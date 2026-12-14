@@ -728,6 +728,28 @@ Each entry has five parts:
 - **Limit:** the trusted client is believed; the user is not verified. Prefer a signed token for the
   user (`identity.type: jwt`) where the client can carry one. Own host only.
 
+
+## F45. Correlation id from the calling system
+
+- **Issue:** a model gateway writes its own record per request, and nothing joined that record to the
+  Aegis journal and span.
+- **Solution:** a request id from the header named in `server.correlationHeader`, or from `_meta`
+  (`io.github.vaquarkhan.aegis/correlationId`), is written to every audit record of the request
+  (`correlationId`), returned in the decision block and exported as the span attribute
+  `aegis.correlation_id`. A valid value in the configured header wins, so a client cannot replace
+  the id the system in front of the gateway set; `_meta` is used when no header is configured or
+  the header carries no valid value. A UUID or 32-hex id is also used as the trace id when the
+  request has no valid `traceparent`; a W3C trace context always wins. Only a short plain token is
+  accepted, and a bad or repeated value is ignored without affecting the call.
+- **Design:** `model.CorrelationId`, `TraceContext.from(meta, header, correlationId)`,
+  `McpServerHandler.correlationId` (header first), `DecisionListener.Event.correlationId`,
+  `OtlpSpanExporter`.
+- **Tests:** `CorrelationIdTest`, `CorrelationHeaderTest` (including
+  `theConfiguredHeaderWinsOverMetaAndMetaIsUsedWithoutAValidHeaderValue`),
+  `OtlpSpanExporterTest.theCallingSystemsRequestIdIsASpanAttributeOnlyWhenOneWasSupplied`.
+- **Limit:** an identifier only; no control reads it. Without a configured header the id is the
+  client's own `_meta` value.
+
 ## Deviations from 0.1 conventions (for maintainer review)
 
 1. **AGENTS.md rule:** every MUTATE and DESTRUCTIVE tool must list `approvalToken` in `required[]`.
