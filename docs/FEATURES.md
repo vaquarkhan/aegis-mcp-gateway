@@ -850,6 +850,32 @@ Each entry has five parts:
   endpoint, one sending thread. Nothing can be decided from a notification. A receiver has to
   refuse a `deliveryId` it has seen; the reference receiver does.
 
+## F50. Preview on hold
+
+- **Issue:** a DESTRUCTIVE call needs a dry-run receipt, so a client had to know Aegis: call, dry
+  run, keep the receipt, wait, call with the receipt. A stock MCP client could not complete such a
+  call, and a model shown the dry-run switch used it on its own.
+- **Solution:** with `vrp.previewOnHold: true` the gateway runs the dry run of a held DESTRUCTIVE
+  call itself, as a governed call charged to the caller, shows the preview to the approvers and
+  keeps the receipt with the request. The repeated call uses the kept receipt
+  (`receiptOrigin: gateway`). An approval given without a usable preview is set aside when the call
+  is repeated; the gateway never runs a preview nobody saw and then executes. The kept receipt is
+  used only with the approval of the request that holds it, and the receipt of a declined request
+  is not reused: the next request gets a preview of its own. With promote on retry
+  the denial text ends "repeat the same call once it is approved".
+- **Design:** `GovernanceEngine.previewOnHold/previewForHold`,
+  `ApprovalService.attachReceipt/storedReceipt/approvedReceipt/abandon`, `CallOutcome`
+  (`repeatToComplete`).
+- **Tests:** `PreviewOnHoldTest` (stock client completes; off by default; an approval without a
+  preview cannot run the call; a new preview after a decline; an earlier request's token cannot use
+  a later request's preview), `ApprovalRaceTest` (a receipt written while a decision is made; a
+  requester write after the decision; a decision as the request expires), `PreviewOnHoldConfigTest`
+  (startup refuse without receipts, stock path through GatewayFactory, switch off unchanged).
+- **Limit:** the receipt now attests that the approvers saw a preview, not that the requester ran
+  one; the journal says which. A preview costs one governed call per open request, charged to the
+  caller. A preview or receipt write can still race a decision; both fail closed. Closing that
+  fully needs a compare-and-set in the state store.
+
 ## Deviations from 0.1 conventions (for maintainer review)
 
 1. **AGENTS.md rule:** every MUTATE and DESTRUCTIVE tool must list `approvalToken` in `required[]`.

@@ -243,6 +243,7 @@ Fields that appear only when the call that opened the request carried them:
 | --- | --- |
 | `correlationId` | The call that opened the request carried a request id |
 | `traceId` | The call that opened the request had a trace id. Requests stored before this change may have none |
+| `receiptOrigin` | `gateway`: the preview in `evidence` was run by the gateway when it held the call |
 
 ### Error
 
