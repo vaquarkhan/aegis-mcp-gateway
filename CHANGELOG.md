@@ -35,6 +35,10 @@
   The approval routes return those ids. A held call's journal record, and a dry run that opens a
   request, name the request with `approvalRequestId`. A request reused by a later call keeps the
   ids of the call that opened it. Requests stored before this change still load and still verify.
+- `approval.notify` (off unless `url` is set, #145) posts a signed event when a request opens and
+  when it is decided. The event names the request and holds no argument map, preview, token or
+  receipt. Delivery is best effort and never changes a call or a decision. Results are counted in
+  `aegis_approval_notifications_total`.
 
 - Claim-to-group rules map verified JWT claims to Aegis groups
   (`host.identity.jwt.claimGroups`, #137). A `prefix` rule maps a string or list claim, a

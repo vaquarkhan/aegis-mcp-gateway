@@ -107,6 +107,7 @@ It is an identifier and no control reads it. Headers that carry credentials or p
 | `approval.requestTtlSeconds` / `tokenTtlSeconds` | 1800 / 600 | Lifetimes |
 | `approval.advertiseControlArguments` | `true` | Show `approvalToken` / `dryRun` / `dryRunReceipt` as optional properties on write tools |
 | `approval.promoteOnRetry` | `false` | When the same caller repeats the same call after its request was approved, use the stored approval token without the caller presenting it. See [Approval without carrying a token](#approval-without-carrying-a-token) |
+| `approval.notify.url` / `keyEnv` / `timeoutMs` | - / - / 2000 | Off unless `url` is set. Posts a signed event when a request opens and when it is decided. See [Telling the approvers](#telling-the-approvers) |
 | `vrp.enabled` / `vrp.ttlSeconds` | `true` / 900 | DESTRUCTIVE needs a dry-run receipt |
 
 
@@ -182,6 +183,43 @@ approval:
 
 Leave it off when requesters can reach the admin API. With it on, the first repeat of the approved
 call by that caller runs, whoever on the caller's side triggers it.
+
+### Telling the approvers
+
+```yaml
+approval:
+  notify:
+    url: https://portal.example.org/aegis/approvals
+    keyEnv: AEGIS_NOTIFY_KEY          # shared HMAC key, at least 32 bytes
+    timeoutMs: 2000
+```
+
+Aegis posts one JSON event when a request opens (`APPROVAL_REQUESTED`) and one when it is approved
+or declined (`APPROVAL_DECIDED`). A receiver turns it into a mail, a chat message or a row in a
+portal.
+
+| Header | Value |
+| --- | --- |
+| `X-Aegis-Event` | the event name |
+| `X-Aegis-Timestamp` | Unix seconds |
+| `X-Aegis-Signature` | `sha256=` and the hex HMAC-SHA256, with the shared key, of the timestamp, a dot and the body |
+
+- The event names the request: `deliveryId` (unique to the event), `approvalRequestId`, `source`,
+  `tool`, `toolClass`, `resources`, `requester`, `effectiveSubject`, `createdAt`, `expiresAt`,
+  `correlationId`, and for a decision `status`, `decidedBy`, `decidedAt`. It never holds the
+  argument map, a preview, a token or a receipt. A receiver that shows those reads them from the
+  admin API as the approver.
+- `resources` are values taken from the arguments of the call. They are sent as they are, without
+  redaction. A receiver quotes them when it shows them.
+- A decision still needs the approver's own authenticated call. Nothing can be approved by
+  answering a notification.
+- Delivery is best effort and off the request path: one background thread, two attempts, then the
+  event is given up. A slow or broken receiver never changes the outcome of a tool call or of a
+  decision. Results are counted in `aegis_approval_notifications_total{result="sent|failed|dropped"}`.
+- `url` must be https (http only for a loopback address) and must pass `egress`, like every other
+  destination. Otherwise startup stops.
+- A reference receiver that checks the signature and the age of the event, and hands on each
+  `deliveryId` once, is in `adopters/hooks/approval_notify_receiver.py`.
 
 ## `sources[]`
 

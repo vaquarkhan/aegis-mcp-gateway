@@ -171,8 +171,9 @@ deployments could be compared.
 | **Credentials** | `CredentialProvider` | what credential reaches this backend? | static per source; RFC 8693 token exchange for own-host JWT callers |
 | **Capability** | `ToolSource` | what tools exist, and how are they called? | declarative HTTP; MCP proxy; plugin sources |
 
-Two more exist and are less often needed: `StateStore` (approval nonces, rate counters) and
-`DecisionListener` (observers that cannot change a decision).
+Three more exist and are less often needed: `StateStore` (approval nonces, rate counters),
+`DecisionListener` (observers that cannot change a decision) and `ApprovalNotifier` (best-effort
+approver notification that cannot change a call or a decision).
 
 ### Seam 1: a new policy engine, without touching the engine
 

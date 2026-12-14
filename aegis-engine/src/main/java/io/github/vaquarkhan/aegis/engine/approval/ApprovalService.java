@@ -20,6 +20,7 @@ import io.github.vaquarkhan.aegis.engine.json.JsonValues;
 import io.github.vaquarkhan.aegis.engine.model.Action;
 import io.github.vaquarkhan.aegis.engine.model.CallerIdentity;
 import io.github.vaquarkhan.aegis.engine.model.Digests;
+import io.github.vaquarkhan.aegis.engine.spi.ApprovalNotifier;
 import io.github.vaquarkhan.aegis.engine.spi.AuditSink;
 import io.github.vaquarkhan.aegis.engine.spi.StateStore;
 import io.github.vaquarkhan.aegis.engine.util.LogSafe;
@@ -111,6 +112,7 @@ public final class ApprovalService {
   private final AuditSink journal;
   private final String gatewayName;
   private volatile boolean promoteOnRetry;
+  private volatile ApprovalNotifier notifier;
   private final SecureRandom random = new SecureRandom();
 
   /**
@@ -425,6 +427,7 @@ public final class ApprovalService {
     r.put("expiresAt", exp.toString());
     store.put(REQ + id, Json.write(r), exp);
     store.put(openKey, id, exp);
+    tell(ApprovalNotifier.REQUESTED, r);
     return publicView(r, false);
   }
 
@@ -520,6 +523,7 @@ public final class ApprovalService {
         REQ + id,
         Json.write(updated),
         reqExp.isAfter(now.plus(tokenTtl)) ? reqExp : now.plus(tokenTtl));
+    tell(ApprovalNotifier.DECIDED, updated);
     return publicView(
         updated, false); // the token is fetched by the requester, never handed to the approver
   }
@@ -698,6 +702,53 @@ public final class ApprovalService {
   public ApprovalService promoteOnRetry(boolean on) {
     this.promoteOnRetry = on;
     return this;
+  }
+
+  /**
+   * Sets who is told when a request opens and when it is decided (nobody by default). Set once by
+   * the host, before any call. A notifier that throws is logged and ignored.
+   */
+  public ApprovalService notifier(ApprovalNotifier n) {
+    this.notifier = n;
+    return this;
+  }
+
+  /** Tells the notifier, if there is one. Never throws, and never carries evidence or a token. */
+  private void tell(String event, Map<String, Object> request) {
+    ApprovalNotifier n = notifier;
+    if (n == null) {
+      return;
+    }
+    try {
+      Map<String, Object> e = new LinkedHashMap<>();
+      e.put("event", event);
+      e.put("gateway", gatewayName);
+      e.put("ts", clock.instant().toString());
+      // Unique per event, so a receiver can refuse a replay and recognise a repeated delivery.
+      e.put("deliveryId", "ntf_" + randomHex(16));
+      e.put("approvalRequestId", request.get("id"));
+      for (String k :
+          List.of(
+              "status",
+              "source",
+              "tool",
+              "toolClass",
+              "resources",
+              "effectiveSubject",
+              "createdAt",
+              "expiresAt",
+              "correlationId",
+              "decidedBy",
+              "decidedAt")) {
+        if (request.get(k) != null) {
+          e.put(k, request.get(k));
+        }
+      }
+      e.put("requester", request.get("actor"));
+      n.notify(e);
+    } catch (RuntimeException ex) {
+      LOG.log(System.Logger.Level.WARNING, "approval notifier failed for " + event, ex);
+    }
   }
 
   /** True when the requester's repeat of an approved call uses the stored token. */
