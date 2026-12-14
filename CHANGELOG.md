@@ -23,6 +23,10 @@
   nested path such as `/act/sub`. The rules were exercised with locally signed tokens shaped like
   an ASF sign-in result, not with a token issued by the ASF.
 
+- A named, authenticated client can state which user a call is for
+  (`host.identity.assertion`, #139). The result is always a delegated identity, so it
+  can never approve. The trusted client is believed; the user is not verified.
+
 - Source NOTICE now contains project attribution only; trademark guidance is in the README.
   All four shaded bundles assemble binary-specific LICENSE/NOTICE files without resource collisions,
   retain upstream and nested legal texts, and verify their legal content and dependency inventory

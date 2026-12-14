@@ -36,7 +36,7 @@ Each row names the property and the test that checks it. Breaking one is a vulne
 
 | # | Promise | Enforced by | Tested in |
 | --- | --- | --- | --- |
-| S1 | Every protected MCP, admin and metrics request needs a host-authenticated identity (JWT/JWKS, hashed static token, or Knox Subject). Health, readiness and OAuth discovery are the only intentionally unauthenticated own-host endpoints; Knox health follows its topology route. | `AegisServer`, `McpServerHandler`, `JwtVerifier`, `StaticTokenIdentity`, `KnoxIdentityBridge`; no anonymous MCP mode exists | `GatewayHostTest`, `KnoxExtensionTest` |
+| S1 | Every protected MCP, admin and metrics request needs a host-authenticated identity (JWT/JWKS, hashed static token, SPIFFE X.509-SVID, or Knox Subject). With `host.identity.assertion` (off unless configured) the client is authenticated and the user it names is believed, not verified (see [What Aegis does not promise](#what-aegis-does-not-promise)). Health, readiness and OAuth discovery are the only intentionally unauthenticated own-host endpoints; Knox health follows its topology route. | `AegisServer`, `McpServerHandler`, `JwtVerifier`, `StaticTokenIdentity`, `KnoxIdentityBridge`; no anonymous MCP mode exists | `GatewayHostTest`, `KnoxExtensionTest` |
 | S2 | JWTs: algorithm allow list (HS256, RS256, ES256), exact `iss`, required `aud`, bounded skew, `alg: none` refused, JWKS cache bounded and fail-closed | `JwtVerifier` | `GatewayHostTest` (forged signature, `alg: none`), `JwtVerifierTest` (issuer, audience, expiry, skew, algorithm confusion) |
 | S3 | The caller's inbound token is never forwarded to a protected backend. Backend credentials are resolved only after governance and audit. With `credentials.type: token-exchange`, the verified inbound JWT is sent only to the configured, egress-checked token endpoint to obtain a backend-audience token; it is not stored in `CallerIdentity`, audit, hooks, or policy input. | `CredentialProvider`, `TokenExchangeCredentials`, `SubjectToken` call sites in `GovernanceEngine` / `ContentGovernor` | `GovernanceEngineTest`, `GatewayHostTest` (`auth=null` at a static-credential backend), `TokenExchangeCredentialsTest`, Keycloak evidence |
 | S4 | Default deny: no policy rule, no call; an exception in any control is a denial. Glob evaluation is bounded, and bound exhaustion denies rather than acting as an unmatched allow or protected-resource miss. | `RulePolicy`, `GovernanceEngine.call`, `Glob` | `GovernanceEngineTest`, `ControlsTest` |
@@ -111,8 +111,15 @@ These are documented limits, not vulnerabilities:
   Audit checkpoints are only as strong as the storage of the
   checkpoint file, and the checkpoint file itself is not hash-chained.
 - **Mutual TLS on the own host is opt-in.** `host.tls.clientAuth: require` trusts only `clientCaFile`;
-  `identity.type: spiffe` maps verified X.509-SVIDs to callers. Trusted-proxy identity assertion is not
-  built in, and SVIDs are not fetched from a SPIRE agent: the keystore and bundle are files you rotate.
+  `identity.type: spiffe` maps verified X.509-SVIDs to callers. SVIDs are not fetched from a SPIRE
+  agent: the keystore and bundle are files you rotate.
+- **An asserted identity is believed, not verified.** `host.identity.assertion` accepts a user and
+  groups from a named, authenticated client (F43). Aegis checks who the client is, that the groups
+  match `allowedGroups`, and that the values are plain names. It cannot check that the user is real
+  or that the client authenticated them. A client that forwards a header its own caller set passes
+  that trust on. The asserted identity is always delegated, so it cannot approve, accept a
+  definition, revoke a token or release a result, which bounds what a wrong assertion can do to
+  calls that policy allows that user. Use a signed token for the user where the client can carry one.
 - **HTTP backends: DNS is checked, not pinned.** `EgressGuard` resolves the backend name and checks
   every answer, then the JDK HTTP client opens its own connection by name. The JVM's address cache
   usually hands both the same answer, but nothing in Aegis guarantees it, so a rebinding answer can

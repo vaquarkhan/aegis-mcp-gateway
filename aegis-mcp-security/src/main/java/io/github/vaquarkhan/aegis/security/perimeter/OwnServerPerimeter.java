@@ -16,7 +16,9 @@
 package io.github.vaquarkhan.aegis.security.perimeter;
 
 import io.github.vaquarkhan.aegis.engine.model.CallerIdentity;
+import io.github.vaquarkhan.aegis.engine.util.LogSafe;
 import io.github.vaquarkhan.aegis.mcp.http.McpHttpRequest;
+import io.github.vaquarkhan.aegis.security.identity.IdentityAssertion;
 import io.github.vaquarkhan.aegis.security.identity.IdentityResolver;
 import java.util.LinkedHashMap;
 import java.util.Locale;
@@ -61,6 +63,11 @@ public final class OwnServerPerimeter {
       return new Admission(null, 403, "caller is not allowed to reach this route", Map.of());
     }
 
+    /** The client is authenticated, so this is 403, not 401; the detail stays in the log. */
+    static Admission assertionRefused() {
+      return new Admission(null, 403, "identity assertion refused", Map.of());
+    }
+
     static Admission insufficientScope(String challenge) {
       return new Admission(
           null, 403, "token lacks a required scope", Map.of("WWW-Authenticate", challenge));
@@ -73,6 +80,8 @@ public final class OwnServerPerimeter {
       return new Preflight(false, Map.of());
     }
   }
+
+  private static final System.Logger LOG = System.getLogger(OwnServerPerimeter.class.getName());
 
   private final OwnServerSecuritySettings settings;
 
@@ -95,6 +104,22 @@ public final class OwnServerPerimeter {
     // with a step-up challenge. Every required scope must be present; none is implied by another.
     if (!caller.scopes().containsAll(settings.requiredScopes(route))) {
       return Admission.insufficientScope(settings.insufficientScopeChallenge(route));
+    }
+    // Trusted-proxy identity assertion, after the client itself was authenticated and its token
+    // scopes were checked. From here on the request is governed as the asserted user (a delegated
+    // identity), so the route groups below are the user's groups, not the proxy's.
+    if (settings.assertion() != null) {
+      IdentityAssertion.Result asserted = settings.assertion().apply(caller, headerOnlyRequest);
+      if (asserted.refused()) {
+        LOG.log(
+            System.Logger.Level.WARNING,
+            "identity assertion refused for client "
+                + LogSafe.token(caller.actor())
+                + ": "
+                + asserted.refusal());
+        return Admission.assertionRefused();
+      }
+      caller = asserted.caller();
     }
     Set<String> groups =
         switch (route) {

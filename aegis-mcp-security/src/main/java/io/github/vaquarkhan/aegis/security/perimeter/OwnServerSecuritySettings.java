@@ -19,6 +19,7 @@ import io.github.vaquarkhan.aegis.config.ConfigException;
 import io.github.vaquarkhan.aegis.config.ConfigNode;
 import io.github.vaquarkhan.aegis.engine.model.CallerIdentity;
 import io.github.vaquarkhan.aegis.engine.model.Digests;
+import io.github.vaquarkhan.aegis.security.identity.IdentityAssertion;
 import io.github.vaquarkhan.aegis.security.identity.IdentityResolver;
 import io.github.vaquarkhan.aegis.security.identity.JwtVerifier;
 import io.github.vaquarkhan.aegis.security.identity.SpiffeIdentity;
@@ -59,6 +60,8 @@ import java.util.regex.Pattern;
  *           jwksUri: https://idp.example.com/jwks, groupsClaim: groups,
  *           requireJti: true, requireRevocation: true,   # token ids + gateway-side revocation (POST adminPath/revocations/...)
  *           claimGroups: [{claim: projects, prefix: "project:"}, {claim: isMember, whenTrue: members}]}  # claims to groups
+ *     # assertion: {trustedActors: [agent-runtime], userHeader: X-Aegis-User, groupsHeader: X-Aegis-Groups,
+ *     #             allowedGroups: ["project:*"], defaultGroups: [], required: true}  # trusted-proxy identity assertion
  *   routes: {mcpGroups: [mcp-users], adminGroups: [mcp-admins]} # empty groups means any authenticated caller
  *   #       (admin routes then rely on their own per-route checks: approver, requester, verifier groups)
  *   #       mcpScopes / adminScopes: [..]  optional OAuth scopes the token must carry (jwt only); a valid
@@ -105,11 +108,64 @@ public record OwnServerSecuritySettings(
     Path clientCaFile,
     ClientAddressLimiter.Settings limits,
     String adminHost,
-    int adminPort) {
+    int adminPort,
+    IdentityAssertion assertion) {
 
   public OwnServerSecuritySettings {
     requiredScopes = requiredScopes == null ? Map.of() : Map.copyOf(requiredScopes);
     limits = limits == null ? ClientAddressLimiter.Settings.DEFAULT : limits;
+  }
+
+  /** Without trusted-proxy identity assertion: for hosts and tests written before it existed. */
+  public OwnServerSecuritySettings(
+      String host,
+      int port,
+      String mcpPath,
+      String adminPath,
+      int threads,
+      Path keystore,
+      char[] keystorePassword,
+      String keystoreType,
+      IdentityResolver identity,
+      CallerIdentity stdioIdentity,
+      int maxRequestBytes,
+      String metricsPath,
+      Set<String> metricsGroups,
+      Set<String> mcpGroups,
+      Set<String> adminGroups,
+      CorsPolicy cors,
+      ProtectedResourceMetadata oauth,
+      Map<OwnServerPerimeter.RouteGroup, Set<String>> requiredScopes,
+      boolean requireClientCert,
+      Path clientCaFile,
+      ClientAddressLimiter.Settings limits,
+      String adminHost,
+      int adminPort) {
+    this(
+        host,
+        port,
+        mcpPath,
+        adminPath,
+        threads,
+        keystore,
+        keystorePassword,
+        keystoreType,
+        identity,
+        stdioIdentity,
+        maxRequestBytes,
+        metricsPath,
+        metricsGroups,
+        mcpGroups,
+        adminGroups,
+        cors,
+        oauth,
+        requiredScopes,
+        requireClientCert,
+        clientCaFile,
+        limits,
+        adminHost,
+        adminPort,
+        null);
   }
 
   /**
@@ -378,6 +434,33 @@ public record OwnServerSecuritySettings(
           "config.host.identity.type must be jwt, static or spiffe (anonymous access is not supported)");
     }
 
+    // Trusted-proxy identity assertion: off unless a client is named. It applies after whichever
+    // identity type above authenticated the client, so it never replaces authentication.
+    IdentityAssertion assertion = null;
+    ConfigNode assertNode = id.child("assertion");
+    if (assertNode.has("trustedActors") || assertNode.has("userHeader")) {
+      try {
+        assertion =
+            new IdentityAssertion(
+                new IdentityAssertion.Settings(
+                    assertNode.stringSet("trustedActors"),
+                    assertNode.string("userHeader", null),
+                    assertNode.string("groupsHeader", null),
+                    assertNode.strings("allowedGroups"),
+                    assertNode.stringSet("defaultGroups"),
+                    assertNode.bool("required", true)));
+      } catch (IllegalArgumentException e) {
+        throw new ConfigException("config.host.identity.assertion: " + e.getMessage());
+      }
+    } else {
+      // Nothing is asserted without a client and a header, so any other key would be inert.
+      for (String k : List.of("groupsHeader", "allowedGroups", "defaultGroups", "required")) {
+        if (assertNode.has(k)) {
+          throw assertNode.error(k, "has no effect without trustedActors and userHeader");
+        }
+      }
+    }
+
     ConfigNode oauthNode = root.child("oauth");
     ProtectedResourceMetadata oauth = null;
     if (oauthNode.has("resource")) {
@@ -548,7 +631,8 @@ public record OwnServerSecuritySettings(
         clientCaFile,
         limits,
         adminHost,
-        adminPort);
+        adminPort,
+        assertion);
   }
 
   /** {@code identity.jwt.claimGroups}: rules that turn verified claims into groups. */
