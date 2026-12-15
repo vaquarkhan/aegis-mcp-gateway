@@ -278,11 +278,74 @@ tool name, and inline for http tools):
 | Key | Meaning |
 | --- | --- |
 | `class` | `READ`, `MUTATE`, `DESTRUCTIVE` (required for http tools) |
-| `resources[]` | `{type, pointer}` or `{type, pointers: [...], join: "."}`, plus `required` (default true) |
+| `resources[]` | `{type, pointer}` or `{type, pointers: [...], join: "."}`, plus `required` (default true). A rule with one pointer can add `lookup: {tool, pointer, type}`, with an optional `argument`: see [Resource lookups](#resource-lookups) |
 | `dryRun` | `{mode: GATEWAY}` (default), `{mode: ARGUMENT, argument: validateOnly}`, `{mode: TOOL, previewTool: <tool>}` |
 | `allowedGroups` | Only these groups see or call the tool |
 | `actionScopes` | OAuth scopes the caller's verified token must carry to call the tool, for example `[reports:read]`. Matching is exact and case-sensitive (RFC 6749 section 3.3); every listed scope is required and none implies another. Checked at step 2 after schema validation, action formation, and resource extraction, but before resource-scope rules, policy, approval, credentials, or the backend; a missing scope is `SCOPE_DENIED` with `requiredActionScopes` and `missingActionScopes`. On the own host a JWT caller also gets HTTP 403 with `WWW-Authenticate: Bearer error="insufficient_scope", scope="<route scopes> <tool scopes>"`, so an MCP client can request a token that carries them (step-up); the body is still the JSON-RPC result. The required scopes are part of the approval and dry-run binding, so changing them voids earlier approvals for that tool. Only the own host's JWT identity establishes scopes: static tokens, SPIFFE, stdio and Knox identities carry none, so a tool with `actionScopes` is denied to them (fail-closed). Values must be RFC 6749 scope tokens: printable ASCII without space, `"` or `\`. These are per-tool requirements; `host.routes.mcpScopes` stays the separate route-level check |
 | `timeoutMs` | Overrides the source timeout |
+
+### Resource lookups
+
+A resource is read from the arguments of the call. Some backends name things by an id that does not
+last: a Flink job gets a new id every time it is submitted. A rule that names such an id protects
+nothing after the next submission. A lookup adds the stable name to the resources of the call:
+
+```yaml
+- name: flink_stop_job
+  class: DESTRUCTIVE
+  resources:
+    - type: "flink:job"
+      pointer: /jobId
+      lookup: {tool: flink_get_job, pointer: /name, type: "flink:job-name"}
+```
+
+A call for job `4134...` named `orders-enrichment` then has two resources, `flink:job:4134...` and
+`flink:job-name:orders-enrichment`, and policy can name the job:
+
+```yaml
+policy:
+  rules:
+    - {id: flink-operate, groups: ["project:flink"], classes: [MUTATE, DESTRUCTIVE],
+       resources: ["flink:job:*", "flink:job-name:*"]}
+    - {id: protected-job, effect: DENY, groups: ["*"], tools: [flink_stop_job],
+       resources: ["flink:job-name:clickstream-*"]}
+```
+
+- `tool` is another tool of the same source, listed in its `tools:` with class READ. It is run by
+  the gateway before policy is evaluated. `pointer` selects a string or an integer in its result.
+- The lookup tool is sent one argument and nothing else of the call: the value the rule's pointer
+  selects. It is sent under the name of the pointer's last segment (`jobId` above). When the lookup
+  tool takes the value under another name, add `argument`:
+  `lookup: {tool: flink_get_job, pointer: /name, type: "flink:job-name", argument: id}`.
+  Startup stops when the lookup tool's input schema is known and has no such property, or requires
+  another argument.
+- The looked-up value is never returned to the caller, in a result or in a denial. A scope denial
+  for it names the resource type only (`resource attribute flink:job-name is out of scope`). The
+  value is in the journal, in `resolvedResources`.
+- It fails closed. A lookup that cannot be made, an answer without the value, or a value that is not
+  a plain resource value (empty, longer than 512 characters, `..`, a wildcard or a control
+  character) denies the call with `SCOPE_DENIED`, and the backend's write endpoint is not reached.
+- The lookup runs only after exposure, the schema, the caller's action scopes and the scope of the
+  resources the call names itself have passed. The value is screened first, like any argument: a
+  match in `ENFORCE` mode denies with `PROMPT_INJECTION`, and a URL in it must pass `egress`. The
+  lookup is egress checked, uses the gateway's credential for the source, goes through the source's
+  circuit breaker and is charged to the caller's rate limit as one read.
+- Before the backend is contacted, a `LOOKUP_INTENT` record is written to the journal. It names the
+  caller, the tool, the lookup tool and the resources the call names. When the journal cannot
+  record it, the call is denied with `SCOPE_DENIED`, no credential is resolved and the backend is
+  not contacted.
+- The looked-up resource is part of what an approval and a receipt are bound to, is shown to
+  approvers, and is journaled both in `resources` and in `resolvedResources`.
+- An ALLOW rule with `resources` matches only when every resource of the call matches. Add the new
+  type to the rules that should still allow the call, as above. The same holds for `scopes`.
+- Nothing is cached between calls.
+- **Use an attribute that cannot change for a given id.** Policy decides on the name and the
+  backend acts on the id. If the name of an id could be changed between the decision and the
+  action, the two could disagree. A Flink job's name is fixed when the job is submitted.
+- The rule needs exactly one pointer, and the call must name one value there.
+- The offline policy test touches no backend, so a case supplies the value:
+  `"lookups": {"flink:job-name": "orders-enrichment"}`. Without it the case is denied like a failed
+  lookup.
 
 ### Per-caller credentials (RFC 8693 token exchange)
 

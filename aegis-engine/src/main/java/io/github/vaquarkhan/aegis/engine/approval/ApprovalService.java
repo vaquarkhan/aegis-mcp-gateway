@@ -332,9 +332,21 @@ public final class ApprovalService {
    *
    * @param correlationId request id of the calling system for that call, or null
    * @param traceId trace id of that call, or null
+   * @param resolvedResources the resources of the call that a resource lookup added, as the journal
+   *     field of that name holds them. Each is also one of the action's resources.
    */
-  public record RequestContext(String correlationId, String traceId) {
+  public record RequestContext(
+      String correlationId, String traceId, List<String> resolvedResources) {
     public static final RequestContext NONE = new RequestContext(null, null);
+
+    public RequestContext {
+      resolvedResources = resolvedResources == null ? List.of() : List.copyOf(resolvedResources);
+    }
+
+    /** A call none of whose resources came from a lookup. */
+    public RequestContext(String correlationId, String traceId) {
+      this(correlationId, traceId, List.of());
+    }
   }
 
   /**
@@ -420,6 +432,13 @@ public final class ApprovalService {
     r.put("toolClass", action.toolClass().name());
     r.put("source", action.sourceId());
     r.put("resources", action.resources());
+    // Which of those resources a lookup read from the backend, so a reader can tell them from the
+    // ones the call named. Only values that are already in resources are kept.
+    List<String> lookedUp =
+        origin.resolvedResources().stream().filter(action.resources()::contains).toList();
+    if (!lookedUp.isEmpty()) {
+      r.put("resolvedResources", lookedUp);
+    }
     r.put("argsDigest", action.argsDigest());
     r.put("binding", binding);
     if (origin.correlationId() != null) {

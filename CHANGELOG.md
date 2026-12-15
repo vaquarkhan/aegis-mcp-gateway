@@ -44,6 +44,12 @@
   approvers, and keeps the receipt for the repeated call (`receiptOrigin: gateway`). Startup fails
   if the switch is on and `vrp.enabled` is false. With the switch off, a DESTRUCTIVE call still
   needs the client's own receipt. MUTATE is unchanged.
+- `resources[].lookup` (#147) adds a second typed resource read from a READ tool of the same
+  source, so policy can name a Flink job by name after its id changes. The lookup is off unless
+  configured. It sends only the selected value, journals `LOOKUP_INTENT` before the backend is
+  contacted, fails closed with `SCOPE_DENIED`, and binds the looked-up resource into approvals,
+  receipts and `resolvedResources`. A scope denial after a lookup names the resource type, not the
+  value. The offline policy test takes the value from the case (`lookups`).
 
 - Claim-to-group rules map verified JWT claims to Aegis groups
   (`host.identity.jwt.claimGroups`, #137). A `prefix` rule maps a string or list claim, a

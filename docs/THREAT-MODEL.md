@@ -61,7 +61,8 @@ before a release claim.
 2. **Host perimeter.** Own-host (`aegis-gateway` + `aegis-mcp-security`) or Apache Knox 3.0.0 topology
    plus `aegis-knox3-extension`. Authenticates the caller and admits the route.
 3. **MCP protocol handler.** Parses JSON-RPC, enforces era rules, sessions, size/depth, duplicate keys.
-4. **GovernanceEngine.** Fixed control order: exposure, schema, typed resources, policy, egress,
+4. **GovernanceEngine.** Fixed control order: exposure, schema, typed resources, resource lookup
+   (a READ with the source credential, off unless `resources[].lookup` is configured), policy, egress,
    rate/budget/breaker, screening, hooks, approval, receipt, intent journal, then execute.
 5. **Catalog integrity.** Pins tool and prompt definitions; quarantines changes.
 6. **State store.** Nonces for approvals/receipts, rate and budget windows (`memory`, `derby-local`,
@@ -82,7 +83,11 @@ before a release claim.
 | Z6 Operator / IdP / network | Config, pins, secrets, inventory, firewall | External residual owners |
 
 Cross-zone rule: a call may not present a backend credential until Z3 has written `ALLOW_INTENT`
-(or denied). Caller tokens never enter Z5 for protected backends (S3/S29).
+(or denied). The one exception, off unless configured, is the READ that `resources[].lookup` runs
+with the source credential after exposure, schema, action scopes and resource scope, and before
+policy and `ALLOW_INTENT`; it fails closed with `SCOPE_DENIED`
+([SECURITY.md](SECURITY.md#what-aegis-does-not-promise)). Caller tokens never enter Z5 for protected
+backends (S3/S29).
 
 ### 3.3 Data flows (DFD narrative)
 
@@ -93,7 +98,7 @@ Cross-zone rule: a call may not present a backend credential until Z3 has writte
 | F3 | Z3 | Z3 | Action binding digests | Schema, typed resources, policy, egress, screening |
 | F4 | Z3 | Z6 (approver) | Redacted args + dry-run preview | SoD; journal decision before effect |
 | F5 | Z3 | Z3 | ALLOW_INTENT record | Hash-chain append must succeed |
-| F6 | Z3 | Z4/Z5 | Backend request + service/exchanged credential | Only after F5 |
+| F6 | Z3 | Z4/Z5 | Backend request + service/exchanged credential | Only after F5, except the READ that `resources[].lookup` runs before policy (off unless configured) |
 | F7 | Z5 | Z3 | Result bytes | Bounds, redaction, hooks, no sampling/elicitation |
 | F8 | Z3 | Z1 | Governed result + decision metadata | Private tools/list cache scope |
 
@@ -189,8 +194,11 @@ Residual: approver rubber-stamping; redaction hiding a detail the human needed.
 | Z3 | Server-initiated sampling | S15 refuse | `ExistingMcpServerProxyTest` |
 | Z3 | Metrics leak arguments | S18 | `ObservabilityTest` |
 | Z3 | Hook sees args by default | S20 opt-in | `RemoteHookTest` |
+| Z3/Z5 | A resource lookup discloses an attribute of an id (`resources[].lookup`, off unless configured) | The lookup runs only after exposure, schema, action scopes and resource scope, is sent only the value the rule's pointer selects, and fails closed with `SCOPE_DENIED`; a denial names the resource type, not the looked-up value | `ResourceLookupTest`, `ResourceLookupConfigTest` |
 
-Residual: heuristic redaction; client retention after delivery (MCP10).
+Residual: heuristic redaction; client retention after delivery (MCP10); a denial after a resource
+lookup does not carry the looked-up value, but a caller who may name an id can still learn whether
+that attribute is in scope or allowed.
 
 ### 7.5 Denial of service
 
@@ -249,11 +257,13 @@ Each scenario lists preconditions, attacker steps, expected gateway outcome, and
 - **Maps to:** MCP spec confused deputy; MCP01/MCP02
 - **Preconditions:** Gateway holds a broad backend credential; caller is authenticated.
 - **Steps:** Caller invokes a destructive tool; route ACL alone would allow any method.
-- **Expected:** Body-level authorization runs before credential resolve; caller token never
-  forwarded (S3). Knox `AclsAuthz` is proven body-blind; Aegis still denies.
+- **Expected:** Body-level authorization runs before the credential is resolved for the call (the
+  one exception, off unless configured, is the READ that `resources[].lookup` runs before policy;
+  section 3.2); caller token never forwarded (S3). Knox `AclsAuthz` is proven body-blind; Aegis still denies.
 - **Proof:** `KnoxAclRouteScopeTest`, `GovernanceEngineTest`, `GatewayHostTest` (`auth=null` at
   backend).
-- **Residual:** Backend ACLs still required for defense in depth.
+- **Residual:** Backend ACLs still required for defense in depth. A denial after a resource lookup
+  tells the caller whether the looked-up attribute is in scope, not its value.
 
 ### TM04 SSRF via nested URL or redirect
 

@@ -678,7 +678,8 @@ Each entry has five parts:
   declarative `type: http` sources, moves audit and state to a temporary directory, removes tracing
   and source credentials, then evaluates each case (caller, tool, arguments) through the same exposure,
   schema, resource, scope and built-in rule-policy steps as a live call. It refuses a remote OPA PDP,
-  MCP and plugin sources before they could contact a backend. It prints each case with
+  MCP and plugin sources before they could contact a backend. A case for a tool with a resource
+  lookup supplies the looked-up value (`lookups`). It prints each case with
   the deny code, `APPROVAL_REQUIRED` or `ALLOWED`, and exits 0 when every case matches its `expect`,
   1 when one does not, 2 on a usage error. Nothing is executed, journaled or approved.
 - **Design:** `gateway.PolicyTestCommand`, `GovernanceEngine.explain` (shares `preflight` with `call`).
@@ -875,6 +876,33 @@ Each entry has five parts:
   one; the journal says which. A preview costs one governed call per open request, charged to the
   caller. A preview or receipt write can still race a decision; both fail closed. Closing that
   fully needs a compare-and-set in the state store.
+
+## F51. Resource lookups
+
+- **Issue:** a resource was only what the call named. A Flink job id changes on every submission,
+  so a rule naming an id stopped protecting the job after the next one.
+- **Solution:** a resource rule can add `lookup: {tool, pointer, type}`, with an optional
+  `argument`: a READ tool of the same source, run by the gateway before policy, whose result yields
+  a second typed resource such as `flink:job-name:orders-enrichment`. The lookup tool is sent only
+  the value the rule's pointer selects, never the caller's other arguments. That value is screened
+  and URL checked first, and a `LOOKUP_INTENT` record is journaled before the backend is
+  contacted. The lookup fails closed with `SCOPE_DENIED`, is egress checked, breaker guarded and
+  rate charged, is bound into approvals and receipts, and is journaled in `resolvedResources`. A
+  denial never carries the looked-up value. The offline policy test takes the value from the case
+  (`lookups`).
+- **Design:** `ResourceRule.Lookup` (`argument`), `GovernanceEngine.resolveLookups/runLookup`
+  (`LOOKUP_INTENT`), `GovernanceEngine.explain(caller, call, lookedUp)`, `GatewayFactory`
+  (`resources[].lookup`, `lookup.argument`).
+- **Tests:** `ResourceLookupTest` (only the selected value is sent; screened and URL checked first;
+  journaled first, and a journal failure stops the read; a scope denial names the type and not the
+  value), `ResourceLookupConfigTest` (protected by name across a resubmission; a failed lookup
+  denies and the write endpoint is never reached; offline explanation; `lookup.argument`; startup
+  validation), `PolicyTestCommandTest.aLookupCaseUsesTheSuppliedValueAndTouchesNoBackend`.
+- **Limit:** the lookup is still a backend read with the source credential before policy, and a
+  denial still tells the caller whether the attribute is in scope or allowed. The attribute must
+  not change for a given id, or the decision and the action could disagree. One value per call,
+  and one argument for the lookup tool. Nothing is cached. The shipped Flink profile does not turn
+  it on, because ALLOW rules have to list the new resource type first.
 
 ## Deviations from 0.1 conventions (for maintainer review)
 
