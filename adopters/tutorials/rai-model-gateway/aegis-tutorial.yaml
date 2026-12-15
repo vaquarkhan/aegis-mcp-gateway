@@ -1,0 +1,91 @@
+# Copyright 2026 Viquar Khan and the Aegis MCP Gateway contributors
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# Aegis side of the model gateway tutorial (docs/TUTORIAL-RAI-MODEL-GATEWAY.md).
+#
+# This is adopters/integrations/litellm/aegis-litellm.yaml with one key added:
+# approval.promoteOnRetry. Everything else is the same, so the LiteLLM side of the tutorial is that
+# folder's litellm-config.yaml, unchanged. README.md in this folder shows the difference.
+#
+# The tools point at job_service.py in this folder, on 127.0.0.1:18081. The group names and the
+# people are examples. Every token and key is read from an environment variable; none is in this
+# file.
+gateway:
+  name: aegis-litellm-pilot
+access:
+  writeGroups: ["project:demo"]
+  # The demo project's committee approves the demo source and nothing else.
+  approverGroupsBySource:
+    demo: ["pmc:demo"]
+approval:
+  keyEnv: AEGIS_APPROVAL_KEY          # at least 32 bytes
+  # Added for the tutorial. A client behind LiteLLM has no route to the Aegis admin API, so it
+  # cannot collect an approval token. With this key it repeats the same call after the approval
+  # and Aegis uses the stored token itself.
+  promoteOnRetry: true
+policy:
+  rules:
+    - {id: demo-read, groups: ["project:demo", "demo-readers"], classes: [READ], tools: ["demo_*"]}
+    - {id: demo-write, groups: ["project:demo"], classes: [MUTATE], resources: ["demo:job:*"]}
+rateLimits:
+  perCallerPerMinute: 120
+  budgetPerHour: 2000
+egress:
+  allowCidrs: ["127.0.0.0/8"]         # the local job service only
+audit:
+  file: audit.jsonl
+server:
+  # LiteLLM forwards its client's X-Request-Id (see litellm-config.yaml), so one id is on the
+  # LiteLLM-side record, the Aegis journal and the span.
+  correlationHeader: X-Request-Id
+sources:
+  - id: demo
+    type: http
+    baseUrl: http://127.0.0.1:18081
+    tools:
+      - name: demo_list_jobs
+        description: List the jobs of the demo project.
+        class: READ
+        inputSchema: {type: object, properties: {}, additionalProperties: false}
+        request: {method: GET, path: "/jobs"}
+      - name: demo_stop_job
+        description: Stop one job of the demo project.
+        class: MUTATE
+        inputSchema:
+          type: object
+          properties:
+            jobId: {type: string, minLength: 1, maxLength: 64}
+          required: [jobId]
+          additionalProperties: false
+        request: {method: POST, path: "/jobs/{jobId}/stop"}
+        resources: [{type: "demo:job", pointer: /jobId}]
+host:
+  listen: {host: 127.0.0.1, port: 18079}
+  identity:
+    type: static
+    static:
+      tokens:
+        # LiteLLM's own identity has no groups: a call it makes without naming a user can list
+        # the read tools and can call nothing.
+        - {tokenEnv: AEGIS_MCP_TOKEN, actor: litellm, groups: []}
+        # A committee member who approves with her own credential, directly on the admin API.
+        - {tokenEnv: AEGIS_APPROVER_TOKEN, actor: fiona, groups: ["pmc:demo"]}
+    assertion:
+      trustedActors: [litellm]
+      userHeader: X-Aegis-User
+      groupsHeader: X-Aegis-Groups
+      allowedGroups: ["project:*", "demo-readers"]
+      # LiteLLM opens sessions of its own (a tool listing at startup, a probe before each list)
+      # that carry no client headers. With required: true those would be refused.
+      required: false
