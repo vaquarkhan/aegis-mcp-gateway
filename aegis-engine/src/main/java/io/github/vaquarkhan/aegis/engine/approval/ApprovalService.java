@@ -20,6 +20,7 @@ import io.github.vaquarkhan.aegis.engine.json.JsonValues;
 import io.github.vaquarkhan.aegis.engine.model.Action;
 import io.github.vaquarkhan.aegis.engine.model.CallerIdentity;
 import io.github.vaquarkhan.aegis.engine.model.Digests;
+import io.github.vaquarkhan.aegis.engine.model.ToolClass;
 import io.github.vaquarkhan.aegis.engine.spi.ApprovalNotifier;
 import io.github.vaquarkhan.aegis.engine.spi.AuditSink;
 import io.github.vaquarkhan.aegis.engine.spi.StateStore;
@@ -30,6 +31,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.HexFormat;
@@ -87,6 +89,8 @@ public final class ApprovalService {
   private static final String OPEN = "approval-open:";
   private static final String DECIDED = "approval-decided:";
   private static final String USED = "approval-used:";
+  private static final String VOTE = "approval-vote:";
+  private static final String VOTE_CLAIM = "approval-vote-claim:";
 
   /** New approval requests one caller may open per hour. */
   public static final long MAX_NEW_REQUESTS_PER_HOUR = 100;
@@ -108,6 +112,9 @@ public final class ApprovalService {
    */
   static final Duration MARKER_MARGIN = Duration.ofMinutes(5);
 
+  /** Largest quorum a class or source may ask for. */
+  public static final int MAX_QUORUM = 10;
+
   private final SignedTokens tokens;
   private final StateStore store;
   private final Set<String> approverGroups;
@@ -119,6 +126,8 @@ public final class ApprovalService {
   private final String gatewayName;
   private volatile boolean promoteOnRetry;
   private volatile ApprovalNotifier notifier;
+  private volatile Map<ToolClass, Integer> quorum = Map.of();
+  private volatile Map<String, Map<ToolClass, Integer>> quorumBySource = Map.of();
   private final SecureRandom random = new SecureRandom();
 
   /**
@@ -267,7 +276,39 @@ public final class ApprovalService {
     if (name == null) {
       return "";
     }
-    return Normalizer.normalize(name, Normalizer.Form.NFKC).strip().toLowerCase(Locale.ROOT);
+    // Upper case then lower case is the closest the JDK has to Unicode case folding: it also
+    // joins spellings that lower case alone keeps apart (a sharp s and "SS", a final and a
+    // medial sigma). The result is normalised again because case mapping can undo NFKC.
+    String folded =
+        Normalizer.normalize(name, Normalizer.Form.NFKC)
+            .strip()
+            .toUpperCase(Locale.ROOT)
+            .toLowerCase(Locale.ROOT);
+    return Normalizer.normalize(folded, Normalizer.Form.NFKC);
+  }
+
+  /**
+   * The identity keys of everyone an identity stands for: the actor, the subject acted for and each
+   * party in the delegation chain, each as {@link #identityKey} gives it. Every separation of
+   * duties comparison is made between two such sets, so no comparison can use a weaker
+   * normalisation or leave a party out.
+   */
+  public static Set<String> identityKeys(
+      String actor, String effectiveSubject, List<?> actorChain) {
+    Set<String> keys = new HashSet<>();
+    keys.add(identityKey(actor));
+    keys.add(identityKey(effectiveSubject));
+    if (actorChain != null) {
+      for (Object party : actorChain) {
+        keys.add(identityKey(String.valueOf(party)));
+      }
+    }
+    return keys;
+  }
+
+  /** As {@link #identityKeys(String, String, List)}, for a caller. */
+  public static Set<String> identityKeys(CallerIdentity caller) {
+    return identityKeys(caller.actor(), caller.effectiveSubject(), caller.actorChain());
   }
 
   /** Result of verifying a presented token. */
@@ -401,9 +442,9 @@ public final class ApprovalService {
           merged.put("evidence", ev);
           Instant exp = Instant.parse((String) r.get("expiresAt"));
           store.put(REQ + r.get("id"), Json.write(merged), exp);
-          return publicView(merged, false);
+          return view(merged, false);
         }
-        return publicView(r, false);
+        return view(r, false);
       }
     }
     Instant now = clock.instant();
@@ -455,10 +496,16 @@ public final class ApprovalService {
     store.put(REQ + id, Json.write(r), exp);
     store.put(openKey, id, exp);
     tell(ApprovalNotifier.REQUESTED, r);
-    return publicView(r, false);
+    return view(r, false);
   }
 
-  /** Approver decision. Returns the updated request (never the token). */
+  /**
+   * Approver decision. Returns the updated request (never the token).
+   *
+   * <p>With a quorum configured for the request's class, an approval is one of several: the request
+   * stays pending until that many different approvers have approved, and each approval is journaled
+   * with the count so far. One decline closes the request whatever the quorum.
+   */
   public Map<String, Object> decide(String id, CallerIdentity approver, boolean approve) {
     if (!configured()) {
       throw new ApprovalException(503, "approval is not configured");
@@ -485,15 +532,12 @@ public final class ApprovalService {
     }
     // Separation of duties across every identity involved in the request: the actor, the subject
     // acted for, and each party in the delegation chain.
-    Set<String> requesterIds = new HashSet<>();
-    requesterIds.add(identityKey(String.valueOf(r.get("actor"))));
-    requesterIds.add(identityKey(String.valueOf(r.get("effectiveSubject"))));
-    if (r.get("actorChain") instanceof List<?> chain) {
-      for (Object o : chain) {
-        requesterIds.add(identityKey(String.valueOf(o)));
-      }
-    }
-    if (requesterIds.contains(identityKey(approver.actor()))
+    Set<String> requesterIds =
+        identityKeys(
+            String.valueOf(r.get("actor")),
+            String.valueOf(r.get("effectiveSubject")),
+            r.get("actorChain") instanceof List<?> chain ? chain : List.of());
+    if (!Collections.disjoint(requesterIds, identityKeys(approver))
         || approver.principalKey().equals(r.get("caller"))) {
       throw refused(
           id,
@@ -508,29 +552,54 @@ public final class ApprovalService {
       throw new ApprovalException(410, "approval request has expired");
     }
     String verdict = approve ? Status.APPROVED.name() : Status.DENIED.name();
+    int needed = approve ? approvalsNeeded(r) : 1;
+    List<String> approvers = List.of(approver.actor());
     // Markers outlive the request, so a decision that passed the expiry check above cannot
     // replace an earlier one as the request expires.
-    if (!store.putIfAbsent(DECIDED + id, verdict, reqExp.plus(MARKER_MARGIN))) {
-      throw new ApprovalException(409, "approval request was already decided");
-    }
-    // The decision is journaled before it takes effect: no token exists yet, so undoing the
-    // decided-marker on a journal failure leaves nothing usable behind.
-    if (journal != null) {
-      try {
-        journal.append(decisionRecord("APPROVAL_DECISION", id, r, approver, verdict, null));
-      } catch (Exception e) {
-        store.take(DECIDED + id);
-        LOG.log(
-            System.Logger.Level.ERROR,
-            "audit journal unavailable; approval decision " + LogSafe.token(id) + " refused",
-            e);
-        throw new ApprovalException(
-            503, "the audit journal could not record this decision, so it was not made");
+    Instant markerExp = reqExp.plus(MARKER_MARGIN);
+    if (needed > 1) {
+      if (store.get(DECIDED + id).isPresent()) {
+        throw new ApprovalException(409, "approval request was already decided");
       }
+      // One vote per person, compared the way separation of duties compares names.
+      String person = Digests.sha256Hex(identityKey(approver.actor()));
+      String voteKey = VOTE + id + ":" + person;
+      String claimKey = VOTE_CLAIM + id + ":" + person;
+      if (store.get(voteKey).isPresent() || !store.putIfAbsent(claimKey, "1", markerExp)) {
+        throw refused(id, approver, true, 409, "this approver has already approved this request");
+      }
+      // The vote is journaled before it counts. Until then only the claim exists, which keeps
+      // the same person from voting twice and which no other approver's count includes, so a
+      // quorum is never completed with a vote the journal does not hold.
+      Map<String, Object> vote =
+          decisionRecord("APPROVAL_DECISION", id, r, approver, verdict, null);
+      vote.put("approvalCount", (long) votes(id).size() + 1);
+      vote.put("approvalsNeeded", (long) needed);
+      journalOrUndo(id, vote, () -> store.take(claimKey));
+      store.put(voteKey, approver.actor(), markerExp);
+      approvers = votes(id);
+      if (approvers.size() < needed) {
+        return view(r, false);
+      }
+      if (!store.putIfAbsent(DECIDED + id, verdict, markerExp)) {
+        // Another approver completed the quorum at the same moment; that decision stands.
+        return view(load(id).orElse(r), false);
+      }
+    } else {
+      if (!store.putIfAbsent(DECIDED + id, verdict, markerExp)) {
+        throw new ApprovalException(409, "approval request was already decided");
+      }
+      // The decision is journaled before it takes effect: no token exists yet, so undoing the
+      // decided-marker on a journal failure leaves nothing usable behind.
+      journalOrUndo(
+          id,
+          decisionRecord("APPROVAL_DECISION", id, r, approver, verdict, null),
+          () -> store.take(DECIDED + id));
     }
     // The request may have gained a preview or a receipt since it was read above.
     Map<String, Object> updated = new LinkedHashMap<>(load(id).orElse(r));
-    updated.put("decidedBy", approver.actor());
+    String decidedBy = String.join(",", approvers);
+    updated.put("decidedBy", decidedBy);
     updated.put("decidedAt", now.toString());
     if (approve) {
       Instant tokenExp = now.plus(tokenTtl);
@@ -542,8 +611,11 @@ public final class ApprovalService {
       payload.put("binding", r.get("binding"));
       payload.put("exp", tokenExp.getEpochSecond());
       payload.put("nonce", randomHex(16));
-      payload.put("approver", approver.actor());
+      payload.put("approver", decidedBy);
       updated.put("status", Status.APPROVED.name());
+      if (needed > 1) {
+        updated.put("approvers", approvers);
+      }
       updated.put("token", tokens.sign(payload));
       updated.put("tokenExpiresAt", tokenExp.toString());
     } else {
@@ -551,8 +623,49 @@ public final class ApprovalService {
     }
     putDecided(id, updated, reqExp.isAfter(now.plus(tokenTtl)) ? reqExp : now.plus(tokenTtl));
     tell(ApprovalNotifier.DECIDED, updated);
-    return publicView(
+    return view(
         updated, false); // the token is fetched by the requester, never handed to the approver
+  }
+
+  /** How many different approvers this request needs; 1 unless a quorum is configured. */
+  private int approvalsNeeded(Map<String, Object> request) {
+    ToolClass cls;
+    try {
+      cls = ToolClass.valueOf(String.valueOf(request.get("toolClass")));
+    } catch (IllegalArgumentException e) {
+      return 1;
+    }
+    String source = sourceOf(request);
+    Map<ToolClass, Integer> scoped = source == null ? null : quorumBySource.get(source);
+    if (scoped != null && scoped.containsKey(cls)) {
+      return scoped.get(cls);
+    }
+    return quorum.getOrDefault(cls, 1);
+  }
+
+  /** The approvers who have approved a request that needs a quorum, in name order. */
+  private List<String> votes(String id) {
+    List<String> names = new ArrayList<>(store.scan(VOTE + id + ":", MAX_QUORUM * 4).values());
+    names.sort(Comparator.naturalOrder());
+    return names;
+  }
+
+  /** Writes a decision record, or undoes what was just stored and refuses the decision. */
+  private void journalOrUndo(String id, Map<String, Object> record, Runnable undo) {
+    if (journal == null) {
+      return;
+    }
+    try {
+      journal.append(record);
+    } catch (Exception e) {
+      undo.run();
+      LOG.log(
+          System.Logger.Level.ERROR,
+          "audit journal unavailable; approval decision " + LogSafe.token(id) + " refused",
+          e);
+      throw new ApprovalException(
+          503, "the audit journal could not record this decision, so it was not made");
+    }
   }
 
   /**
@@ -580,7 +693,7 @@ public final class ApprovalService {
     if (!requester && !mayDecide(viewer, sourceOf(r))) {
       throw new ApprovalException(404, "approval request not found or expired");
     }
-    return publicView(r, requester);
+    return view(r, requester);
   }
 
   /** Every pending request the caller's groups allow them to decide. */
@@ -630,7 +743,7 @@ public final class ApprovalService {
         continue;
       }
       if (mayDecide(approver, source)) {
-        matched.add(publicView(r, false));
+        matched.add(view(r, false));
       }
     }
     // Oldest first, so the request that has waited longest is at the top of a queue. The id breaks
@@ -730,6 +843,18 @@ public final class ApprovalService {
     v.remove("receipt");
     if (!includeToken) {
       v.remove("token");
+    }
+    return v;
+  }
+
+  private Map<String, Object> view(Map<String, Object> r, boolean includeToken) {
+    Map<String, Object> v = publicView(r, includeToken);
+    int needed = approvalsNeeded(r);
+    if (needed > 1) {
+      v.put("approvalsNeeded", (long) needed);
+      if (Status.PENDING.name().equals(r.get("status"))) {
+        v.put("approvers", votes(String.valueOf(r.get("id"))));
+      }
     }
     return v;
   }
@@ -847,6 +972,53 @@ public final class ApprovalService {
     return this;
   }
 
+  /**
+   * Sets how many different approvers a request needs before it is approved (one by default).
+   *
+   * @param byClass tool class to the number of approvers, for every source
+   * @param bySource source id to tool class to the number of approvers; wins over {@code byClass}
+   */
+  public ApprovalService quorum(
+      Map<ToolClass, Integer> byClass, Map<String, Map<ToolClass, Integer>> bySource) {
+    Map<ToolClass, Integer> classes = new LinkedHashMap<>();
+    if (byClass != null) {
+      byClass.forEach((c, n) -> classes.put(c, checkedQuorum(n)));
+    }
+    Map<String, Map<ToolClass, Integer>> sources = new LinkedHashMap<>();
+    if (bySource != null) {
+      for (Map.Entry<String, Map<ToolClass, Integer>> e : bySource.entrySet()) {
+        Map<ToolClass, Integer> m = new LinkedHashMap<>();
+        e.getValue().forEach((c, n) -> m.put(c, checkedQuorum(n)));
+        sources.put(e.getKey(), Map.copyOf(m));
+      }
+    }
+    this.quorum = Map.copyOf(classes);
+    this.quorumBySource = Map.copyOf(sources);
+    return this;
+  }
+
+  private static int checkedQuorum(Integer n) {
+    if (n == null || n < 1 || n > MAX_QUORUM) {
+      throw new IllegalArgumentException("an approval quorum must be between 1 and " + MAX_QUORUM);
+    }
+    return n;
+  }
+
+  /** The largest quorum configured for {@code sourceId}, across classes; 1 when none is set. */
+  public int largestQuorum(String sourceId) {
+    int max = 1;
+    for (int n : quorum.values()) {
+      max = Math.max(max, n);
+    }
+    Map<ToolClass, Integer> scoped = sourceId == null ? null : quorumBySource.get(sourceId);
+    if (scoped != null) {
+      for (int n : scoped.values()) {
+        max = Math.max(max, n);
+      }
+    }
+    return max;
+  }
+
   /** Tells the notifier, if there is one. Never throws, and never carries evidence or a token. */
   private void tell(String event, Map<String, Object> request) {
     ApprovalNotifier n = notifier;
@@ -877,6 +1049,10 @@ public final class ApprovalService {
         if (request.get(k) != null) {
           e.put(k, request.get(k));
         }
+      }
+      int needed = approvalsNeeded(request);
+      if (needed > 1) {
+        e.put("approvalsNeeded", (long) needed);
       }
       e.put("requester", request.get("actor"));
       n.notify(e);

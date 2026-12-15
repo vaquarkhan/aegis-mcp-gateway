@@ -108,6 +108,8 @@ It is an identifier and no control reads it. Headers that carry credentials or p
 | `approval.advertiseControlArguments` | `true` | Show `approvalToken` / `dryRun` / `dryRunReceipt` as optional properties on write tools |
 | `approval.promoteOnRetry` | `false` | When the same caller repeats the same call after its request was approved, use the stored approval token without the caller presenting it. See [Approval without carrying a token](#approval-without-carrying-a-token) |
 | `approval.notify.url` / `keyEnv` / `timeoutMs` | - / - / 2000 | Off unless `url` is set. Posts a signed event when a request opens and when it is decided. See [Telling the approvers](#telling-the-approvers) |
+| `approval.quorum` | `{}` | Tool class to the number of different approvers a request needs, for example `{DESTRUCTIVE: 2}`. 1 to 10; a class must be in `requiredFor`. See [Approver quorum](#approver-quorum) |
+| `approval.quorumBySource` | `{}` | Source id to the same class-to-number object. Wins over `approval.quorum` for that source. Each id must be a declared source |
 | `vrp.enabled` / `vrp.ttlSeconds` | `true` / 900 | DESTRUCTIVE needs a dry-run receipt |
 | `vrp.previewOnHold` | `false` | The gateway runs the dry run of a held DESTRUCTIVE call itself, shows the preview to the approvers and keeps the receipt for the repeated call. See [Preview on hold](#preview-on-hold) |
 
@@ -255,6 +257,27 @@ portal.
   destination. Otherwise startup stops.
 - A reference receiver that checks the signature and the age of the event, and hands on each
   `deliveryId` once, is in `adopters/hooks/approval_notify_receiver.py`.
+
+### Approver quorum
+
+```yaml
+approval:
+  quorum: {DESTRUCTIVE: 2}             # every source
+  quorumBySource:
+    flink: {DESTRUCTIVE: 3}            # this source only
+```
+
+- A request for that class stays `PENDING` until that many different approvers have approved. Each
+  approval is journaled as `APPROVAL_DECISION` with `approvalCount` and `approvalsNeeded`.
+- One decline closes the request, whatever the quorum.
+- The same person cannot count twice. Names are compared as separation of duties compares them, so
+  `Bob` and `BOB` are one approver. A second attempt answers 409 and is journaled as refused.
+- The requester cannot approve, as without a quorum.
+- The list and read routes show `approvalsNeeded` and, while the request is pending, `approvers`.
+- The approved call is journaled with every approver, for example `approvedBy: fiona,gary`.
+- Group membership lives in your identity provider, so the gateway cannot count it. At startup it
+  logs a warning for each source with a quorum: make sure that many people, besides any requester,
+  are in the source's approver groups, or those calls can never be approved.
 
 ## `sources[]`
 

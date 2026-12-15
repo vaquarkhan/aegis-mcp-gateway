@@ -266,6 +266,21 @@ public final class GatewayFactory {
     }
     boolean advertiseControls = approval.bool("advertiseControlArguments", true);
     boolean promoteOnRetry = approval.bool("promoteOnRetry", false);
+    // How many different approvers a class needs (one unless set), for every source or per source.
+    Map<ToolClass, Integer> quorum =
+        quorum(approval, "quorum", approval.raw("quorum"), approvalFor);
+    Map<String, Map<ToolClass, Integer>> quorumBySource = new LinkedHashMap<>();
+    Map<String, Object> rawQuorumBySource = JsonValues.asObject(approval.raw("quorumBySource"));
+    if (approval.raw("quorumBySource") != null && rawQuorumBySource == null) {
+      throw approval.error("quorumBySource", "must be an object of source id to class to number");
+    }
+    if (rawQuorumBySource != null) {
+      for (Map.Entry<String, Object> e : rawQuorumBySource.entrySet()) {
+        quorumBySource.put(
+            e.getKey(),
+            quorum(approval, "quorumBySource." + e.getKey(), e.getValue(), approvalFor));
+      }
+    }
     ConfigNode notifyNode = approval.child("notify");
 
     ConfigNode vrpNode = root.child("vrp");
@@ -448,6 +463,13 @@ public final class GatewayFactory {
       if (!ids.contains(sid)) {
         throw access.error(
             "approverGroupsBySource." + sid, "names a source id that is not declared in sources");
+      }
+    }
+    for (String sid : quorumBySource.keySet()) {
+      // A misspelled id would silently leave that source with the gateway-wide quorum.
+      if (!ids.contains(sid)) {
+        throw approval.error(
+            "quorumBySource." + sid, "names a source id that is not declared in sources");
       }
     }
     if (sources.isEmpty()) {
@@ -1179,6 +1201,7 @@ public final class GatewayFactory {
             sink,
             gatewayName);
     approvals.promoteOnRetry(promoteOnRetry);
+    approvals.quorum(quorum, quorumBySource);
     if (notifyUrl != null) {
       DecisionMetrics notifyMetrics = metrics;
       approvals.notifier(
@@ -1189,6 +1212,20 @@ public final class GatewayFactory {
               new PinnedHttp(egressGuard::pin, notifyTimeout, null, egressProxy),
               notifyMetrics == null ? null : notifyMetrics::approvalNotification,
               ctx.clock()));
+    }
+    for (SourceBuild sb : sources) {
+      int needed = approvals.largestQuorum(sb.id);
+      if (needed > 1) {
+        // Group membership lives in the identity provider, so it cannot be counted here.
+        LOG.log(
+            System.Logger.Level.WARNING,
+            "source "
+                + sb.id
+                + " needs "
+                + needed
+                + " different approvers for some calls; make sure its approver groups hold at least"
+                + " that many people besides any requester, or those calls can never be approved");
+      }
     }
     VrpService vrp = new VrpService(signingKey, state, Duration.ofSeconds(vrpTtl), ctx.clock());
     GovernanceSettings settings =
@@ -2537,6 +2574,38 @@ public final class GatewayFactory {
       throw s.error(key, "must be an absolute http(s) URL without user-info");
     }
     return u;
+  }
+
+  /** {@code approval.quorum}: tool class to the number of different approvers it needs. */
+  private static Map<ToolClass, Integer> quorum(
+      ConfigNode approval, String key, Object raw, Set<ToolClass> approvalFor) {
+    if (raw == null) {
+      return Map.of();
+    }
+    Map<String, Object> byClass = JsonValues.asObject(raw);
+    if (byClass == null) {
+      throw approval.error(key, "must be an object of tool class to a number of approvers");
+    }
+    Map<ToolClass, Integer> out = new LinkedHashMap<>();
+    for (Map.Entry<String, Object> e : byClass.entrySet()) {
+      ToolClass cls;
+      try {
+        cls = ToolClass.parse(e.getKey());
+      } catch (IllegalArgumentException ex) {
+        throw approval.error(key + "." + e.getKey(), "is not a tool class");
+      }
+      if (!approvalFor.contains(cls)) {
+        throw approval.error(
+            key + "." + e.getKey(), "names a class that approval.requiredFor does not cover");
+      }
+      Long n = JsonValues.integral(e.getValue());
+      if (n == null || n < 1 || n > ApprovalService.MAX_QUORUM) {
+        throw approval.error(
+            key + "." + e.getKey(), "must be between 1 and " + ApprovalService.MAX_QUORUM);
+      }
+      out.put(cls, n.intValue());
+    }
+    return out;
   }
 
   private static byte[] signingKey(ConfigNode approval, BuildContext ctx) throws Exception {

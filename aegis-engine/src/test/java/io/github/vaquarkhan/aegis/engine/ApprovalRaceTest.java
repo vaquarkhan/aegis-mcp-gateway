@@ -29,10 +29,13 @@ import io.github.vaquarkhan.aegis.engine.model.CallerIdentity;
 import io.github.vaquarkhan.aegis.engine.model.ToolClass;
 import io.github.vaquarkhan.aegis.engine.spi.AuditSink;
 import io.github.vaquarkhan.aegis.engine.state.InMemoryStateStore;
+import java.io.IOException;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -82,6 +85,45 @@ class ApprovalRaceTest {
         "approval-decided:",
         () -> clock.advance(Duration.ofMinutes(31)));
     assertEquals(409, status(() -> approvals.decide(id, SECOND_APPROVER, false)));
+  }
+
+  @Test
+  void aVoteTheJournalCouldNotRecordNeverCompletesAQuorum() {
+    AtomicReference<ApprovalService> approvals = new AtomicReference<>();
+    AtomicReference<String> request = new AtomicReference<>();
+    List<Map<String, Object>> duringTheFailedAppend = new ArrayList<>();
+    List<Map<String, Object>> journaled = new ArrayList<>();
+    boolean[] failNext = {true};
+    AuditSink journal =
+        record -> {
+          if ("APPROVAL_DECISION".equals(record.get("event")) && failNext[0]) {
+            failNext[0] = false;
+            // While the first approver's vote is being journaled, a second approver votes.
+            duringTheFailedAppend.add(approvals.get().decide(request.get(), SECOND_APPROVER, true));
+            throw new IOException("disk full");
+          }
+          journaled.add(Map.copyOf(record));
+        };
+    approvals.set(service(journal).quorum(Map.of(ToolClass.MUTATE, 2), Map.of()));
+    request.set((String) approvals.get().request(OPERATOR, ACTION, BINDING, Map.of()).get("id"));
+
+    assertEquals(503, status(() -> approvals.get().decide(request.get(), APPROVER, true)));
+
+    // The second approver's vote is journaled and stands; the first one's is not and does not
+    // count, so the request has one approval, not two.
+    assertEquals("PENDING", duringTheFailedAppend.get(0).get("status"));
+    assertEquals("PENDING", approvals.get().get(request.get(), OPERATOR).get("status"));
+    assertFalse(approvals.get().get(request.get(), OPERATOR).containsKey("token"));
+    assertEquals(
+        List.of("carol"), approvals.get().get(request.get(), SECOND_APPROVER).get("approvers"));
+    assertEquals(1, journaled.size(), "one journaled vote");
+
+    // The first approver was told the vote was not made, and can make it again.
+    Map<String, Object> decided = approvals.get().decide(request.get(), APPROVER, true);
+    assertEquals("APPROVED", decided.get("status"));
+    assertEquals("bob,carol", decided.get("decidedBy"));
+    assertEquals(2, journaled.size());
+    assertEquals(2L, journaled.get(1).get("approvalCount"));
   }
 
   @Test

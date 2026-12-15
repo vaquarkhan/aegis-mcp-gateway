@@ -293,7 +293,11 @@ Each scenario lists preconditions, attacker steps, expected gateway outcome, and
 - **Expected:** NFKC + case folding refuse requester-as-approver; delegated identities cannot
   approve (S5).
 - **Proof:** `SeparationOfDutiesTest` (includes mutant-style regressions noted in claims C02).
-- **Residual:** A second compromised human identity in the approver group.
+- **Residual:** A second compromised human identity in the approver group. With a second issuer
+  (`host.identity.secondary.jwt`, off unless configured), a person whose name differs between the
+  two issuers is not recognised as the same person, so separation of duties and one vote per person
+  in a quorum (`approval.quorum`) do not hold for them. Give each person the same name on both
+  issuers.
 
 ### TM07 Shadow MCP bypass
 
