@@ -55,6 +55,12 @@
   hash, optional records of another JSON-lines log, and a digest. The journal is read once.
   `journal.verified` is `chain`, or `chain+checkpoints` when `--checkpoints` is given. A journal
   or checkpoint file that does not verify writes no bundle. An unknown request id exits 3.
+- `approval.quorum` and `approval.quorumBySource` (#151) set how many different approvers a class
+  needs. A request stays pending until then. Each approval is journaled as `APPROVAL_DECISION` with
+  `approvalCount` and `approvalsNeeded`. One decline closes the request. The same person, however
+  the name is spelled, counts once. A vote counts only after the journal holds it. Startup warns
+  when a source has a quorum, because group membership cannot be counted. With no quorum configured,
+  one approver still decides.
 
 - Claim-to-group rules map verified JWT claims to Aegis groups
   (`host.identity.jwt.claimGroups`, #137). A `prefix` rule maps a string or list claim, a

@@ -385,7 +385,7 @@ public final class AdminApi {
           503,
           Map.of("error", "the audit journal could not record this release, so it was not made"));
     }
-    if (engine.resultHandles().producer(handle).map(caller.principalKey()::equals).orElse(false)) {
+    if (engine.resultHandles().producedBy(handle, caller)) {
       details.put("refused", "the producer of a handle cannot release it");
       try {
         engine.journalAdministrative("RESULT_RELEASE_REFUSED", caller, details);

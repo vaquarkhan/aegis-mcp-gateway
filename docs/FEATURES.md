@@ -926,6 +926,22 @@ Each entry has five parts:
   regenerated is not detected, and the bundle says that only the chain was checked. The external
   log is not verified or interpreted.
 
+## F54. Approver quorum
+
+- **Issue:** one approver decided any request, including calls that cannot be undone.
+- **Solution:** `approval.quorum` and `approval.quorumBySource` set how many different approvers a
+  class needs. A request stays pending until then; each approval is journaled with the count; one
+  decline closes it; the same person, however the name is spelled, counts once. A vote counts only
+  after the journal holds it.
+- **Design:** `ApprovalService.quorum/decide` (one vote marker per approver, written after the vote
+  is journaled and counted from the state store so that two approvers at the same moment cannot
+  lose a vote), `GatewayFactory`.
+- **Tests:** `ApprovalQuorumTest`, `ApprovalRaceTest` (a vote the journal could not record; a
+  decision as the request expires), `SeparationOfDutiesTest.namesThatDifferOnlyByCaseFoldingAreOnePerson`,
+  `ApprovalQuorumConfigTest`.
+- **Limit:** the gateway cannot count the members of a group, so a quorum larger than the group is
+  reported as a startup warning and not refused.
+
 ## Deviations from 0.1 conventions (for maintainer review)
 
 1. **AGENTS.md rule:** every MUTATE and DESTRUCTIVE tool must list `approvalToken` in `required[]`.

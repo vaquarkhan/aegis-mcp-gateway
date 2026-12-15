@@ -52,6 +52,7 @@ gateway is a caller in front of the own host:
 | Preview on hold | The gateway runs the dry run of a held DESTRUCTIVE call and keeps the receipt (F50) | `PreviewOnHoldTest`, `ApprovalRaceTest`, `PreviewOnHoldConfigTest` |
 | Resource lookups | Policy names a job by a stable attribute, not only by the id in the call (F51) | `ResourceLookupTest`, `ResourceLookupConfigTest`, `PolicyTestCommandTest` |
 | Evidence bundle | One JSON document for one request id, written only after the journal verifies (F52) | `EvidenceCommandTest`, `AuditCheckpointTest` |
+| Approver quorum | A class can need more than one different approver (`approval.quorum`, F54) | `ApprovalQuorumTest`, `ApprovalRaceTest`, `ApprovalQuorumConfigTest` |
 
 What has not been run: LLMAO's portal, a real ASF-issued token, RAI Governor as the client, and any
 of this behind Knox. Section 8 lists the open points.
@@ -271,7 +272,9 @@ Things that go wrong in practice:
   request. Show the message and move on; another member has to decide.
 - **A 404 on a request that is in someone else's list.** The viewer is on another project's PMC.
   The API does not say whether the id exists.
-- **A 409.** Two members clicked at the same time. Refresh the list.
+- **A 409.** Two members clicked at the same time. Refresh the list. With a quorum, a 200
+  with `status: PENDING` means that person's approval counted and another person still has to
+  approve. The same person approving again also answers 409.
 - **A long queue.** A list holds at most 500 requests. When more are pending the answer also has
   `truncated: true`; decide some and list again.
 - **Browser calls.** A page that calls the API from the browser needs its origin in

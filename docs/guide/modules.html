@@ -141,6 +141,7 @@
       <ul>
         <li><strong>Signed tokens.</strong> HMAC-SHA256; the key must be at least 32 bytes. Tokens longer than 8 KiB are refused, and token JSON is parsed with an 8 KiB, depth-4 limit.</li>
         <li><strong>Approvals.</strong> At most 100 new requests per principal per hour (429 above that). Request ids must match <code>apr_[0-9a-f]{32}</code>. A requester cannot approve their own request, a delegated identity cannot approve, and a decision is journaled before it takes effect; if the journal write fails, the decision is not made (503).</li>
+        <li><strong>Approver quorum.</strong> <code>approval.quorum</code> and <code>approval.quorumBySource</code> set how many different approvers a class needs, from 1 to 10. Each approval is journaled with the count, one decline closes the request, and the same person counts once however the name is spelled. Votes are counted from the state store, so two approvers at the same moment cannot lose a vote.</li>
         <li><strong>Resource lookups.</strong> A resource rule with <code>lookup: {tool, pointer, type}</code> runs a READ tool of the same source before policy and adds the result as a second typed resource, for example <code>flink:job-name:orders-enrichment</code>. The lookup uses the source's credential, is egress checked, breaker guarded and charged as one READ, fails closed with <code>SCOPE_DENIED</code>, is bound into approvals and receipts, and is journaled in <code>resolvedResources</code>. Nothing is cached.</li>
         <li><strong>Catalog integrity.</strong> Modes <code>TOFU</code> and <code>REQUIRE_PINS</code>. A changed definition is quarantined. Acceptance through the admin API requires the reviewed digest in <code>Aegis-Definition-Digest</code> and succeeds only if the current definition still has that digest.</li>
         <li><strong>Audit journal.</strong> Append-only JSONL, each record hash-linked to the previous one from a zero genesis hash, with one writer per file (a second writer in the same or another process is refused, and the tail is read under the writer lock), optional fsync, an 8 MiB per-record bound, and a refusal to continue on a partial, oversized or unverifiable last record. Verification reads a stable prefix and does not hold the writer lock.</li>
@@ -149,7 +150,7 @@
         <li><strong>Breaker accounting.</strong> Only failures a source marks as availability failures count toward the breaker, so a caller cannot open a shared breaker with requests the backend rejects for that caller alone.</li>
       </ul>
       <p class="boundary"><strong>Operator responsibility.</strong> Tool classes and resource pointers are operator-authored. Use <code>REQUIRE_PINS</code> for catalogs with MUTATE or DESTRUCTIVE tools; in TOFU mode the first definition seen becomes the pin. The egress guard covers HTTP destinations Aegis contacts; stdio children, database and ZooKeeper clients, and plugins that open their own sockets need a default-deny network policy around the process. Screening and redaction reduce risk and are heuristic. Between the egress check and the executor's own connection a name can be re-resolved; use IP literals or CIDRs where that matters. A local hash chain is tamper-evident when its head is also retained elsewhere: <code>AuditCheckpointPolicy</code> makes the journal export its head to a separate file and refuse to reopen a journal that is shorter than or different at the last exported head, and <code>AuditCheckpointVerifier</code> checks every exported head offline. <code>SignedCatalogManifest</code> verifies Ed25519-signed pin lists before reading them.</p>
-      <p><strong>Tests:</strong> GovernanceEngineTest, ControlsTest, OutputGuardTest, ContentGovernorTest, HooksTest, ContentHooksTest, SeparationOfDutiesTest, ResourceLookupTest, HashChainFileAuditSinkTest, AuditCheckpointTest, SignedCatalogManifestTest, JsonTest, ObservabilityTest.</p>
+      <p><strong>Tests:</strong> GovernanceEngineTest, ControlsTest, OutputGuardTest, ContentGovernorTest, HooksTest, ContentHooksTest, SeparationOfDutiesTest, ResourceLookupTest, ApprovalQuorumTest, HashChainFileAuditSinkTest, AuditCheckpointTest, SignedCatalogManifestTest, JsonTest, ObservabilityTest.</p>
     </section>
 
     <section id="aegis-mcp" class="module">
@@ -179,7 +180,7 @@
         <tbody>
           <tr><td>GET /approvals</td><td>approver groups</td><td>List pending requests.</td></tr>
           <tr><td>GET /approvals/{id}</td><td>requester or approver groups</td><td>Inspect one request. Only the requester receives its single-use token.</td></tr>
-          <tr><td>POST /approvals/{id}/approve, /deny</td><td>approver groups, non-delegated</td><td>Separation of duties; journaled before effect; 409 if already decided, 410 if expired.</td></tr>
+          <tr><td>POST /approvals/{id}/approve, /deny</td><td>approver groups, non-delegated</td><td>Separation of duties; journaled before effect; 409 if already decided, 410 if expired. With a quorum, an approval that is not the last one answers 200 with <code>status: PENDING</code> and <code>approvalsNeeded</code>; the same approver again gets 409; one decline closes the request.</td></tr>
           <tr><td>GET /audit/verify</td><td>audit verifier groups</td><td>200 verified, 409 broken, 503 unavailable. Fixed journal; file names are withheld.</td></tr>
           <tr><td>GET /catalog</td><td>approver groups</td><td>Name, source, class, status, reason and digest of each tool.</td></tr>
           <tr><td>POST /catalog/{tool}/accept</td><td>approver groups, non-delegated</td><td>428 without exactly one <code>Aegis-Definition-Digest</code>; intent journaled first (503 if that fails); 409 unless the tool is quarantined and still has the reviewed digest.</td></tr>
@@ -253,6 +254,7 @@
           <tr><td>approval.requiredFor</td><td>[MUTATE, DESTRUCTIVE]</td><td>Classes needing per-call approval. READ is refused. An explicit empty list turns per-call approval off.</td></tr>
           <tr><td>approval.requestTtlSeconds / tokenTtlSeconds</td><td>1800 / 600</td><td>Lifetimes of a request and an approval token.</td></tr>
           <tr><td>approval.advertiseControlArguments</td><td>true</td><td>Show the control arguments on write tools.</td></tr>
+          <tr><td>approval.quorum / quorumBySource</td><td>{} / {}</td><td>Tool class to the number of different approvers a request needs, for example <code>{DESTRUCTIVE: 2}</code>; 1 to 10, and the class must be in <code>requiredFor</code>. The per-source object wins for that source.</td></tr>
           <tr><td>vrp.enabled / ttlSeconds</td><td>true / 900</td><td>Dry-run receipts for DESTRUCTIVE calls and their lifetime.</td></tr>
           <tr><td>vrp.previewOnHold</td><td>false</td><td>The gateway runs the dry run of a held DESTRUCTIVE call, shows the preview to the approvers and keeps the receipt. Needs <code>vrp.enabled</code>.</td></tr>
           <tr><td>state.type</td><td>memory</td><td><code>memory</code>, or a provider such as <code>derby-local</code> or <code>postgres</code>.</td></tr>
@@ -310,7 +312,7 @@
         </tbody>
       </table></div>
       <p class="boundary"><strong>Operator responsibility.</strong> The <code>sql-readonly</code> hook is a keyword and shape guard: a statement that passes may still call a writing function, so pair READ SQL tools with a read-only database credential or classify them MUTATE. Every secret the file names is read through one <code>secrets.source</code>: the environment, one file per name in a mounted directory, or one Vault KV v2 secret read at start-up (validated against OpenBao 2.7.1). Values are not refreshed while the gateway runs.</p>
-      <p><strong>Tests:</strong> GatewayFactoryTest, HttpSourcesAndWiringTest, RemoteHookTest, SqlReadOnlyHookTest, DryRunPreviewToolTest, OpaPolicyTest, SecretProvidersTest, AuditCheckpointAndManifestConfigTest, ResourceLookupConfigTest, and, with <code>-Pvault-integration</code>, VaultKvSecretProviderIT.</p>
+      <p><strong>Tests:</strong> GatewayFactoryTest, HttpSourcesAndWiringTest, RemoteHookTest, SqlReadOnlyHookTest, DryRunPreviewToolTest, OpaPolicyTest, SecretProvidersTest, AuditCheckpointAndManifestConfigTest, ResourceLookupConfigTest, ApprovalQuorumConfigTest, and, with <code>-Pvault-integration</code>, VaultKvSecretProviderIT.</p>
     </section>
 
     <section id="aegis-mcp-security" class="module">

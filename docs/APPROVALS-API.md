@@ -83,11 +83,16 @@ Approve or decline. The checks run in this order and the first failure answers.
 | 403 | `Error` `separation of duties: a requester cannot approve their own request` | The caller is the requester, the user the requester acted for, or any party in its delegation chain. Names are compared after Unicode NFKC normalisation and case folding |
 | 410 | `Error` `approval request has expired` | The request passed its `expiresAt` |
 | 409 | `Error` `approval request was already decided` | Someone decided first. Read the request to see the outcome |
+| 409 | `Error` `this approver has already approved this request` | The same person already approved, however the name is spelled |
 | 503 | `Error` `the audit journal could not record this decision, so it was not made` | The journal is unavailable. Nothing changed; retry later |
 
-A refused attempt (403, the source 404, or the 409 for an already decided request) is written
+A refused attempt (403, the source 404, or the 409 for an approver who already approved) is written
 to the audit journal as `APPROVAL_REFUSED`. A
 decision is written as `APPROVAL_DECISION` before it takes effect.
+
+With a quorum (`approval.quorum`), an approval that is not the last one answers 200 with
+`status: PENDING`, `approvalsNeeded` and the `approvers` so far. The same person approving again
+answers 409 `this approver has already approved this request`. One decline closes the request.
 
 ### 1.5 Answers every route can give
 
@@ -221,7 +226,9 @@ ApprovalRequest:
       description: After this the request is gone. Default 30 minutes after createdAt.
     decidedBy:
       type: string
-      description: The approver. Present once decided.
+      description: >
+        The approver. Present once decided. With a quorum, the names of all approvers joined by
+        commas; approvers lists them one by one.
     decidedAt: {type: string, format: date-time}
     tokenExpiresAt:
       type: string
@@ -250,6 +257,8 @@ Fields that appear only when the call that opened the request carried them:
 | --- | --- |
 | `correlationId` | The call that opened the request carried a request id |
 | `traceId` | The call that opened the request had a trace id. Requests stored before this change may have none |
+| `approvalsNeeded` | A quorum applies to the request |
+| `approvers` | While a quorum request is pending, and once it is approved |
 | `receiptOrigin` | `gateway`: the preview in `evidence` was run by the gateway when it held the call |
 | `resolvedResources` | The call's resources include a value a resource lookup read from the backend |
 
@@ -281,6 +290,7 @@ Messages a portal can show. The `error` text is stable; match on status and text
 | 404 | `approval request not found or expired` | This request no longer exists, or it belongs to another project. | No, refresh the list |
 | 404 | `not found` | The gateway has no such page. Check the gateway address this portal uses. | No |
 | 409 | `approval request was already decided` | Someone else already decided this request. | No, refresh the list |
+| 409 | `this approver has already approved this request` | You already approved this request. A second approval from you does not count. | No |
 | 410 | `approval request has expired` | This request expired before it was decided. The requester has to ask again. | No |
 | 429 | any | Too many requests. Try again shortly. | After `Retry-After` seconds |
 | 503 | `the audit journal could not record this decision, so it was not made` | The decision could not be recorded, so it was not made. Try again. | Yes |
@@ -291,7 +301,8 @@ Messages a portal can show. The `error` text is stable; match on status and text
 ## 4. Rules a client can rely on
 
 - **A decision is final.** A request is decided once. There is no undo route; a declined request
-  has to be asked for again by repeating the call.
+  has to be asked for again by repeating the call. With a quorum (`approval.quorum`) the request
+  stays `PENDING` until enough different approvers have approved, and each approver counts once.
 - **An approval is for one exact call.** It is bound to the requester, the tool, its class, the
   source, the resources, the arguments and the tool definition in force. Changing any of them needs a
   new request.

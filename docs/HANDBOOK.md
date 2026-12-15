@@ -152,6 +152,13 @@ This order is fixed. A plugin adds capability, tool descriptors, and an executor
 
 The preview must describe its behavior accurately. A source can use a gateway-only preview, a declared backend validate-only argument, or a distinct read/preview tool. A preview that cannot be safely bound to the destructive action is not a receipt.
 
+Optional settings shape the human step without changing the classes, and all of them are off unless configured:
+
+| Setting | What it adds |
+| --- | --- |
+| `access.approverGroupsBySource` | Each source gets its own approvers and its own queue |
+| `approval.quorum` | A class needs more than one approver, for example two for `DESTRUCTIVE`. See [Approver quorum](CONFIGURATION.md#approver-quorum) |
+
 ## OWASP MCP Top 10 coverage
 
 The [OWASP MCP Top 10](https://owasp.org/www-project-mcp-top-10/) is a threat-oriented checklist for MCP systems. It is not a certification and it is not a replacement for deployment controls. Aegis maps each item to concrete gateway controls and names what remains outside the gateway boundary.
