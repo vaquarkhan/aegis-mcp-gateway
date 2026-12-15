@@ -50,6 +50,11 @@
   contacted, fails closed with `SCOPE_DENIED`, and binds the looked-up resource into approvals,
   receipts and `resolvedResources`. A scope denial after a lookup names the resource type, not the
   value. The offline policy test takes the value from the case (`lookups`).
+- `--evidence <requestId>` (#148) verifies a journal and writes everything it holds about one
+  request as one JSON document: the call records, the approval records linked to them, the head
+  hash, optional records of another JSON-lines log, and a digest. The journal is read once.
+  `journal.verified` is `chain`, or `chain+checkpoints` when `--checkpoints` is given. A journal
+  or checkpoint file that does not verify writes no bundle. An unknown request id exits 3.
 
 - Claim-to-group rules map verified JWT claims to Aegis groups
   (`host.identity.jwt.claimGroups`, #137). A `prefix` rule maps a string or list claim, a

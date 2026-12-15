@@ -399,6 +399,14 @@ approval or receipt controls may need replacement. Verify a file offline with:
 java -jar aegis-gateway/target/aegis-gateway-2.0.0-SNAPSHOT-all.jar --verify-audit audit/orders.jsonl
 ```
 
+To answer "what happened for this request", collect one request's records into a single document. The command verifies the journal first and writes no bundle when the journal does not verify:
+
+```powershell
+java -jar aegis-gateway/target/aegis-gateway-2.0.0-SNAPSHOT-all.jar --evidence <requestId> --audit audit/orders.jsonl --out evidence.json
+```
+
+Set `server.correlationHeader` so that the request id is the one the calling system already uses. Approval records carry the id of the call that opened the request, so the bundle includes who approved and who was refused.
+
 The authenticated HTTP verifier does not accept a filename from the caller: it can verify only the deployment’s fixed configured journal and returns a minimal boolean result. Give its dedicated role audit access only; do not reuse broad approver access by default.
 
 ### Routine operations

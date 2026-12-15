@@ -67,7 +67,31 @@ public final class AuditChainVerifier {
     void verified(long seq, String hash);
   }
 
+  /**
+   * Receives each record, as it was parsed, after its hash and position were verified. Used to
+   * collect records during the one read that verifies them, so that what is collected is exactly
+   * what was verified. A caller must discard what it collected when the report is not ok.
+   */
+  @FunctionalInterface
+  public interface RecordVisitor {
+    void verified(long seq, Map<String, Object> record);
+  }
+
+  /**
+   * Verifies every byte present in the journal when the call starts and hands each verified record
+   * to {@code visitor}, in one read of the file.
+   */
+  public static Report verify(Path file, RecordVisitor visitor) throws IOException {
+    return verify(file, Files.size(file), (seq, hash) -> {}, visitor);
+  }
+
   static Report verify(Path file, long endOffsetExclusive, RecordListener listener)
+      throws IOException {
+    return verify(file, endOffsetExclusive, listener, (seq, record) -> {});
+  }
+
+  static Report verify(
+      Path file, long endOffsetExclusive, RecordListener listener, RecordVisitor visitor)
       throws IOException {
     if (endOffsetExclusive < 0) {
       throw new IllegalArgumentException("audit verification offset must not be negative");
@@ -98,6 +122,7 @@ public final class AuditChainVerifier {
         }
         prev = (String) rec.get("hash");
         listener.verified(n, prev);
+        visitor.verified(n, rec);
       }
     }
     return new Report(n, prev, null);
