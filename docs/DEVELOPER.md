@@ -31,6 +31,7 @@ java -jar aegis-gateway/target/aegis-gateway-2.0.0-SNAPSHOT-all.jar --verify-aud
 java -jar aegis-gateway/target/aegis-gateway-2.0.0-SNAPSHOT-all.jar --verify-audit audit/aegis.jsonl --checkpoints anchor/heads.jsonl
 echo -n "$TOKEN" | java -jar aegis-gateway/target/aegis-gateway-2.0.0-SNAPSHOT-all.jar --hash-token
 java -jar aegis-gateway/target/aegis-gateway-2.0.0-SNAPSHOT-all.jar --openapi-draft openapi.yaml draft.yaml --source-id orders
+java -jar aegis-gateway/target/aegis-gateway-2.0.0-SNAPSHOT-all.jar --evidence <requestId> --audit audit/aegis.jsonl --out evidence.json
 docker build -t aegis-gateway:2.0.0-SNAPSHOT .        # non-root image; plugin jars go in /opt/aegis/plugins
 helm install aegis charts/aegis -f my-values.yaml      # StatefulSet, one audit journal volume per replica
 ```
@@ -84,6 +85,8 @@ tool is `DESTRUCTIVE` and policy denies everyone; work through the checklist abo
   `Aegis-Definition-Digest: sha256:...` header copied from the reviewed quarantined entry; prompts
   use the same header at `/aegis/v1/prompts/{prompt}/accept`.
 - Health: `/healthz`, `/readyz` (503 until at least one tool is active). Metrics: `/metrics`.
+- Evidence for one request: `--evidence <requestId> --audit <journal> [--out <file>]` verifies the
+  journal and writes that request's records, with its approval records, into one document.
 - Audit: ship the JSONL journal; verify with `--verify-audit`.
 
 ## 5. Module map and where to change what

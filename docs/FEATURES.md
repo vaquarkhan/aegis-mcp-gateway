@@ -904,6 +904,28 @@ Each entry has five parts:
   and one argument for the lookup tool. Nothing is cached. The shipped Flink profile does not turn
   it on, because ALLOW rules have to list the new resource type first.
 
+## F52. Evidence bundle for one request id
+
+- **Issue:** "show me what happened for this request" was answered by a hand-written script over the
+  journal.
+- **Solution:** `--evidence <requestId> --audit <file> [--checkpoints <file>]` writes one JSON
+  document: every journal record of the request, the approval records linked to it, what was
+  verified about the journal with its head hash, optional records of another JSON-lines log
+  matched on a named field (copied unchanged and marked external), and a digest. The journal is
+  read once, so the bundle holds only records that were verified. `journal.verified` says which
+  check was made: `chain`, or `chain+checkpoints` when the exported heads were checked as well. A
+  journal or a checkpoint file that does not verify, or cannot be read, produces a report and no
+  bundle (exit 1). An unknown request id exits 3.
+- **Design:** `gateway.EvidenceCommand`, `AuditChainVerifier.verify(file, visitor)`,
+  `AuditCheckpointVerifier.verify(journal, checkpoints, key, visitor)`.
+- **Tests:** `EvidenceCommandTest` (which check was made; a journal cut short; a record as large as
+  the journal accepts; records appended while the command runs; the bundle holds the call and
+  approval records and the same head as `--verify-audit`; an unknown id; an edited journal),
+  `AuditCheckpointTest.aVisitorSeesEachRecordOnceAsItIsVerifiedAndNothingAfterABreak`.
+- **Limit:** offline and read-only. Without `--checkpoints` a journal that was cut short or
+  regenerated is not detected, and the bundle says that only the chain was checked. The external
+  log is not verified or interpreted.
+
 ## Deviations from 0.1 conventions (for maintainer review)
 
 1. **AGENTS.md rule:** every MUTATE and DESTRUCTIVE tool must list `approvalToken` in `required[]`.

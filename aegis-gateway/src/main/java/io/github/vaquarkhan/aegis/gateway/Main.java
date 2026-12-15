@@ -47,6 +47,9 @@ import java.util.function.Function;
  * [--base-url url]} (a reviewable draft configuration, see {@link OpenApiDraftCommand}) <br>
  * {@code java -jar aegis-gateway-all.jar --policy-test aegis.yaml cases.json} (evaluate calls
  * against a configuration without running them, see {@link PolicyTestCommand}) <br>
+ * {@code java -jar aegis-gateway-all.jar --evidence <requestId> --audit audit.jsonl [--checkpoints
+ * checkpoints.jsonl] [--external <file-or-dir> --external-field <name>] [--out bundle.json]}
+ * (everything the journal holds about one request, see {@link EvidenceCommand}) <br>
  * {@code java -jar aegis-gateway-all.jar --compose --gateway-config gateway.yaml --adopter
  * adopter.yaml --out effective.yaml [--check]} (compose gateway and adopter layers, see {@link
  * ComposeCommand}) <br>
@@ -55,7 +58,10 @@ import java.util.function.Function;
  */
 public final class Main {
 
-  /** Exit codes: 0 ok, 1 audit chain broken, 2 usage or configuration error. */
+  /**
+   * Exit codes: 0 ok, 1 audit chain broken, 2 usage or configuration error. {@code --evidence} also
+   * uses 3: the journal holds nothing for the request id.
+   */
   static final int OK = 0;
 
   static final int BROKEN = 1;
@@ -140,6 +146,9 @@ public final class Main {
         case "--policy-test" -> {
           return PolicyTestCommand.run(Arrays.copyOfRange(args, i + 1, args.length), out, err, env);
         }
+        case "--evidence" -> {
+          return EvidenceCommand.run(Arrays.copyOfRange(args, i + 1, args.length), out, err);
+        }
         case "--hash-token" -> {
           String t = new String(in.readAllBytes(), StandardCharsets.UTF_8).trim();
           if (t.isEmpty()) {
@@ -188,6 +197,7 @@ public final class Main {
               + " | --server-catalog-create|--server-catalog-verify|--break-glass-create|--break-glass-verify ..."
               + " | --openapi-draft <openapi.yaml> <draft.yaml> [--source-id <id>] [--base-url <url>]"
               + " | --policy-test <aegis.yaml> <cases.json>"
+              + " | --evidence <requestId> --audit <file>"
               + " | --compose --gateway-config <gateway.yaml> --adopter <adopter.yaml> --out <effective.yaml> [--check]");
       return USAGE;
     }

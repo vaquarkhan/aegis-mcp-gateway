@@ -66,7 +66,7 @@ Every enforcement control below is configuration, applies to every backend in th
 | Can the tool surface change under us? | Pinned tool and prompt definitions; changes and poisoned text quarantined until accepted; optionally a signed register of which servers may start | `catalog`, `serverCatalog` |
 | Can we stop one server fast in an incident? | Signed break-glass order that quarantines or revokes named servers for up to 24 hours, applied at restart | `serverCatalog.breakGlass` |
 | What reaches the model? | Output bounds, secret redaction, content screening, binary refused unless allowed | `output`, `screening` |
-| What happened, provably? | Intent journaled before execution; hash-chained, verifiable offline; W3C trace ids | `audit`, `--verify-audit` |
+| What happened, provably? | Intent journaled before execution; hash-chained, verifiable offline; W3C trace ids | `audit`, `--verify-audit`, `--evidence <requestId>` |
 | Is it working? | Prometheus decision metrics by tool, source and outcome | `metrics` |
 
 Governance state never lives in an MCP session, so the same controls hold for the stateful 2025
