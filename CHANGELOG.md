@@ -27,6 +27,11 @@
   configuration files and a conformance test for list and call are in
   `adopters/integrations/litellm/`. The test is bound to that LiteLLM version. See
   `docs/RESPONSIBLE-AI-INTEGRATION.md`.
+- Aegis behind a model gateway, run end to end once (2026-12-11), on one machine, with a local
+  LiteLLM 1.105.0 proxy started from LLMAO's code with LLMAO's hooks, a model on Amazon Bedrock and
+  a local Apache Flink 1.20.1 MiniCluster, with test names as requester and approvers. It was not
+  run behind Knox, with LLMAO's portal or with a token issued by the ASF. The write-up and its
+  evidence are in `docs/responsible-ai/`.
 
 - A stdio MCP child that exits after a timeout no longer fails the next call on the replacement
   child. The reader of the stopped process ignores that exit once the client has started a new one.

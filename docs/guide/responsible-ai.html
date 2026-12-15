@@ -28,6 +28,7 @@
     <nav>
       <a href="#start">Start here</a>
       <a href="#where">Where Aegis fits</a>
+      <a href="#story">One agent, two runs</a>
       <a href="#oversight">Human oversight</a>
       <a href="#accountability">Accountability and traceability</a>
       <a href="#privacy">Privacy and data minimization</a>
@@ -59,18 +60,47 @@
       <p class="callout">Principle served: an AI system should not be able to take a consequential action, or expose sensitive data, without an enforced, recorded, reviewable control. Aegis is the enforcement point for that principle on the tool path.</p>
     </section>
 
+    <section id="story">
+      <p class="eyebrow">ONE AGENT, TWO RUNS</p>
+      <h2>The same sentence, without Aegis and with it.</h2>
+      <p>A retained run puts one stock agent in front of a local Apache Flink 1.20.1 MiniCluster (one JVM, REST on 127.0.0.1), with a model on Amazon Bedrock behind a model gateway. The agent has no approval logic. It is given one sentence: stop a job. The run was made once, on one machine, with LiteLLM 1.105.0 and LLMAO's hooks. The requester and the approvers are test names played by a script. It was not run behind Knox, with LLMAO's portal or with a real ASF-issued token, and neither load nor latency was measured. Aegis is not an Apache project, and nothing here is a statement by the Apache Software Foundation or by the LLMAO project.</p>
+      <img class="explainer-image" src="../responsible-ai/images/05-one-sentence-two-outcomes.svg" alt="One sentence and two outcomes: without Aegis the job stops at once, with Aegis a protected job is denied and another job waits for two approvers.">
+      <div class="two-column">
+        <div>
+          <h3>Without Aegis</h3>
+          <p>The model gateway does its job: it knows the key and the project, keeps other projects out, and logs the task under one id. The tool call then reaches Flink and the job stops on the first request. No rule looked at which job, nobody else agreed, and there was no preview.</p>
+        </div>
+        <div>
+          <h3>With Aegis</h3>
+          <p>A protected job is refused by policy, and is refused again after it is resubmitted under a new id. Another job is held, the requester cannot approve it, two test approvers do, and the agent completes it by repeating the same call. One request id joins the prompt log and the journal.</p>
+        </div>
+      </div>
+      <div class="actions">
+        <a class="button primary" href="../responsible-ai/responcible-ai-with-aegis.html">Read the story and its evidence</a>
+        <a class="button" href="../RESPONSIBLE-AI-INTEGRATION.html">Integration guide</a>
+      </div>
+    </section>
+
     <section id="oversight" class="band">
       <p class="eyebrow">HUMAN OVERSIGHT</p>
       <h2>A person stays in the loop for consequential actions.</h2>
       <div class="two-column">
         <div>
           <h3>Independent approval</h3>
-          <p>Destructive and mutating tool calls require a per-call approval from a different identity than the requester. The agent cannot approve its own action, and a delegated identity cannot stand in for the approver. This is meaningful human oversight at the point of action, not a policy document.</p>
+          <p>By default, destructive and mutating tool calls require a per-call approval from a different identity than the requester. When <code>approval.grants</code> is configured, an approver can cover a routine change with a time-boxed grant instead. The agent cannot approve its own action, and a delegated identity cannot stand in for the approver. This is meaningful human oversight at the point of action, not a policy document.</p>
         </div>
         <div>
           <h3>Dry-run receipts</h3>
           <p>Before a destructive call commits, Aegis produces a receipt of what will happen, bound to the caller, tool, arguments and definition digest. The approver sees the exact action they are authorizing, and the binding prevents a swap between approval and execution.</p>
         </div>
+      </div>
+      <div class="cards">
+        <article><h3>More than one approver</h3><p><code>approval.quorum</code> sets how many different people must approve a class of action, for example two for a destructive call. One decline closes the request, and the same person counts once.</p></article>
+        <article><h3>The approver sees the preview</h3><p>With <code>vrp.previewOnHold</code> the gateway runs the dry run of a held destructive call itself and puts the result on the approval request, so the decision rests on what the backend said would happen.</p></article>
+        <article><h3>Approvers are told</h3><p><code>approval.notify</code> posts a signed event when a request opens and when it is decided. The event names the request and holds no arguments. Delivery is best effort and never delays a call.</p></article>
+        <article><h3>Bounded standing approval</h3><p>For a routine change an approver can answer with a grant limited by time and number of uses, for the same caller, tool and resources. Any approver for the source can end it early.</p></article>
+        <article><h3>The project decides for the project</h3><p><code>access.approverGroupsBySource</code> gives each source its own approvers and its own queue, so the people who own a system decide the calls that touch it.</p></article>
+        <article><h3>No approval logic in the agent</h3><p>With <code>approval.promoteOnRetry</code> the agent repeats the same call once it is approved. It never holds an approval token, so oversight does not depend on how the agent was written.</p></article><article><h3>What the retained run covered</h3><p>The run above used a quorum of two, the gateway's preview, the notification, a grant and the repeated call. A decline that closes a request, ending a grant early and a notification that cannot be delivered were not part of it. The project's tests cover those.</p></article>
       </div>
     </section>
 
@@ -82,6 +112,9 @@
         <li>Every governed result carries provenance in its metadata: source, tool, definition digest, result digest and the trust label, so a downstream reviewer can trace where an answer came from.</li>
         <li>Each denial returns a machine-readable reason and step, so a refusal can be explained and contested rather than being an opaque failure.</li>
         <li>Signed checkpoints and a SIEM sink interface let the record leave the gateway host for storage the host cannot rewrite.</li>
+        <li>One request id can follow a task through the model gateway's log and the Aegis journal (<code>server.correlationHeader</code>). The approval records carry the id of the call that opened the request, so a decision is joined to its call by id.</li>
+        <li>The <code>--evidence &lt;requestId&gt;</code> command checks the journal's hash chain and writes every record of one request, with its approval and grant records and a digest, into one file a reviewer can read.</li>
+        <li>Every vote in a quorum, every refused approval attempt, every use of a grant and every revocation is its own journal record, naming the person.</li>
       </ul>
     </section>
 
@@ -92,6 +125,8 @@
         <article><h3>Secret and PII redaction</h3><p>Results are scanned for credentials, keys, PEM blocks and personal data patterns, which are redacted before the model sees them. High-entropy strings with no recognizable prefix can be redacted too.</p></article>
         <article><h3>Handle-only output</h3><p>For tools whose output cannot be safely released, Aegis returns an opaque handle rather than the content, so raw or uncertain data never enters model context.</p></article>
         <article><h3>Least privilege</h3><p>Tool classes, typed resource scopes and per-caller token exchange give each call only the access it needs, so an over-broad agent cannot reach a tenant or a dataset it was not scoped to.</p></article>
+        <article><h3>Policy by stable name</h3><p>A resource lookup turns an id the agent supplies, such as a Flink job id, into the name the policy is written against. A protected job stays protected after it is resubmitted under a new id, with no change to the configuration.</p></article>
+        <article><h3>Groups from verified claims</h3><p><code>claimGroups</code> rules build a caller's groups from the claims of a verified token, including a model gateway's team id through a map the operator supplies, so each project is offered only its own tools.</p></article>
         <article><h3>No token passthrough</h3><p>A caller's bearer token is never forwarded to a backend. The backend receives only a scoped, gateway-issued credential, which limits how far a compromised agent can reach.</p></article>
       </div>
     </section>
@@ -105,8 +140,8 @@
           <tbody>
             <tr><td>Govern</td><td>Policy as configuration, separation of duties through approver groups, fail-closed defaults, and a documented threat model and security properties.</td></tr>
             <tr><td>Map</td><td>A typed catalog of exactly which tools, resources and destinations an agent may reach, with each tool classed by its risk surface.</td></tr>
-            <tr><td>Measure</td><td>A hash-chained audit journal, decision records with reasons, and a repeatable control suite plus the before-and-after CVE containment run.</td></tr>
-            <tr><td>Manage</td><td>Independent approval and dry-run receipts for consequential actions, live token and session revocation, rate limits and budgets, and break-glass containment of a source.</td></tr>
+            <tr><td>Measure</td><td>A hash-chained audit journal, decision records with reasons, an evidence bundle per request id, and a repeatable control suite plus the before-and-after CVE containment run.</td></tr>
+            <tr><td>Manage</td><td>Independent approval and dry-run receipts for consequential actions, an approver quorum, time-boxed grants that any approver can revoke, live token and session revocation, rate limits and budgets, and break-glass containment of a source.</td></tr>
           </tbody>
         </table>
       </div>
@@ -149,6 +184,9 @@
         <a href="mcp-cve-containment.html"><strong>CVE containment</strong><span>Before and after Aegis</span></a>
         <a href="deploy.html"><strong>Deploy</strong><span>AWS and AI IDE</span></a>
         <a href="../MCP-GOVERNANCE-GUIDELINE.html"><strong>MCP governance guideline</strong><span>Spec and OWASP mapping</span></a>
+        <a href="../responsible-ai/responcible-ai-with-aegis.html"><strong>Responsible AI with Aegis</strong><span>One agent, two runs, the evidence</span></a>
+        <a href="../RESPONSIBLE-AI-INTEGRATION.html"><strong>Integration guide</strong><span>Aegis beside a model gateway</span></a>
+        <a href="../APPROVALS-API.html"><strong>Approvals API</strong><span>Queues, quorum and grants</span></a>
         <a href="handbook.html"><strong>User handbook</strong><span>Deploy and operate</span></a>
       </div>
     </section>

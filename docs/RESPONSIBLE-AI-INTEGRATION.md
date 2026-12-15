@@ -54,8 +54,16 @@ gateway is a caller in front of the own host:
 | Evidence bundle | One JSON document for one request id, written only after the journal verifies (F52) | `EvidenceCommandTest`, `AuditCheckpointTest` |
 | Approver quorum | A class can need more than one different approver (`approval.quorum`, F54) | `ApprovalQuorumTest`, `ApprovalRaceTest`, `ApprovalQuorumConfigTest` |
 
+The end-to-end run is written up, with its evidence, in
+[Responsible AI with Aegis](responsible-ai/responcible-ai-with-aegis.md): a local proxy started from
+LLMAO's code (LiteLLM 1.105.0 with LLMAO's hooks and database-backed project keys), a model on
+Amazon Bedrock, Aegis and a local Apache Flink 1.20.1 MiniCluster (one JVM, REST on 127.0.0.1), once
+without Aegis and once with it.
+
 What has not been run: LLMAO's portal, a real ASF-issued token, RAI Governor as the client, and any
-of this behind Knox. Section 8 lists the open points.
+of this behind Knox. The run was made once, on one machine. The requester and the approvers are test
+names played by a script, and neither load nor latency was measured. Section 8 lists the open
+points.
 
 ## 2. ASF identity bridge
 

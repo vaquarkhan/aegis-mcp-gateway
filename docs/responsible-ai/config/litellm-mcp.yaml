@@ -1,0 +1,46 @@
+# Copyright 2026 Viquar Khan and the Aegis MCP Gateway contributors
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# The part of the proxy configuration this run added. Everything above it is made from LLMAO's
+# litellm.yaml.example (its three hooks, the prompt log, the admin key and the database URL) and
+# is not repeated here because it holds local secrets.
+#
+# The signing key comes from the environment: MCP_JWT_SIGNING_KEY=file:///path/to/key.pem
+#
+# Added for the Responsible AI story. LOCAL TEST MATERIAL.
+mcp_servers:
+  # Aegis in front of the project's Flink. One server record for every project.
+  aegis:
+    url: "http://127.0.0.1:18079/mcp"
+    transport: "http"
+    description: "Aegis MCP governance gateway"
+    extra_headers: ["x-request-id", "traceparent"]
+    access_groups: ["aegis-pilot"]
+  # The same Flink reached through a plain MCP server, for the run without Aegis.
+  flinkdirect:
+    url: "http://127.0.0.1:18078/mcp"
+    transport: "http"
+    description: "Flink MCP server without governance"
+    extra_headers: ["x-request-id", "traceparent"]
+    access_groups: ["flink-direct"]
+guardrails:
+  # LiteLLM signs a short-lived token for every MCP request it forwards for a key: sub is the key's
+  # person, act.sub its team.
+  - guardrail_name: "mcp-jwt-signer"
+    litellm_params:
+      guardrail: mcp_jwt_signer
+      mode: "pre_mcp_call"
+      default_on: true
+      issuer: "http://127.0.0.1:4000"
+      audience: "aegis"
