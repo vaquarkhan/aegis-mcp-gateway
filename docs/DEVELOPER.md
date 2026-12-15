@@ -64,7 +64,8 @@ Checklist for a new source:
    `credentials.type: token-exchange` (RFC 8693, own host with JWT identity; see
    [CONFIGURATION.md](CONFIGURATION.md#per-caller-credentials-rfc-8693-token-exchange)).
 7. Decide how the human step works: who approves each source (`access.approverGroupsBySource`)
-   and how many approvers a class needs (`approval.quorum`).
+   how many approvers a class needs (`approval.quorum`) and whether a routine request may be
+   answered with a grant (`approval.grants`).
 
 For a REST API with an OpenAPI 3.x document, `--openapi-draft` writes a starting file in which every
 tool is `DESTRUCTIVE` and policy denies everyone; work through the checklist above before use.
@@ -84,6 +85,9 @@ tool is `DESTRUCTIVE` and policy denies everyone; work through the checklist abo
 
 - Approvals: `GET /aegis/v1/approvals`, `POST /aegis/v1/approvals/{id}/approve|deny` (approver groups).
   With `approval.quorum`, a request stays pending until that many different approvers have approved.
+  With `approval.grants`, an approver can answer with `POST /aegis/v1/approvals/{id}/grant`, list
+  grants with `GET /aegis/v1/approvals/grants` and end one with
+  `POST /aegis/v1/approvals/grants/{grantId}/revoke`.
 - Catalog: `GET /aegis/v1/catalog`, then `POST /aegis/v1/catalog/{tool}/accept` with exactly one
   `Aegis-Definition-Digest: sha256:...` header copied from the reviewed quarantined entry; prompts
   use the same header at `/aegis/v1/prompts/{prompt}/accept`.

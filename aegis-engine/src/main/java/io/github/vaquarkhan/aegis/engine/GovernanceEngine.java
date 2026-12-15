@@ -411,6 +411,18 @@ public final class GovernanceEngine implements AutoCloseable {
     t.action = action;
     t.binding = action.binding(settings.gatewayName(), tool.bindingDigest(entry.get().digest()));
     t.backendArgs = args;
+    if (!resources.isEmpty()) {
+      // What a grant covers: everything the binding covers except the arguments.
+      Map<String, Object> scope = new LinkedHashMap<>();
+      scope.put("gateway", settings.gatewayName());
+      scope.put("tool", action.tool());
+      scope.put("class", action.toolClass().name());
+      scope.put("source", action.sourceId());
+      scope.put("resources", action.resources());
+      scope.put("actionScopes", action.requiredActionScopes());
+      scope.put("definition", tool.bindingDigest(entry.get().digest()));
+      t.grantScope = Digests.canonicalSha256(scope);
+    }
     if (!caller.scopes().containsAll(action.requiredActionScopes())) {
       List<String> missingScopes =
           action.requiredActionScopes().stream()
@@ -568,6 +580,7 @@ public final class GovernanceEngine implements AutoCloseable {
     // controls on purpose, so a human is never asked to approve a call that egress, rate,
     // breaker, screening or a hook would reject anyway. Step number stays 4 (0.1 audit format).
     ApprovalService.Check approval = null;
+    ApprovalService.GrantUse grant = null;
     String approvalToken = null;
     boolean vrpApplies = settings.vrpEnabled() && tool.toolClass() == ToolClass.DESTRUCTIVE;
     // Preview on hold applies when the client brought no receipt of its own.
@@ -576,6 +589,11 @@ public final class GovernanceEngine implements AutoCloseable {
     if (!tokens.dryRun() && settings.approvalRequiredFor().contains(tool.toolClass())) {
       String presented = tokens.approvalToken();
       if (presented == null) {
+        // A grant in force covers this call without a request of its own. A use is taken at
+        // commit, when every other control has passed.
+        grant = approvals.grantFor(caller, action, t.grantScope).orElse(null);
+      }
+      if (presented == null && grant == null) {
         // Promote on retry (off unless configured): the same caller repeating the same call uses
         // the token of its own approved request. A stored token that no longer verifies (expired,
         // or the tool definition changed) is ignored, and the call asks for approval again.
@@ -592,17 +610,23 @@ public final class GovernanceEngine implements AutoCloseable {
           }
         }
       }
-      if (presented == null) {
+      if (presented == null && grant == null) {
         return holdForApproval(t, vrpApplies, gatewayPreview);
       }
       approvalToken = presented;
-      approval = approvals.verify(caller, action, t.binding, presented);
-      if (!approval.ok()) {
-        return deny(
-            t,
-            Decision.deny(DenyCodes.APPROVAL_REQUIRED, DenyCodes.STEP_APPROVAL, approval.reason()));
+      if (grant != null) {
+        t.approvedBy = grant.approver();
+        t.grantId = grant.grantId();
+      } else {
+        approval = approvals.verify(caller, action, t.binding, presented);
+        if (!approval.ok()) {
+          return deny(
+              t,
+              Decision.deny(
+                  DenyCodes.APPROVAL_REQUIRED, DenyCodes.STEP_APPROVAL, approval.reason()));
+        }
+        t.approvedBy = approval.approver();
       }
-      t.approvedBy = approval.approver();
     }
 
     // ---- step 9: VRP (verify only)
@@ -658,6 +682,18 @@ public final class GovernanceEngine implements AutoCloseable {
               "approval token has already been used"));
     }
     approvalConsumed = approval != null;
+    if (grant != null) {
+      // Taking a use checks the grant again in the same operation: its end time, its uses and
+      // whether it was revoked since step 4. A grant that ran out in between covers nothing, and
+      // the call asks for approval as it would without a grant.
+      int use = approvals.useGrant(grant);
+      if (use == 0) {
+        t.approvedBy = null;
+        t.grantId = null;
+        return holdForApproval(t, vrpApplies, gatewayPreview);
+      }
+      t.grantUse = use;
+    }
     if (receipt != null && !vrp.consume(receipt)) {
       return deny(
           t,
@@ -827,9 +863,9 @@ public final class GovernanceEngine implements AutoCloseable {
   }
 
   /**
-   * Holds a call that every automated control allows and that no approval covers: opens the
-   * approval request (or returns the one already open) and denies with {@code APPROVAL_REQUIRED}.
-   * With preview on hold it first runs the preview the approvers will see.
+   * Holds a call that every automated control allows and that no approval or grant covers: opens
+   * the approval request (or returns the one already open) and denies with {@code
+   * APPROVAL_REQUIRED}. With preview on hold it first runs the preview the approvers will see.
    */
   private CallOutcome holdForApproval(Trace t, boolean vrpApplies, boolean gatewayPreview) {
     GovernedTool tool = t.tool;
@@ -887,7 +923,8 @@ public final class GovernanceEngine implements AutoCloseable {
   }
 
   private ApprovalService.RequestContext requestContext(Trace t) {
-    return new ApprovalService.RequestContext(t.correlationId, t.tc.traceId(), t.resolved);
+    return new ApprovalService.RequestContext(
+        t.correlationId, t.tc.traceId(), t.grantScope, t.resolved);
   }
 
   private static boolean hasLookups(GovernedTool tool) {
@@ -1384,6 +1421,12 @@ public final class GovernanceEngine implements AutoCloseable {
       // The request this call opened, reused, or (for a dry run) added its preview to.
       r.put("approvalRequestId", t.approvalRequestId);
     }
+    if (t.grantId != null) {
+      r.put("grantId", t.grantId);
+      if (t.grantUse > 0) {
+        r.put("grantUse", (long) t.grantUse);
+      }
+    }
     if (t.receiptOrigin != null) {
       // The dry-run receipt came from the preview the gateway ran when it held the call.
       r.put("receiptOrigin", t.receiptOrigin);
@@ -1478,6 +1521,9 @@ public final class GovernanceEngine implements AutoCloseable {
     boolean approvalPromoted;
     String approvedBy;
     String approvalRequestId;
+    String grantScope;
+    String grantId;
+    int grantUse;
     String receiptOrigin;
     boolean heldPreview;
     boolean offline;

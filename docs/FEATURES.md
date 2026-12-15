@@ -270,7 +270,8 @@ Each entry has five parts:
     single-use, so it cannot be replayed on another gateway sharing the key or after the tool changed.
   - It is verified at its step and consumed atomically at commit.
   - It is evaluated after the automated controls, so approvers only see calls that would pass.
-  - Optional and off unless configured: approvers per source (F44).
+  - Optional and off unless configured: approvers per source (F44) and a grant that covers several
+    calls (F53).
 - **Design:** `engine.approval.ApprovalService`, `SignedTokens`, `mcp.admin.AdminApi`.
 - **Tests:** `GovernanceEngineTest.mutateNeedsApprovalBoundToCallerToolAndExactArgumentsAndIsSingleUse`,
   `...separationOfDutiesHoldsAcrossDelegationAndDelegatedCallersCannotApprove`, `...newApprovalRequestsPerCallerAreBounded`,
@@ -925,6 +926,27 @@ Each entry has five parts:
 - **Limit:** offline and read-only. Without `--checkpoints` a journal that was cut short or
   regenerated is not detected, and the bundle says that only the chain was checked. The external
   log is not verified or interpreted.
+
+## F53. Time-boxed approval grants
+
+- **Issue:** every write call needed its own approval, so a repeated action filled the queue and
+  approvers stopped reading it.
+- **Solution:** with `approval.grants`, an approver can answer a request with a grant: the same
+  caller, the same tool, exactly the resources the request named, for a limited time and number of
+  uses. Each use is journaled (`grantId`, `grantUse`), any approver for the source can revoke it
+  (`GRANT_REVOKED`), and separation of duties applies as for a decision. Taking a use checks the
+  grant again in the same step: a call at or after the end time, beyond the last use or after a
+  revocation gets no use, also when it was in flight, and opens an approval request as usual.
+- **Design:** `ApprovalService.grant/grantFor/useGrant/revokeGrant/grantsInForce`,
+  `ApprovalService.GrantSettings`, `GovernanceEngine` step 4 and commit
+  (`holdForApproval`), `AdminApi` (grant routes), `GatewayFactory` (`approval.grants`). A use is one
+  put-if-absent of a marker that outlives the grant, followed by a second read of the grant.
+- **Tests:** `ApprovalGrantTest` (including a use that would land after the end time, a use at the
+  end instant, a use after a revocation, and concurrent callers), `ApprovalGrantsConfigTest`,
+  `AdminApiGrantTest` (the grant, list and revoke routes).
+- **Limit:** MUTATE only unless configured. No resource patterns and no grant for a call that names
+  no resource. Not available where a quorum applies. A granted DESTRUCTIVE call still needs a
+  receipt per use.
 
 ## F54. Approver quorum
 

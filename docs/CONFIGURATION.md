@@ -110,6 +110,7 @@ It is an identifier and no control reads it. Headers that carry credentials or p
 | `approval.notify.url` / `keyEnv` / `timeoutMs` | - / - / 2000 | Off unless `url` is set. Posts a signed event when a request opens and when it is decided. See [Telling the approvers](#telling-the-approvers) |
 | `approval.quorum` | `{}` | Tool class to the number of different approvers a request needs, for example `{DESTRUCTIVE: 2}`. 1 to 10; a class must be in `requiredFor`. See [Approver quorum](#approver-quorum) |
 | `approval.quorumBySource` | `{}` | Source id to the same class-to-number object. Wins over `approval.quorum` for that source. Each id must be a declared source |
+| `approval.grants.maxTtlSeconds` / `maxUses` / `classes` | 3600 / 10 / `[MUTATE]` | Off unless the `grants` section is present. Lets an approver answer a request with a time-boxed grant. Hard limits: 86400 seconds and 100 uses. See [Time-boxed grants](#time-boxed-grants) |
 | `vrp.enabled` / `vrp.ttlSeconds` | `true` / 900 | DESTRUCTIVE needs a dry-run receipt |
 | `vrp.previewOnHold` | `false` | The gateway runs the dry run of a held DESTRUCTIVE call itself, shows the preview to the approvers and keeps the receipt for the repeated call. See [Preview on hold](#preview-on-hold) |
 
@@ -231,9 +232,9 @@ approval:
     timeoutMs: 2000
 ```
 
-Aegis posts one JSON event when a request opens (`APPROVAL_REQUESTED`) and one when it is approved
-or declined (`APPROVAL_DECIDED`). A receiver turns it into a mail, a chat message or a row in a
-portal.
+Aegis posts one JSON event when a request opens (`APPROVAL_REQUESTED`) and one when it is approved,
+declined or answered with a grant (`APPROVAL_DECIDED`). A receiver turns it into a mail, a chat
+message or a row in a portal.
 
 | Header | Value |
 | --- | --- |
@@ -243,8 +244,8 @@ portal.
 
 - The event names the request: `deliveryId` (unique to the event), `approvalRequestId`, `source`,
   `tool`, `toolClass`, `resources`, `requester`, `effectiveSubject`, `createdAt`, `expiresAt`,
-  `correlationId`, and for a decision `status`, `decidedBy`, `decidedAt`. It never holds the
-  argument map, a preview, a token or a receipt. A receiver that shows those reads them from the
+  `correlationId`, and for a decision `status`, `decidedBy`, `decidedAt` (and, for a grant,
+  `grantId` and `grantExpiresAt`). It never holds the argument map, a preview, a token or a receipt. A receiver that shows those reads them from the
   admin API as the approver.
 - `resources` are values taken from the arguments of the call. They are sent as they are, without
   redaction. A receiver quotes them when it shows them.
@@ -278,6 +279,39 @@ approval:
 - Group membership lives in your identity provider, so the gateway cannot count it. At startup it
   logs a warning for each source with a quorum: make sure that many people, besides any requester,
   are in the source's approver groups, or those calls can never be approved.
+
+### Time-boxed grants
+
+Per-call approval is right for one action. For an operator who repeats an action, it produces a
+queue that approvers stop reading. A grant lets an approver answer one request for several calls:
+
+```yaml
+approval:
+  grants:
+    maxTtlSeconds: 3600      # longest an approver may choose
+    maxUses: 10              # most uses an approver may choose
+    classes: [MUTATE]        # add DESTRUCTIVE only on purpose
+```
+
+The approver posts `{"ttlSeconds": 600, "maxUses": 3}` to `/approvals/{id}/grant`.
+
+- A grant covers the same caller, the same tool and exactly the resources the request named, at
+  the tool definition in force. Arguments other than the resources may differ between uses.
+- A call that names no resource cannot be granted: the grant would cover every use of the tool.
+- Each use is journaled on the call with `grantId`, `grantUse` and `approvedBy`. When the uses are
+  spent or the time is up, the next call opens a request as usual.
+- The end time and the number of uses are checked again in the step that takes a use. A call at or
+  after the end time is not covered, and neither is a call beyond the last use or after a
+  revocation, even when it was already in flight. Such a call opens a request as usual.
+- Any approver for the source can end a grant early with `/approvals/grants/{grantId}/revoke`.
+  The revocation is journaled as `GRANT_REVOKED` before it takes effect.
+- Every rule of a decision applies to a grant: an approver group for the source, no delegated
+  identity, and never the requester.
+- A request that needs a quorum cannot be answered with a grant.
+- A granted DESTRUCTIVE call still needs a dry-run receipt for each use, and preview on hold does not
+  apply to it because the call is not held. This is why DESTRUCTIVE is not a default class.
+- Startup stops when `maxTtlSeconds` is not between 1 and 86400, `maxUses` is not between 1 and
+  100, `classes` is empty, names `READ` or names an unknown class, or the section has an unknown key.
 
 ## `sources[]`
 

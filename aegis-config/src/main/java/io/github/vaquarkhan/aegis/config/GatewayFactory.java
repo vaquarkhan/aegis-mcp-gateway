@@ -281,6 +281,24 @@ public final class GatewayFactory {
             quorum(approval, "quorumBySource." + e.getKey(), e.getValue(), approvalFor));
       }
     }
+    // Time-boxed grants: off unless the section is present.
+    ApprovalService.GrantSettings grantSettings = null;
+    if (approval.has("grants")) {
+      ConfigNode grantsNode = approval.child("grants");
+      Set<ToolClass> grantClasses =
+          grantsNode.has("classes")
+              ? classes(grantsNode.strings("classes"), grantsNode)
+              : EnumSet.of(ToolClass.MUTATE);
+      try {
+        grantSettings =
+            new ApprovalService.GrantSettings(
+                Duration.ofSeconds(grantsNode.integer("maxTtlSeconds", 3600)),
+                (int) grantsNode.integer("maxUses", 10),
+                grantClasses);
+      } catch (IllegalArgumentException e) {
+        throw new ConfigException(grantsNode.path() + ": " + e.getMessage());
+      }
+    }
     ConfigNode notifyNode = approval.child("notify");
 
     ConfigNode vrpNode = root.child("vrp");
@@ -1202,6 +1220,7 @@ public final class GatewayFactory {
             gatewayName);
     approvals.promoteOnRetry(promoteOnRetry);
     approvals.quorum(quorum, quorumBySource);
+    approvals.grants(grantSettings);
     if (notifyUrl != null) {
       DecisionMetrics notifyMetrics = metrics;
       approvals.notifier(

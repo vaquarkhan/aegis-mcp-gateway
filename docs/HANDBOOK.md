@@ -158,6 +158,7 @@ Optional settings shape the human step without changing the classes, and all of 
 | --- | --- |
 | `access.approverGroupsBySource` | Each source gets its own approvers and its own queue |
 | `approval.quorum` | A class needs more than one approver, for example two for `DESTRUCTIVE`. See [Approver quorum](CONFIGURATION.md#approver-quorum) |
+| `approval.grants` | An approver can answer a routine request with a grant limited by time and uses. See [Time-boxed grants](CONFIGURATION.md#time-boxed-grants) |
 
 ## OWASP MCP Top 10 coverage
 

@@ -22,11 +22,14 @@ import io.github.vaquarkhan.aegis.engine.catalog.ToolCatalog;
 import io.github.vaquarkhan.aegis.engine.content.ContentGovernor;
 import io.github.vaquarkhan.aegis.engine.control.ResultHandleStore;
 import io.github.vaquarkhan.aegis.engine.control.TokenRevocations;
+import io.github.vaquarkhan.aegis.engine.json.Json;
+import io.github.vaquarkhan.aegis.engine.json.JsonValues;
 import io.github.vaquarkhan.aegis.engine.model.CallerIdentity;
 import io.github.vaquarkhan.aegis.engine.model.Digests;
 import io.github.vaquarkhan.aegis.mcp.http.McpHttpRequest;
 import io.github.vaquarkhan.aegis.mcp.http.McpHttpResponse;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -51,6 +54,10 @@ import java.util.concurrent.Callable;
  *   GET  /approvals/{id}                 one request (requester sees the token once approved)
  *   POST /approvals/{id}/approve         approver decision
  *   POST /approvals/{id}/deny            approver decision
+ *   POST /approvals/{id}/grant           approver decision: a time-boxed grant (when grants are enabled)
+ *   GET  /approvals/grants               grants in force that the caller may revoke (approvers)
+ *   GET  /approvals/grants/source/{source}  grants in force for one source (its approvers)
+ *   POST /approvals/grants/{id}/revoke   end a grant before its time (approvers)
  *   GET  /audit/verify                    fixed configured journal only (audit verifier group)
  *   GET  /catalog                        tools with integrity status and digests (approvers)
  *   POST /catalog/{tool}/accept          accept the current definition of a quarantined tool (approvers)
@@ -59,7 +66,8 @@ import java.util.concurrent.Callable;
  * </pre>
  *
  * Browser-originated requests are refused unless the Origin is allowed (CSRF defence for the
- * state-changing routes), and POST bodies are ignored.
+ * state-changing routes), and POST bodies are ignored, except the small JSON body of the grant
+ * route.
  */
 public final class AdminApi {
 
@@ -209,8 +217,33 @@ public final class AdminApi {
           // One project's queue, for a portal: only that source, only if the caller approves it.
           return pendingResponse(approvals.pending(caller, parts[2]));
         }
+        if (parts.length >= 2 && "grants".equals(parts[1])) {
+          // Grants in force: every source the caller covers, or one source.
+          if (parts.length == 2 && "GET".equals(req.method())) {
+            return grantsResponse(approvals.grantsInForce(caller, null));
+          }
+          if (parts.length == 4 && "GET".equals(req.method()) && "source".equals(parts[2])) {
+            return grantsResponse(approvals.grantsInForce(caller, parts[3]));
+          }
+          if (parts.length == 4 && "POST".equals(req.method()) && "revoke".equals(parts[3])) {
+            return McpHttpResponse.json(200, approvals.revokeGrant(parts[2], caller));
+          }
+          return McpHttpResponse.json(404, Map.of("error", "not found"));
+        }
         if (parts.length == 2 && "GET".equals(req.method())) {
           return McpHttpResponse.json(200, approvals.get(parts[1], caller));
+        }
+        if (parts.length == 3 && "POST".equals(req.method()) && "grant".equals(parts[2])) {
+          // Answer the request with a time-boxed grant: {"ttlSeconds": 600, "maxUses": 3}.
+          Map<String, Object> body = smallJsonBody(req);
+          Long ttl = body == null ? null : JsonValues.integral(body.get("ttlSeconds"));
+          Long uses = body == null ? null : JsonValues.integral(body.get("maxUses"));
+          if (ttl == null || uses == null) {
+            return McpHttpResponse.json(
+                400,
+                Map.of("error", "a grant needs a JSON body with integer ttlSeconds and maxUses"));
+          }
+          return McpHttpResponse.json(200, approvals.grant(parts[1], caller, ttl, uses));
         }
         if (parts.length == 3
             && "POST".equals(req.method())
@@ -354,6 +387,19 @@ public final class AdminApi {
     }
   }
 
+  /** A JSON object body of at most 1 KiB, or null when the body is absent, larger or not that. */
+  private static Map<String, Object> smallJsonBody(McpHttpRequest req) {
+    byte[] body = req.body();
+    if (body == null || body.length == 0 || body.length > 1024) {
+      return null;
+    }
+    try {
+      return Json.parseObject(new String(body, StandardCharsets.UTF_8));
+    } catch (RuntimeException e) {
+      return null;
+    }
+  }
+
   /**
    * {@code truncated} is present only when true, so existing readers of the list are unaffected.
    */
@@ -363,6 +409,12 @@ public final class AdminApi {
     if (page.truncated()) {
       body.put("truncated", true);
     }
+    return McpHttpResponse.json(200, body);
+  }
+
+  private McpHttpResponse grantsResponse(List<Map<String, Object>> grants) {
+    Map<String, Object> body = new LinkedHashMap<>();
+    body.put("grants", grants);
     return McpHttpResponse.json(200, body);
   }
 
