@@ -24,15 +24,15 @@ renders. The step-by-step guide for a portal team is in
 
 | Question | Answer |
 | --- | --- |
-| What is it | JSON routes: list pending requests, list one source's pending requests, read one request, approve or decline one request |
+| What is it | JSON routes: list pending requests, list one source's pending requests, read one request, approve or decline one request, and, when grants are enabled, answer a request with a grant, list grants and revoke one |
 | Base path, own host | `host.listen.adminPath`, default `/aegis/v1`, on the MCP listener or on `host.adminListen` when that is set |
 | Base path, Knox | `/gateway/<topology>/aegis-mcp/v1/admin` |
 | Who is the caller | The person, with their own credential. The portal passes that credential through. An identity that a proxy only asserts can read its own requests and can never decide |
 | Who may decide | A member of `access.approverGroups` (any source) or of `access.approverGroupsBySource[source]` (that source), who is not the requester |
-| Request bodies | None. `POST` bodies are ignored |
+| Request bodies | None, except the grant route. Other `POST` bodies are ignored |
 | Response type | `application/json`, `Cache-Control: no-store` |
 | Where the token goes | To the requester only, from `GET /approvals/{id}`. An approver never receives it |
-| What a decision changes | Nothing runs. An approval lets the requester repeat the same call once |
+| What a decision changes | Nothing runs. An approval lets the requester repeat the same call once. A grant lets the requester repeat calls to the same tool on the same resources until its time or its uses run out |
 
 ## 1. Routes
 
@@ -94,7 +94,38 @@ With a quorum (`approval.quorum`), an approval that is not the last one answers 
 `status: PENDING`, `approvalsNeeded` and the `approvers` so far. The same person approving again
 answers 409 `this approver has already approved this request`. One decline closes the request.
 
-### 1.5 Answers every route can give
+### 1.5 `POST /approvals/{id}/grant`
+
+Answer a request with a time-boxed grant. Needs `approval.grants`. Body:
+`{"ttlSeconds": 600, "maxUses": 3}`, at most 1 KiB. The checks of 1.4 apply first, then:
+
+| Status | Body | When |
+| --- | --- | --- |
+| 200 | `ApprovalRequest` with `status: GRANTED` and `grant: {id, expiresAt, maxUses}` | The grant was journaled and is in force |
+| 400 | `Error` | The body is missing or `ttlSeconds` or `maxUses` is outside the configured limits |
+| 409 | `Error` `approval grants are not enabled on this gateway` | No `approval.grants` section |
+| 409 | `Error` `grants are not allowed for <class> calls` | The class is not in `approval.grants.classes` |
+| 409 | `Error` `a request that needs a quorum cannot be answered with a grant` | A quorum applies |
+| 409 | `Error` `a grant needs a call that names a resource; this one does not` | The call names no typed resource |
+| 409 | `Error` `this request cannot be answered with a grant` | The stored request has a class this gateway cannot read |
+
+### 1.6 `GET /approvals/grants`, `GET /approvals/grants/source/{source}`, `POST /approvals/grants/{grantId}/revoke`
+
+List the grants in force that the caller may revoke (`{"grants": [...]}`, each with `id`, `tool`,
+`resources`, `approver`, `maxUses`, `uses`, `expiresAt`), or end one. A revocation answers 200 with
+`status: REVOKED`, is journaled as `GRANT_REVOKED` before it takes effect, and answers 404 for a
+grant that is unknown, over, or not the caller's to revoke. The reply of the revoke route is a grant
+object with `revokedBy`, not an `ApprovalRequest`, so `REVOKED` is not a value of
+`ApprovalRequest.status`.
+
+| Status | Body | When |
+| --- | --- | --- |
+| 403 | `Error` `caller is not in an approver group` | The caller approves nothing on this gateway |
+| 403 | `Error` `caller is not an approver for this source` | The list of a source the caller does not approve |
+| 403 | `Error` `a grant must be revoked by a non-delegated identity` | The caller acts for someone else |
+| 404 | `Error` `grant not found or no longer in force` | The grant is unknown, over, already revoked, or belongs to a source the caller does not approve |
+
+### 1.7 Answers every route can give
 
 | Status | Body | When |
 | --- | --- | --- |
@@ -165,7 +196,7 @@ ApprovalRequest:
       pattern: "^apr_[0-9a-f]{32}$"
     status:
       type: string
-      enum: [PENDING, APPROVED, DENIED]
+      enum: [PENDING, APPROVED, DENIED, GRANTED]
     actor:
       type: string
       description: The authenticated party that made the call. For an asserted identity, the client.
@@ -259,6 +290,7 @@ Fields that appear only when the call that opened the request carried them:
 | `traceId` | The call that opened the request had a trace id. Requests stored before this change may have none |
 | `approvalsNeeded` | A quorum applies to the request |
 | `approvers` | While a quorum request is pending, and once it is approved |
+| `grant` | The request was answered with a grant; `status` is then `GRANTED` |
 | `receiptOrigin` | `gateway`: the preview in `evidence` was run by the gateway when it held the call |
 | `resolvedResources` | The call's resources include a value a resource lookup read from the backend |
 
@@ -287,10 +319,18 @@ Messages a portal can show. The `error` text is stable; match on status and text
 | 403 | `token lacks a required scope` | Your sign-in does not carry the permission the approvals page needs. | After a sign-in that carries it |
 | 403 | `identity assertion refused` | The portal could not act for your account. Contact the portal administrator. | No |
 | 403 | `origin not allowed` | This portal address is not registered with the gateway. | No |
+| 403 | `a grant must be revoked by a non-delegated identity` | Ending a grant needs your own sign-in. This session acts on your behalf and cannot end it. | After a direct sign-in |
 | 404 | `approval request not found or expired` | This request no longer exists, or it belongs to another project. | No, refresh the list |
+| 404 | `grant not found or no longer in force` | This grant has ended, was already ended by someone, or belongs to another project. | No, refresh the list |
 | 404 | `not found` | The gateway has no such page. Check the gateway address this portal uses. | No |
 | 409 | `approval request was already decided` | Someone else already decided this request. | No, refresh the list |
 | 409 | `this approver has already approved this request` | You already approved this request. A second approval from you does not count. | No |
+| 409 | `approval grants are not enabled on this gateway` | Grants are not set up on this gateway. Approve or decline the request instead. | No |
+| 409 | `grants are not allowed for <class> calls` | This kind of action cannot be answered with a grant. Approve or decline the request instead. | No |
+| 409 | `a request that needs a quorum cannot be answered with a grant` | This request needs several approvers, so it cannot be answered with a grant. | No |
+| 409 | `a grant needs a call that names a resource; this one does not` | This call names no resource, so it cannot be answered with a grant. | No |
+| 409 | `this request cannot be answered with a grant` | This request cannot be answered with a grant. Approve or decline the request instead. | No |
+| 400 | any, from the grant route | The lifetime or the number of uses of the grant is missing or outside what this gateway allows. | After correcting the values |
 | 410 | `approval request has expired` | This request expired before it was decided. The requester has to ask again. | No |
 | 429 | any | Too many requests. Try again shortly. | After `Retry-After` seconds |
 | 503 | `the audit journal could not record this decision, so it was not made` | The decision could not be recorded, so it was not made. Try again. | Yes |
@@ -303,6 +343,7 @@ Messages a portal can show. The `error` text is stable; match on status and text
 - **A decision is final.** A request is decided once. There is no undo route; a declined request
   has to be asked for again by repeating the call. With a quorum (`approval.quorum`) the request
   stays `PENDING` until enough different approvers have approved, and each approver counts once.
+  A grant (`approval.grants`) is the one answer that can be ended early, by revoking it.
 - **An approval is for one exact call.** It is bound to the requester, the tool, its class, the
   source, the resources, the arguments and the tool definition in force. Changing any of them needs a
   new request.
@@ -311,7 +352,8 @@ Messages a portal can show. The `error` text is stable; match on status and text
 - **A requester may not need the token.** When the gateway sets `approval.promoteOnRetry: true`,
   the requester repeats the same call after the approval and the gateway applies the stored token
   itself. The token keeps the properties above. A portal's part is the same either way.
-- **Listing does not change state.** The list routes and the read route are safe to poll.
+- **Listing does not change state.** The list routes for requests and for grants and the read route
+  are safe to poll.
 - **New fields may appear.** Additions to an answer are new fields; an existing field keeps its
   meaning. A client should ignore a field it does not know.
 - **Requests are deduplicated.** Repeating the same call while its request is pending or approved

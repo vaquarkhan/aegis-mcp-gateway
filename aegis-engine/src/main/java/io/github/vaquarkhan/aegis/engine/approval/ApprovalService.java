@@ -82,7 +82,9 @@ public final class ApprovalService {
   public enum Status {
     PENDING,
     APPROVED,
-    DENIED
+    DENIED,
+    /** Answered with a time-boxed grant instead of a single approval. */
+    GRANTED
   }
 
   private static final String REQ = "approval-req:";
@@ -91,6 +93,9 @@ public final class ApprovalService {
   private static final String USED = "approval-used:";
   private static final String VOTE = "approval-vote:";
   private static final String VOTE_CLAIM = "approval-vote-claim:";
+  private static final String GRANT = "approval-grant:";
+  private static final String GRANT_ID = "approval-grant-id:";
+  private static final String GRANT_USE = "approval-grant-use:";
 
   /** New approval requests one caller may open per hour. */
   public static final long MAX_NEW_REQUESTS_PER_HOUR = 100;
@@ -107,13 +112,32 @@ public final class ApprovalService {
   static final int SCAN_LIMIT = 5000;
 
   /**
-   * How much longer a decided marker lives than the request. A decision that passed the expiry
-   * check just before the request expired must still find the earlier decision's marker.
+   * How much longer a single-use marker (a decision, a vote, a grant use) lives than what it
+   * guards. A decision that passed the expiry check just before the request expired must still find
+   * the earlier decision's marker, and a grant use must find the markers of the uses before it.
    */
   static final Duration MARKER_MARGIN = Duration.ofMinutes(5);
 
   /** Largest quorum a class or source may ask for. */
   public static final int MAX_QUORUM = 10;
+
+  /** Longest a grant may last, whatever the configuration says. */
+  public static final Duration MAX_GRANT_TTL = Duration.ofHours(24);
+
+  /** Most uses one grant may allow, whatever the configuration says. */
+  public static final int MAX_GRANT_USES = 100;
+
+  // Why a request cannot be answered with a grant. The grant route refuses with these texts.
+  private static final String GRANTS_OFF = "approval grants are not enabled on this gateway";
+  private static final String NOT_GRANTABLE = "this request cannot be answered with a grant";
+  private static final String GRANT_WITH_QUORUM =
+      "a request that needs a quorum cannot be answered with a grant";
+  private static final String GRANT_WITHOUT_RESOURCE =
+      "a grant needs a call that names a resource; this one does not";
+
+  private static String grantClassRefused(ToolClass cls) {
+    return "grants are not allowed for " + cls + " calls";
+  }
 
   private final SignedTokens tokens;
   private final StateStore store;
@@ -128,6 +152,7 @@ public final class ApprovalService {
   private volatile ApprovalNotifier notifier;
   private volatile Map<ToolClass, Integer> quorum = Map.of();
   private volatile Map<String, Map<ToolClass, Integer>> quorumBySource = Map.of();
+  private volatile GrantSettings grants;
   private final SecureRandom random = new SecureRandom();
 
   /**
@@ -360,7 +385,7 @@ public final class ApprovalService {
         store.putIfAbsent(USED + check.nonce(), "1", check.expiresAt().plus(Duration.ofMinutes(5)));
     if (first) {
       // The next identical call needs a fresh approval, so close the dedupe index.
-      store.take(OPEN + openId(caller, binding));
+      store.take(OPEN + openId(caller.principalKey(), binding));
     } else if (store.get(USED + check.nonce()).isEmpty()) {
       // Not a replay: the store refused the write (full). Deny, but say what happened.
       throw new IllegalStateException("governance state store is full");
@@ -373,21 +398,96 @@ public final class ApprovalService {
    *
    * @param correlationId request id of the calling system for that call, or null
    * @param traceId trace id of that call, or null
+   * @param grantScope digest over the gateway, tool, class, source, resources and tool definition,
+   *     without the arguments: what a grant made from this request covers. Null when the call names
+   *     no resource, because such a grant would cover every use of the tool.
    * @param resolvedResources the resources of the call that a resource lookup added, as the journal
    *     field of that name holds them. Each is also one of the action's resources.
    */
   public record RequestContext(
-      String correlationId, String traceId, List<String> resolvedResources) {
-    public static final RequestContext NONE = new RequestContext(null, null);
+      String correlationId, String traceId, String grantScope, List<String> resolvedResources) {
+    public static final RequestContext NONE = new RequestContext(null, null, null);
 
     public RequestContext {
       resolvedResources = resolvedResources == null ? List.of() : List.copyOf(resolvedResources);
     }
 
     /** A call none of whose resources came from a lookup. */
-    public RequestContext(String correlationId, String traceId) {
-      this(correlationId, traceId, List.of());
+    public RequestContext(String correlationId, String traceId, String grantScope) {
+      this(correlationId, traceId, grantScope, List.of());
     }
+  }
+
+  /**
+   * A live grant that covers a call.
+   *
+   * @param grantId id of the grant
+   * @param approver who granted it
+   * @param maxUses uses the grant allows in total
+   * @param expiresAt when it ends
+   */
+  public record GrantUse(String grantId, String approver, long maxUses, Instant expiresAt) {}
+
+  /**
+   * The live grant for this caller and scope that still has a use left, if any. Verification only:
+   * the use is taken by {@link #useGrant} when every other control has passed.
+   */
+  public Optional<GrantUse> grantFor(CallerIdentity caller, Action action, String grantScope) {
+    GrantSettings settings = grants;
+    if (settings == null || tokens == null || grantScope == null) {
+      return Optional.empty();
+    }
+    Optional<String> stored = store.get(GRANT + grantKey(caller.principalKey(), grantScope));
+    if (stored.isEmpty()) {
+      return Optional.empty();
+    }
+    Map<String, Object> g = Json.parseObject(stored.get());
+    Long maxUses = JsonValues.integral(g.get("maxUses"));
+    if (!caller.principalKey().equals(g.get("caller"))
+        || !action.tool().equals(g.get("tool"))
+        || !grantScope.equals(g.get("scope"))
+        || !settings.classes().contains(action.toolClass())
+        || maxUses == null
+        || !(g.get("id") instanceof String id)
+        || !(g.get("expiresAt") instanceof String exp)) {
+      return Optional.empty();
+    }
+    Instant expiresAt = Instant.parse(exp);
+    if (!clock.instant().isBefore(expiresAt)) {
+      // A grant ends at its end time: a call at that instant is not covered.
+      return Optional.empty();
+    }
+    if (store.scan(GRANT_USE + id + ":", (int) (maxUses + 1)).size() >= maxUses) {
+      return Optional.empty();
+    }
+    return Optional.of(new GrantUse(id, String.valueOf(g.get("approver")), maxUses, expiresAt));
+  }
+
+  /**
+   * Takes one use of the grant and checks the grant in the same operation: a use is given only
+   * while the grant is in force (not ended, not revoked, not replaced) and a use is left.
+   *
+   * <p>One atomic store operation decides who gets a use: the put-if-absent of a use marker.
+   * Markers outlive the grant, so a use can never be taken twice, not even by calls that arrive as
+   * the grant ends. The grant is read again after the marker is stored, so a use that would land at
+   * or after the end time, or after a revocation, is refused although {@link #grantFor} passed a
+   * moment earlier. A refused use keeps its marker: the error is towards fewer uses, never more.
+   *
+   * @return the number of this use (1 for the first), or 0 when the grant covers no further call
+   */
+  public int useGrant(GrantUse grant) {
+    if (!clock.instant().isBefore(grant.expiresAt())) {
+      return 0;
+    }
+    Instant markerExpiry = grant.expiresAt().plus(MARKER_MARGIN);
+    for (int k = 1; k <= (int) grant.maxUses(); k++) { // safe: maxUses <= 100
+      if (store.putIfAbsent(GRANT_USE + grant.grantId() + ":" + k, "1", markerExpiry)) {
+        return loadGrant(grant.grantId()) != null && clock.instant().isBefore(grant.expiresAt())
+            ? k
+            : 0;
+      }
+    }
+    return 0;
   }
 
   /**
@@ -417,14 +517,16 @@ public final class ApprovalService {
       Map<String, Object> evidence,
       RequestContext context) {
     RequestContext origin = context == null ? RequestContext.NONE : context;
-    String openKey = OPEN + openId(caller, binding);
+    String openKey = OPEN + openId(caller.principalKey(), binding);
     Optional<String> existing = store.get(openKey);
     if (existing.isPresent()) {
       Optional<Map<String, Object>> rec = load(existing.get());
-      // A declined request, or an approval whose token expired unused, no longer stands for this
-      // call: asking again opens a new request instead of returning one that can never promote.
+      // A declined request, a request answered with a grant, or an approval whose token expired
+      // unused no longer stands for this call: asking again opens a new request instead of
+      // returning one that can never promote.
       if (rec.isPresent()
           && !Status.DENIED.name().equals(rec.get().get("status"))
+          && !Status.GRANTED.name().equals(rec.get().get("status"))
           && !tokenExpired(rec.get())) {
         Map<String, Object> r = rec.get();
         if (Status.PENDING.name().equals(r.get("status"))
@@ -482,6 +584,9 @@ public final class ApprovalService {
     }
     r.put("argsDigest", action.argsDigest());
     r.put("binding", binding);
+    if (origin.grantScope() != null) {
+      r.put("grantScope", origin.grantScope());
+    }
     if (origin.correlationId() != null) {
       r.put("correlationId", origin.correlationId());
     }
@@ -500,13 +605,13 @@ public final class ApprovalService {
   }
 
   /**
-   * Approver decision. Returns the updated request (never the token).
+   * The checks every decision passes, whatever it decides: the caller is an approver, is not a
+   * delegated identity, may decide for the request's source, is not the requester, and the request
+   * has not expired. Refusals are journaled.
    *
-   * <p>With a quorum configured for the request's class, an approval is one of several: the request
-   * stays pending until that many different approvers have approved, and each approval is journaled
-   * with the count so far. One decline closes the request whatever the quorum.
+   * @return the stored request
    */
-  public Map<String, Object> decide(String id, CallerIdentity approver, boolean approve) {
+  private Map<String, Object> authorised(String id, CallerIdentity approver, boolean approve) {
     if (!configured()) {
       throw new ApprovalException(503, "approval is not configured");
     }
@@ -546,11 +651,220 @@ public final class ApprovalService {
           403,
           "separation of duties: a requester cannot approve their own request");
     }
-    Instant now = clock.instant();
-    Instant reqExp = Instant.parse((String) r.get("expiresAt"));
-    if (now.isAfter(reqExp)) {
+    if (clock.instant().isAfter(Instant.parse((String) r.get("expiresAt")))) {
       throw new ApprovalException(410, "approval request has expired");
     }
+    return r;
+  }
+
+  /**
+   * Answers a request with a grant: the same caller may repeat calls to the same tool on the same
+   * resources until the grant ends or its uses are spent. The arguments other than the resources
+   * may differ between uses. Every rule of {@link #decide} applies to the approver, and a grant is
+   * refused for a class the configuration does not allow, for a request that needs a quorum, and
+   * for a call that names no resource.
+   *
+   * @return the updated request, with the grant's id, expiry and uses
+   */
+  public Map<String, Object> grant(
+      String id, CallerIdentity approver, long ttlSeconds, long maxUses) {
+    GrantSettings settings = grants;
+    if (settings == null) {
+      throw new ApprovalException(409, GRANTS_OFF);
+    }
+    Map<String, Object> r = authorised(id, approver, true);
+    ToolClass cls;
+    try {
+      cls = ToolClass.valueOf(String.valueOf(r.get("toolClass")));
+    } catch (IllegalArgumentException e) {
+      throw new ApprovalException(409, NOT_GRANTABLE);
+    }
+    if (!settings.classes().contains(cls)) {
+      throw refused(id, approver, true, 409, grantClassRefused(cls));
+    }
+    if (approvalsNeeded(r) > 1) {
+      throw refused(id, approver, true, 409, GRANT_WITH_QUORUM);
+    }
+    if (!(r.get("grantScope") instanceof String scope)
+        || !(r.get("resources") instanceof List<?> resources)
+        || resources.isEmpty()) {
+      throw refused(id, approver, true, 409, GRANT_WITHOUT_RESOURCE);
+    }
+    if (ttlSeconds < 1 || ttlSeconds > settings.maxTtl().toSeconds()) {
+      throw new ApprovalException(
+          400, "ttlSeconds must be between 1 and " + settings.maxTtl().toSeconds());
+    }
+    if (maxUses < 1 || maxUses > settings.maxUses()) {
+      throw new ApprovalException(400, "maxUses must be between 1 and " + settings.maxUses());
+    }
+    Instant now = clock.instant();
+    Instant reqExp = Instant.parse((String) r.get("expiresAt"));
+    if (!store.putIfAbsent(DECIDED + id, Status.GRANTED.name(), reqExp.plus(MARKER_MARGIN))) {
+      throw new ApprovalException(409, "approval request was already decided");
+    }
+    String grantId = "grt_" + randomHex(16);
+    Instant grantExp = now.plusSeconds(ttlSeconds);
+    Map<String, Object> record =
+        decisionRecord("APPROVAL_DECISION", id, r, approver, Status.GRANTED.name(), null);
+    record.put("grantId", grantId);
+    record.put("grantExpiresAt", grantExp.toString());
+    record.put("grantMaxUses", maxUses);
+    journalOrUndo(id, record, () -> store.take(DECIDED + id));
+
+    String callerKey = String.valueOf(r.get("caller"));
+    String key = grantKey(callerKey, scope);
+    Map<String, Object> g = new LinkedHashMap<>();
+    g.put("id", grantId);
+    g.put("caller", callerKey);
+    for (String k :
+        List.of("actor", "effectiveSubject", "tool", "toolClass", "source", "resources")) {
+      g.put(k, r.get(k));
+    }
+    g.put("scope", scope);
+    g.put("approver", approver.actor());
+    g.put("approvalRequestId", id);
+    if (r.get("correlationId") != null) {
+      g.put("correlationId", r.get("correlationId"));
+    }
+    g.put("createdAt", now.toString());
+    g.put("expiresAt", grantExp.toString());
+    g.put("maxUses", maxUses);
+    store.put(GRANT + key, Json.write(g), grantExp);
+    store.put(GRANT_ID + grantId, key, grantExp);
+
+    Map<String, Object> updated = new LinkedHashMap<>(r);
+    updated.put("status", Status.GRANTED.name());
+    updated.put("decidedBy", approver.actor());
+    updated.put("decidedAt", now.toString());
+    Map<String, Object> summary = new LinkedHashMap<>();
+    summary.put("id", grantId);
+    summary.put("expiresAt", grantExp.toString());
+    summary.put("maxUses", maxUses);
+    updated.put("grant", summary);
+    putDecided(id, updated, reqExp.isAfter(grantExp) ? reqExp : grantExp);
+    // The request no longer stands for the call: the grant does, and when it ends the next call
+    // opens a new request.
+    store.take(OPEN + openId(callerKey, String.valueOf(r.get("binding"))));
+    tell(ApprovalNotifier.DECIDED, updated);
+    return view(updated, false);
+  }
+
+  /**
+   * Ends a grant before its time. Any approver for the grant's source may do it, and it is
+   * journaled before it takes effect.
+   */
+  public Map<String, Object> revokeGrant(String grantId, CallerIdentity approver) {
+    if (!configured()) {
+      throw new ApprovalException(503, "approval is not configured");
+    }
+    if (!isApprover(approver)) {
+      throw new ApprovalException(403, "caller is not in an approver group");
+    }
+    if (!approver.actorChain().isEmpty()
+        || !identityKey(approver.actor()).equals(identityKey(approver.effectiveSubject()))) {
+      throw new ApprovalException(403, "a grant must be revoked by a non-delegated identity");
+    }
+    Map<String, Object> g = loadGrant(grantId);
+    if (g == null || !mayDecide(approver, sourceOf(g))) {
+      throw new ApprovalException(404, "grant not found or no longer in force");
+    }
+    Map<String, Object> rec = new LinkedHashMap<>();
+    rec.put("ts", clock.instant().toString());
+    rec.put("gateway", gatewayName);
+    rec.put("event", "GRANT_REVOKED");
+    rec.put("grantId", grantId);
+    rec.put("approver", approver.actor());
+    rec.put("approverIssuer", approver.issuer());
+    rec.put("approverAuthMethod", approver.authMethod());
+    for (String k :
+        List.of("effectiveSubject", "tool", "toolClass", "source", "resources", "correlationId")) {
+      if (g.get(k) != null) {
+        rec.put(k, g.get(k));
+      }
+    }
+    rec.put("requester", g.get("actor"));
+    rec.put("approvalRequestId", g.get("approvalRequestId"));
+    journalOrUndo(grantId, rec, () -> {});
+    store.take(GRANT + grantKey(String.valueOf(g.get("caller")), String.valueOf(g.get("scope"))));
+    store.take(GRANT_ID + grantId);
+    Map<String, Object> out = grantView(g);
+    out.put("status", "REVOKED");
+    out.put("revokedBy", approver.actor());
+    return out;
+  }
+
+  /** The grants in force that the caller may revoke, optionally for one source, oldest first. */
+  public List<Map<String, Object>> grantsInForce(CallerIdentity approver, String sourceId) {
+    if (!isApprover(approver)) {
+      throw new ApprovalException(403, "caller is not in an approver group");
+    }
+    if (sourceId != null && !mayDecide(approver, sourceId)) {
+      throw new ApprovalException(403, "caller is not an approver for this source");
+    }
+    List<Map<String, Object>> out = new ArrayList<>();
+    Instant now = clock.instant();
+    for (String v : store.scan(GRANT, SCAN_LIMIT).values()) {
+      Map<String, Object> g = Json.parseObject(v);
+      String source = sourceOf(g);
+      if (sourceId != null && !sourceId.equals(source)) {
+        continue;
+      }
+      if (!mayDecide(approver, source)
+          || !(g.get("expiresAt") instanceof String exp)
+          || now.isAfter(Instant.parse(exp))) {
+        continue;
+      }
+      out.add(grantView(g));
+    }
+    out.sort(
+        Comparator.comparing((Map<String, Object> g) -> String.valueOf(g.get("createdAt")))
+            .thenComparing(g -> String.valueOf(g.get("id"))));
+    return out.size() > MAX_LISTED ? out.subList(0, MAX_LISTED) : out;
+  }
+
+  private Map<String, Object> loadGrant(String grantId) {
+    if (grantId == null || !grantId.matches("grt_[0-9a-f]{32}")) {
+      return null;
+    }
+    Optional<String> key = store.get(GRANT_ID + grantId);
+    if (key.isEmpty()) {
+      return null;
+    }
+    Optional<String> stored = store.get(GRANT + key.get());
+    if (stored.isEmpty()) {
+      return null;
+    }
+    Map<String, Object> g = Json.parseObject(stored.get());
+    // A newer grant for the same caller and scope replaces an older one under the same key.
+    return grantId.equals(g.get("id")) ? g : null;
+  }
+
+  private Map<String, Object> grantView(Map<String, Object> g) {
+    Map<String, Object> v = new LinkedHashMap<>(g);
+    v.remove("caller");
+    v.remove("scope");
+    Long maxUses = JsonValues.integral(g.get("maxUses"));
+    if (maxUses != null) {
+      v.put("uses", (long) store.scan(GRANT_USE + g.get("id") + ":", (int) (maxUses + 1)).size());
+    }
+    return v;
+  }
+
+  private static String grantKey(String callerKey, String scope) {
+    return Digests.sha256Hex(Json.canonical(List.of(callerKey, scope)));
+  }
+
+  /**
+   * Approver decision. Returns the updated request (never the token).
+   *
+   * <p>With a quorum configured for the request's class, an approval is one of several: the request
+   * stays pending until that many different approvers have approved, and each approval is journaled
+   * with the count so far. One decline closes the request whatever the quorum.
+   */
+  public Map<String, Object> decide(String id, CallerIdentity approver, boolean approve) {
+    Map<String, Object> r = authorised(id, approver, approve);
+    Instant now = clock.instant();
+    Instant reqExp = Instant.parse((String) r.get("expiresAt"));
     String verdict = approve ? Status.APPROVED.name() : Status.DENIED.name();
     int needed = approve ? approvalsNeeded(r) : 1;
     List<String> approvers = List.of(approver.actor());
@@ -841,6 +1155,7 @@ public final class ApprovalService {
     v.remove("caller");
     // Kept by the gateway for the repeated call; never shown, not even to the requester.
     v.remove("receipt");
+    v.remove("grantScope");
     if (!includeToken) {
       v.remove("token");
     }
@@ -864,7 +1179,7 @@ public final class ApprovalService {
    * (see {@link #attachReceipt}), if any. The caller of this method must still verify it.
    */
   public Optional<String> storedReceipt(CallerIdentity caller, String binding) {
-    Optional<String> id = store.get(OPEN + openId(caller, binding));
+    Optional<String> id = store.get(OPEN + openId(caller.principalKey(), binding));
     if (id.isEmpty()) {
       return Optional.empty();
     }
@@ -874,8 +1189,8 @@ public final class ApprovalService {
         || !(rec.get().get("receipt") instanceof String receipt)) {
       return Optional.empty();
     }
-    // A declined request no longer stands for the call, so its preview does not either: the next
-    // request gets a preview of its own.
+    // A declined request (or one answered with a grant) no longer stands for the call, so its
+    // preview does not either: the next request gets a preview of its own.
     Object status = rec.get().get("status");
     if (!Status.PENDING.name().equals(status) && !Status.APPROVED.name().equals(status)) {
       return Optional.empty();
@@ -894,7 +1209,7 @@ public final class ApprovalService {
     if (token == null) {
       return Optional.empty();
     }
-    Optional<String> id = store.get(OPEN + openId(caller, binding));
+    Optional<String> id = store.get(OPEN + openId(caller.principalKey(), binding));
     if (id.isEmpty()) {
       return Optional.empty();
     }
@@ -918,7 +1233,7 @@ public final class ApprovalService {
    * @return true when the receipt was stored
    */
   public boolean attachReceipt(CallerIdentity caller, String binding, String receipt) {
-    Optional<String> id = store.get(OPEN + openId(caller, binding));
+    Optional<String> id = store.get(OPEN + openId(caller.principalKey(), binding));
     if (id.isEmpty() || receipt == null) {
       return false;
     }
@@ -945,7 +1260,7 @@ public final class ApprovalService {
    * identical call opens a new request. The request itself is not changed.
    */
   public void abandon(CallerIdentity caller, String binding) {
-    store.take(OPEN + openId(caller, binding));
+    store.take(OPEN + openId(caller.principalKey(), binding));
   }
 
   /**
@@ -1019,6 +1334,40 @@ public final class ApprovalService {
     return max;
   }
 
+  /**
+   * What an approver may hand out as a grant. A grant lets the same caller repeat calls to the same
+   * tool on the same resources for a limited time and a limited number of uses, without a request
+   * for each call.
+   *
+   * @param maxTtl longest lifetime an approver may choose
+   * @param maxUses most uses an approver may choose
+   * @param classes tool classes a grant may cover
+   */
+  public record GrantSettings(Duration maxTtl, int maxUses, Set<ToolClass> classes) {
+    public GrantSettings {
+      if (maxTtl == null
+          || maxTtl.isZero()
+          || maxTtl.isNegative()
+          || maxTtl.compareTo(MAX_GRANT_TTL) > 0) {
+        throw new IllegalArgumentException(
+            "a grant lifetime must be between 1 second and " + MAX_GRANT_TTL.toHours() + " hours");
+      }
+      if (maxUses < 1 || maxUses > MAX_GRANT_USES) {
+        throw new IllegalArgumentException("grant uses must be between 1 and " + MAX_GRANT_USES);
+      }
+      if (classes == null || classes.isEmpty() || classes.contains(ToolClass.READ)) {
+        throw new IllegalArgumentException("grant classes must name MUTATE and/or DESTRUCTIVE");
+      }
+      classes = Set.copyOf(classes);
+    }
+  }
+
+  /** Turns grants on with these limits, or off with null (off by default). Set once by the host. */
+  public ApprovalService grants(GrantSettings settings) {
+    this.grants = settings;
+    return this;
+  }
+
   /** Tells the notifier, if there is one. Never throws, and never carries evidence or a token. */
   private void tell(String event, Map<String, Object> request) {
     ApprovalNotifier n = notifier;
@@ -1055,6 +1404,10 @@ public final class ApprovalService {
         e.put("approvalsNeeded", (long) needed);
       }
       e.put("requester", request.get("actor"));
+      if (request.get("grant") instanceof Map<?, ?> grant) {
+        e.put("grantId", grant.get("id"));
+        e.put("grantExpiresAt", grant.get("expiresAt"));
+      }
       n.notify(e);
     } catch (RuntimeException ex) {
       LOG.log(System.Logger.Level.WARNING, "approval notifier failed for " + event, ex);
@@ -1074,7 +1427,7 @@ public final class ApprovalService {
     if (!promoteOnRetry || tokens == null) {
       return Optional.empty();
     }
-    Optional<String> id = store.get(OPEN + openId(caller, binding));
+    Optional<String> id = store.get(OPEN + openId(caller.principalKey(), binding));
     if (id.isEmpty()) {
       return Optional.empty();
     }
@@ -1095,9 +1448,8 @@ public final class ApprovalService {
         && clock.instant().isAfter(Instant.parse(exp));
   }
 
-  private static String openId(CallerIdentity caller, String binding) {
-    return Digests.sha256Hex(
-        Json.canonical(List.of(caller.principalKey(), binding == null ? "" : binding)));
+  private static String openId(String principalKey, String binding) {
+    return Digests.sha256Hex(Json.canonical(List.of(principalKey, binding == null ? "" : binding)));
   }
 
   private String randomHex(int bytes) {

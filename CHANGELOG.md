@@ -61,6 +61,17 @@
   the name is spelled, counts once. A vote counts only after the journal holds it. Startup warns
   when a source has a quorum, because group membership cannot be counted. With no quorum configured,
   one approver still decides.
+- `approval.grants` (off unless the section is present, #150) lets an approver answer a request
+  with a time-boxed grant: `POST /approvals/{id}/grant` with `ttlSeconds` and `maxUses`. A grant
+  covers the same caller, the same tool and exactly the resources the request named; the other
+  arguments may differ between uses. It is limited by `maxTtlSeconds` (default 3600, at most 86400),
+  `maxUses` (default 10, at most 100) and `classes` (default `MUTATE`; never `READ`). A call that
+  names no resource, and a request that needs a quorum, cannot be granted. Each use is journaled
+  with `grantId`, `grantUse` and `approvedBy`. Taking a use checks the grant again: a call at or
+  after the end time, beyond the last use or after a revocation gets no use and opens an approval
+  request as usual. `GET /approvals/grants`, `GET /approvals/grants/source/{source}` and
+  `POST /approvals/grants/{grantId}/revoke` list and end grants; a revocation is journaled as
+  `GRANT_REVOKED` before it takes effect. New request status: `GRANTED`.
 
 - Claim-to-group rules map verified JWT claims to Aegis groups
   (`host.identity.jwt.claimGroups`, #137). A `prefix` rule maps a string or list claim, a
