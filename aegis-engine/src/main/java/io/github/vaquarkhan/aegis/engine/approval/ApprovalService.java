@@ -480,7 +480,7 @@ public final class ApprovalService {
       return 0;
     }
     Instant markerExpiry = grant.expiresAt().plus(MARKER_MARGIN);
-    for (int k = 1; k <= grant.maxUses(); k++) {
+    for (int k = 1; k <= (int) grant.maxUses(); k++) { // safe: maxUses <= 100
       if (store.putIfAbsent(GRANT_USE + grant.grantId() + ":" + k, "1", markerExpiry)) {
         return loadGrant(grant.grantId()) != null && clock.instant().isBefore(grant.expiresAt())
             ? k
