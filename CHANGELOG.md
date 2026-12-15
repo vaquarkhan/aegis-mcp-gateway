@@ -17,6 +17,12 @@
 
 ## 2.0.0 (unreleased)
 
+- `claimGroups[].mapFile` (#149) reads the map from a claim value to a group from a JSON file at
+  startup, validated like an inline `map`. A missing file, a file that is not a JSON object, an empty
+  one or a bad entry stops startup with the entry named, and so does `map` together with `mapFile`
+  on one rule. `adopters/integrations/litellm/team_map.py` builds the file from LiteLLM's team list;
+  it sends the admin key only to an https or loopback address, follows no redirect, and writes
+  nothing when two teams share an alias.
 - Aegis can be registered as one MCP server in LiteLLM proxy 1.105.0 (#138). The recipe, the two
   configuration files and a conformance test for list and call are in
   `adopters/integrations/litellm/`. The test is bound to that LiteLLM version. See

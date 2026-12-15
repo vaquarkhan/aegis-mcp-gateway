@@ -35,6 +35,7 @@ Aegis is registered as a server here. It does not list, discover or register oth
 | [`litellm-config.yaml`](litellm-config.yaml) | LiteLLM side: one `mcp_servers` entry named `aegis` |
 | [`aegis-litellm.yaml`](aegis-litellm.yaml) | Aegis side: LiteLLM's token, the headers it may assert, a request id header, and two demo tools |
 | [`conformance.py`](conformance.py) | Starts a job service, Aegis and LiteLLM with those two files and checks list and call through LiteLLM |
+| [`team_map.py`](team_map.py) | Builds the map from LiteLLM team id to project group, for `claimGroups[].mapFile` |
 
 ## The registration
 
@@ -156,6 +157,38 @@ What it checks, through LiteLLM's own MCP endpoint:
 7. The same call with the approval token is admitted once, and a second use is refused.
 8. The Aegis journal records each call for the right user, with the request id and trace id that the
    client sent to LiteLLM.
+
+## The team map
+
+A token that names a caller's team by id (for example the `act.sub` claim of a signed token) needs
+a map from that id to a group. `claimGroups[].mapFile` reads the map from a JSON file at startup, so
+a new project does not mean editing the Aegis configuration.
+[`team_map.py`](team_map.py) builds that file from LiteLLM's own team list. A team alias becomes the
+group `project:<alias>`:
+
+```bash
+LITELLM_MASTER_KEY=sk-... python team_map.py --litellm http://127.0.0.1:4000 --out teams.json
+```
+
+```yaml
+host:
+  identity:
+    jwt:
+      claimGroups:
+        - {claim: /act/sub, mapFile: teams.json}
+```
+
+- The script uses the Python standard library only. It reads the team list and changes nothing in
+  LiteLLM.
+- The admin key is sent only to the address given with `--litellm`. That address must be https, or
+  http on a loopback address, and a redirect is not followed, so the key does not reach any other
+  URL.
+- A team is left out, and named on stderr, when its alias is not a plain name or starts with a
+  prefix given with `--skip-prefix`. Two teams with the same alias stop the script with exit status
+  1 and nothing is written.
+- Aegis reads the file at startup. Restart the gateway after the file changes. A file that is
+  missing, empty, or holds a bad entry stops startup with that entry named; `map` and `mapFile` on
+  one rule stop startup too. See [Claims to groups](../../../docs/CONFIGURATION.md#claims-to-groups).
 
 ## Known gaps
 
