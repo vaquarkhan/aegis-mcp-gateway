@@ -1,0 +1,55 @@
+<!--
+  Copyright 2026 Viquar Khan and the Aegis MCP Gateway contributors
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+-->
+<!--
+  Layout for the Markdown pages under docs/. GitHub Pages applies the layout named "default" to a
+  Markdown page that declares none. The hand-written pages declare "layout: null" and are not wrapped.
+
+  Attribute values that hold a Liquid expression are single-quoted on purpose. DocumentationAssetsTest
+  reads every double-quoted href and src under docs/ as a file path, and a Liquid expression is not one.
+  Keep the navigation links the same as the ones in docs/index.html.
+-->
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ page.title | default: site.title }}</title>
+  <link rel="stylesheet" href='{{ "/assets/site.css" | relative_url }}'>
+  {% include head-custom.html %}
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+  <nav class="site-nav" aria-label="Site">
+    <a class="site-brand" href='{{ "/index.html" | relative_url }}'>{{ site.title }}</a>
+    <ul>
+      <li><a href='{{ "/index.html#start" | relative_url }}'>Start</a></li>
+      <li><a href='{{ "/index.html#guides" | relative_url }}'>Guides</a></li>
+      <li><a href='{{ "/index.html#evidence" | relative_url }}'>Evidence</a></li>
+      <li class="nav-divider"><a href='{{ "/guide/handbook.html" | relative_url }}'>Handbook</a></li>
+      <li><a href='{{ "/guide/tutorials.html" | relative_url }}'>Tutorials</a></li>
+      <li><a href='{{ "/guide/security.html" | relative_url }}'>Security</a></li>
+      <li><a href='{{ "/guide/responsible-ai.html" | relative_url }}'>Responsible AI</a></li>
+      <li class="nav-external"><a href="https://github.com/vaquarkhan/aegis-mcp-gateway">GitHub</a></li>
+    </ul>
+  </nav>
+  <main id="main-content" class="doc">
+{{ content }}
+  </main>
+  <footer>
+    <strong>{{ site.title }}</strong> &middot; Apache-2.0 &middot; <a href='{{ "/index.html" | relative_url }}'>Home</a> &middot; <a href='{{ "/guide/handbook.html" | relative_url }}'>User handbook</a> &middot; <a href='{{ "/guide/security.html" | relative_url }}'>Security guide</a> &middot; <a href='{{ "/guide/tutorials.html" | relative_url }}'>Tutorials</a> &middot; <a href="https://github.com/vaquarkhan/aegis-mcp-gateway">GitHub</a>
+  </footer>
+</body>
+</html>
