@@ -27,6 +27,7 @@ import io.github.vaquarkhan.aegis.mcp.http.McpHttpRequest;
 import io.github.vaquarkhan.aegis.security.perimeter.OwnServerPerimeter;
 import io.github.vaquarkhan.aegis.security.perimeter.OwnServerSecuritySettings;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.util.LinkedHashMap;
@@ -394,6 +395,70 @@ class AsfIdentityBridgeTest {
                     env::get,
                     Clock.systemUTC()));
     assertTrue(bad.getMessage().contains("claimGroups[1]"), bad.getMessage());
+  }
+
+  @Test
+  void aTeamMapReadFromAFileBehavesLikeAnInlineMap() throws Exception {
+    Map<String, String> env = Map.of("ASF_BRIDGE_SECRET", SECRET_TEXT);
+    String flinkTeam = "e0664a8f-b969-447d-af13-d092679e8acc";
+    Files.writeString(dir.resolve("teams.json"), "{\"" + flinkTeam + "\": \"project:flink\"}");
+    String config =
+        """
+        {"listen":{"host":"127.0.0.1","port":0},
+         "identity":{"type":"jwt","jwt":{
+           "issuer":"https://llmao.apache.example",
+           "audience":"https://aegis.apache.example/mcp",
+           "algorithms":["HS256"],"hmacSecretEnv":"ASF_BRIDGE_SECRET",
+           "subjectClaim":"uid",
+           "claimGroups":[{"claim":"/act/sub","mapFile":"teams.json"}]}}}""";
+    OwnServerPerimeter perimeter =
+        new OwnServerPerimeter(
+            OwnServerSecuritySettings.parse(
+                Json.parseObject(config), dir, env::get, new JwtVerifierTest.MutableClock()));
+    Map<String, Object> c = janedoe();
+    c.remove("projects");
+    c.remove("pmcs");
+    c.put("act", Map.of("sub", flinkTeam));
+    OwnServerPerimeter.Admission listed =
+        perimeter.admit(OwnServerPerimeter.RouteGroup.MCP, bearer(token(c)));
+    assertTrue(listed.allowed());
+    assertTrue(
+        listed.caller().groups().contains("project:flink"), listed.caller().groups().toString());
+    c.put("act", Map.of("sub", "d2f7c58a-8378-488e-a762-f730ce74c8ab"));
+    assertFalse(
+        perimeter
+            .admit(OwnServerPerimeter.RouteGroup.MCP, bearer(token(c)))
+            .caller()
+            .groups()
+            .contains("project:flink"),
+        "a team that is not in the file gets no group");
+
+    // Each of these stops startup, and names what is wrong.
+    Map<String, String> broken = new LinkedHashMap<>();
+    broken.put(
+        config.replace(
+            "\"mapFile\":\"teams.json\"", "\"mapFile\":\"teams.json\",\"map\":{\"x\":\"g\"}"),
+        "cannot be combined with map");
+    broken.put(config.replace("teams.json", "missing.json"), "is not a file");
+    Files.writeString(dir.resolve("empty.json"), "{}");
+    broken.put(config.replace("teams.json", "empty.json"), "holds no entry");
+    Files.writeString(dir.resolve("spaced.json"), "{\"team-9\": \"two words\"}");
+    broken.put(config.replace("teams.json", "spaced.json"), "entry 'team-9'");
+    Files.writeString(dir.resolve("nested.json"), "{\"team-9\": [\"project:flink\"]}");
+    broken.put(config.replace("teams.json", "nested.json"), "entry 'team-9'");
+    Files.writeString(dir.resolve("list.json"), "[1, 2]");
+    broken.put(config.replace("teams.json", "list.json"), "is not a JSON object");
+    for (Map.Entry<String, String> e : broken.entrySet()) {
+      ConfigException bad =
+          assertThrows(
+              ConfigException.class,
+              () ->
+                  OwnServerSecuritySettings.parse(
+                      Json.parseObject(e.getKey()), dir, env::get, Clock.systemUTC()),
+              e.getValue());
+      assertTrue(bad.getMessage().contains("mapFile"), bad.getMessage());
+      assertTrue(bad.getMessage().contains(e.getValue()), bad.getMessage());
+    }
   }
 
   private static Map<String, Object> with(String claim, Object value) {

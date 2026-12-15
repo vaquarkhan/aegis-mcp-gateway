@@ -913,7 +913,7 @@ Before adapting the profile, obtain community agreement on action classes and re
 | `identity.type` | `jwt` | `jwt`, `static` or `spiffe`; there is no anonymous mode |
 | `identity.spiffe` | - | `trustDomain` plus `ids[]: {id, actor, groups}`. Needs `tls.clientAuth: require`; `clientCaFile` is the SPIFFE trust bundle. The verified leaf must be an X.509-SVID: not a CA, exactly one URI SAN, a `spiffe://<trustDomain>/<path>` ID with no port, user-info, query, fragment or empty, `.` or `..` segments, and, when key usage is present, `digitalSignature` without `keyCertSign`. An ID that is valid but not listed gets 401. The SVID is read once per request from the TLS session; this host does not fetch SVIDs from a SPIRE agent |
 | `identity.jwt` | see meaning | `issuer`, `audience` (both required), `algorithms` [RS256], `jwksUri`, `hmacSecretEnv`, `groupsClaim` groups, `subjectClaim` sub, `clockSkewSeconds` 60, `jwksTtlSeconds` 3600, `jwksRefreshCooldownSeconds` 30 |
-| `identity.jwt.claimGroups[]` | `[]` | Rules that turn a verified claim into groups: `{claim, prefix}` for a string or list-of-strings claim (each value `v` gives the group `prefix + v`), `{claim, whenTrue}` for a boolean claim, or `{claim, map}` for exact values. `claim` is a top-level name or a path such as `/act/sub`. See [Claims to groups](#claims-to-groups) |
+| `identity.jwt.claimGroups[]` | `[]` | Rules that turn a verified claim into groups: `{claim, prefix}` for a string or list-of-strings claim (each value `v` gives the group `prefix + v`), `{claim, whenTrue}` for a boolean claim, or `{claim, map}` (or `{claim, mapFile}`) for exact values. `claim` is a top-level name or a path such as `/act/sub`. See [Claims to groups](#claims-to-groups) |
 | `identity.secondary.jwt` | off | A second JWT issuer, configured with the same settings as `identity.jwt` and verified with its own signing keys, tried only when the primary identity does not accept the request. Not with `identity.type: spiffe`. See [A second issuer](#a-second-issuer) |
 | `identity.assertion` | off | Trusted-proxy identity assertion: `trustedActors` (required), `userHeader` (required), `groupsHeader`, `allowedGroups`, `defaultGroups`, `required` (true). See [Identity asserted by a trusted client](#identity-asserted-by-a-trusted-client) |
 | `identity.static.tokens[]` | - | `{tokenEnv or sha256, actor, groups}`. A token read from `tokenEnv` must be at least 16 characters; only its SHA-256 digest is kept |
@@ -952,12 +952,13 @@ host:
 | `{claim, prefix}` | a string, or a list of strings | each value `v` gives the group `prefix + v`. A single string is one value and is never split |
 | `{claim, whenTrue}` | a boolean | `true` gives the named group, `false` gives nothing |
 | `{claim, map}` | a string | a value listed in `map` gives the group written next to it, any other value gives nothing |
+| `{claim, mapFile}` | a string | the same as `map`, with the object read from a JSON file at startup |
 
 - A value must be a plain name: 1 to 128 characters from `A-Z a-z 0-9 . _ -`. A token whose mapped
   claim holds anything else (a space, a comma, a colon, a wildcard, a number) is refused with 401.
   The same applies to a claim of the wrong type. An odd value never becomes a group.
 - An absent claim gives no group. Rules only add groups; the `groupsClaim` list is still read.
-- Each claim can appear in one rule. A rule needs exactly one of `prefix`, `whenTrue` and `map`.
+- Each claim can appear in one rule. A rule needs exactly one of `prefix`, `whenTrue`, `map` and `mapFile`.
 - Keep prefixes distinct from the names your `groupsClaim` can hold, so a mapped group cannot be
   produced by another claim.
 
@@ -972,6 +973,22 @@ claimGroups:
       "e0664a8f-b969-447d-af13-d092679e8acc": "project:flink"
       "d2f7c58a-8378-488e-a762-f730ce74c8ab": "project:kafka"
 ```
+
+`mapFile` holds the same object in a file, so the map can be generated without touching the
+configuration:
+
+```yaml
+claimGroups:
+  - {claim: /act/sub, mapFile: teams.json}    # {"<team id>": "project:flink", ...}
+```
+
+- The path is relative to the configuration file. The file is read once, at startup; restart the
+  gateway after it changes.
+- It is validated like an inline map. A file that is missing, larger than 1 MiB, not a JSON object,
+  empty, or that holds an entry which is not a plain value-to-group pair stops startup with that
+  entry named.
+- `map` and `mapFile` on the same rule stop startup.
+- `adopters/integrations/litellm/team_map.py` builds the file from LiteLLM's team list.
 
 The fields an ASF sign-in returns (`uid`, `projects`, `pmcs`, `isMember`, `isChair`) are the
 worked example. The rules were exercised with locally signed tokens shaped like that sign-in

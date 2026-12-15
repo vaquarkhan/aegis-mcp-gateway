@@ -17,6 +17,7 @@ package io.github.vaquarkhan.aegis.security.perimeter;
 
 import io.github.vaquarkhan.aegis.config.ConfigException;
 import io.github.vaquarkhan.aegis.config.ConfigNode;
+import io.github.vaquarkhan.aegis.engine.json.Json;
 import io.github.vaquarkhan.aegis.engine.model.CallerIdentity;
 import io.github.vaquarkhan.aegis.engine.model.Digests;
 import io.github.vaquarkhan.aegis.security.identity.IdentityAssertion;
@@ -349,7 +350,7 @@ public record OwnServerSecuritySettings(
     if ("jwt".equals(type)) {
       ConfigNode j = id.child("jwt");
       jwtAudience = j.string("audience", null);
-      resolver = jwtVerifier(j, env, clock);
+      resolver = jwtVerifier(j, baseDir, env, clock);
       id.child("static");
     } else if ("static".equals(type)) {
       List<StaticTokenIdentity.Entry> entries = new ArrayList<>();
@@ -427,7 +428,8 @@ public record OwnServerSecuritySettings(
         throw secondary.error("jwt", "cannot be combined with identity.type spiffe");
       }
       resolver =
-          new IdentityChain(List.of(resolver, jwtVerifier(secondary.child("jwt"), env, clock)));
+          new IdentityChain(
+              List.of(resolver, jwtVerifier(secondary.child("jwt"), baseDir, env, clock)));
     }
 
     // Trusted-proxy identity assertion: off unless a client is named. It applies after whichever
@@ -632,7 +634,8 @@ public record OwnServerSecuritySettings(
   }
 
   /** A JWT verifier from one {@code jwt} block ({@code identity.jwt} or {@code secondary.jwt}). */
-  private static JwtVerifier jwtVerifier(ConfigNode j, Function<String, String> env, Clock clock) {
+  private static JwtVerifier jwtVerifier(
+      ConfigNode j, Path baseDir, Function<String, String> env, Clock clock) {
     String secretEnv = j.string("hmacSecretEnv", null);
     byte[] secret = null;
     if (secretEnv != null) {
@@ -658,7 +661,7 @@ public record OwnServerSecuritySettings(
               j.integer("clockSkewSeconds", 60),
               j.integer("jwksTtlSeconds", 3600),
               j.integer("jwksRefreshCooldownSeconds", 30),
-              claimGroups(j)),
+              claimGroups(j, baseDir)),
           clock,
           // requireJti: refuse tokens without a token id. requireRevocation: refuse every token
           // until the gateway's shared revocation list is bound (AegisServer binds it at start).
@@ -670,21 +673,78 @@ public record OwnServerSecuritySettings(
   }
 
   /** {@code identity.jwt.claimGroups}: rules that turn verified claims into groups. */
-  private static List<JwtVerifier.ClaimGroupRule> claimGroups(ConfigNode jwt) {
+  private static List<JwtVerifier.ClaimGroupRule> claimGroups(ConfigNode jwt, Path baseDir) {
     List<JwtVerifier.ClaimGroupRule> rules = new ArrayList<>();
     for (ConfigNode r : jwt.children("claimGroups")) {
+      Map<String, String> map = r.stringMap("map");
+      String mapFile = r.string("mapFile", null);
+      if (mapFile != null) {
+        if (!map.isEmpty()) {
+          throw r.error("mapFile", "cannot be combined with map on the same rule");
+        }
+        map = claimGroupMapFile(r, baseDir.resolve(mapFile));
+      }
       try {
         rules.add(
             new JwtVerifier.ClaimGroupRule(
                 r.requiredString("claim"),
                 r.string("prefix", null),
                 r.string("whenTrue", null),
-                r.stringMap("map")));
+                map));
       } catch (IllegalArgumentException e) {
         throw new ConfigException(r.path() + ": " + e.getMessage());
       }
     }
     return rules;
+  }
+
+  /** Largest {@code mapFile} that is read; a team list is far smaller. */
+  private static final long MAX_MAP_FILE_BYTES = 1024 * 1024;
+
+  /**
+   * {@code claimGroups[].mapFile}: a JSON object of claim value to group, read once at startup. It
+   * holds what {@code map} holds, in a file that can be generated (for example from a model
+   * gateway's team list) without touching the configuration. An unreadable file, a file that is not
+   * an object of strings, or an empty object stops startup with the offending entry named.
+   */
+  private static Map<String, String> claimGroupMapFile(ConfigNode rule, Path file) {
+    Map<String, Object> raw;
+    try {
+      if (!Files.isRegularFile(file)) {
+        throw rule.error("mapFile", "is not a file: " + file);
+      }
+      if (Files.size(file) > MAX_MAP_FILE_BYTES) {
+        throw rule.error("mapFile", "is larger than " + MAX_MAP_FILE_BYTES + " bytes");
+      }
+      raw = Json.parseObject(Files.readString(file, StandardCharsets.UTF_8));
+    } catch (java.io.IOException e) {
+      throw rule.error("mapFile", "could not be read (" + e.getClass().getSimpleName() + ")");
+    } catch (ConfigException e) {
+      throw e;
+    } catch (RuntimeException e) {
+      throw rule.error("mapFile", "is not a JSON object of claim value to group");
+    }
+    if (raw.isEmpty()) {
+      throw rule.error("mapFile", "holds no entry; a rule that can grant nothing is refused");
+    }
+    Map<String, String> out = new java.util.LinkedHashMap<>();
+    for (Map.Entry<String, Object> e : raw.entrySet()) {
+      if (!(e.getValue() instanceof String group) || group.isBlank() || e.getKey().isBlank()) {
+        throw rule.error("mapFile", "entry '" + e.getKey() + "' must map a value to a group name");
+      }
+      for (String part : List.of(e.getKey(), group)) {
+        for (int i = 0; i < part.length(); i++) {
+          char c = part.charAt(i);
+          if (c <= 0x20 || c == 0x7f) {
+            throw rule.error(
+                "mapFile",
+                "entry '" + e.getKey().strip() + "' has whitespace or a control character");
+          }
+        }
+      }
+      out.put(e.getKey(), group);
+    }
+    return out;
   }
 
   /** True for localhost and loopback IP literals; a host NAME is never resolved here. */

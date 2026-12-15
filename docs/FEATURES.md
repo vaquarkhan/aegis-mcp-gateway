@@ -964,6 +964,18 @@ Each entry has five parts:
 - **Limit:** the gateway cannot count the members of a group, so a quorum larger than the group is
   reported as a startup warning and not refused.
 
+## F55. Team map from a file
+
+- **Issue:** the map from a model gateway's team id to a project group was written inline, so every
+  new project meant editing the configuration.
+- **Solution:** `claimGroups[].mapFile` reads the same object from a file at startup, validated
+  entry by entry. `adopters/integrations/litellm/team_map.py` builds it from LiteLLM's team list.
+  The script sends the admin key over https or to a loopback address only, follows no redirect,
+  and stops without writing when two teams share an alias.
+- **Design:** `OwnServerSecuritySettings.claimGroupMapFile`.
+- **Tests:** `AsfIdentityBridgeTest.aTeamMapReadFromAFileBehavesLikeAnInlineMap`.
+- **Limit:** read at startup only; restart after the file changes.
+
 ## Deviations from 0.1 conventions (for maintainer review)
 
 1. **AGENTS.md rule:** every MUTATE and DESTRUCTIVE tool must list `approvalToken` in `required[]`.
