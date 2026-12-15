@@ -346,6 +346,8 @@ sources:
 5. The client repeats the unchanged call with both the approval token and receipt. Aegis consumes each through a separate atomic nonce operation, requires durable `ALLOW_INTENT`, resolves the configured static service credential or exchanged backend-audience token, executes, redacts the result, and appends the result record on a best-effort basis.
 6. Any changed caller, arguments, typed resource, gateway name, tool definition, expired value, or replay produces a denial before execution. If `ALLOW_INTENT` fails, execution is blocked but any approval or receipt already consumed remains consumed and must be replaced.
 
+A client that knows nothing about Aegis can complete the same call. With `approval.promoteOnRetry` and `vrp.previewOnHold`, step 2 also runs the dry run and puts the preview on the approval request, the approver decides as in step 4, and the client repeats the unchanged call with no token and no receipt. The gateway uses the stored approval and the kept receipt, and every check of step 6 still applies. [Responsible AI with Aegis](responsible-ai/responcible-ai-with-aegis.md) shows this with a stock agent on a real Flink cluster.
+
 ## Run the own-host front door
 
 Use the shaded own-host executable when Aegis owns its listener and client identity validation.
@@ -453,6 +455,7 @@ For a configuration/contract profile, read its prerequisite and treat the canoni
 | Understand the threat model | [Threat scenarios and gateway boundary](#threat-scenarios-and-why-the-gateway-boundary-matters) | [HTML security guide](guide/security.html), [Threat model](THREAT-MODEL.md), [Security](SECURITY.md), [security validation](evidence/SECURITY-VALIDATION.md) |
 | Configure a source or policy | [Adoption guide](ADOPTION-GUIDE.md) | [Configuration](CONFIGURATION.md) |
 | Sign which servers may start, or contain one in an incident | [Break-glass MCP servers](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/examples/break-glass-mcp-servers/README.md) | [`serverCatalog`](CONFIGURATION.md#servercatalog) |
+| Run Aegis beside a model gateway | [Responsible AI integration](RESPONSIBLE-AI-INTEGRATION.md) | [One agent, without and with Aegis](responsible-ai/responcible-ai-with-aegis.md) |
 | Review architecture and extension seams | [Architecture](ARCHITECTURE.md) | [Developer guide](DEVELOPER.md) |
 | Try Aegis end to end from an IDE | [Spark and Iceberg tutorial](TUTORIAL-SPARK-ICEBERG.md) | [all tutorials](TUTORIALS.md) |
 | Integrate Spark, Kafka, or existing MCP | [Plug and play](PLUG-AND-PLAY.md) | [engine tutorials](TUTORIALS.md) and adopter folders |

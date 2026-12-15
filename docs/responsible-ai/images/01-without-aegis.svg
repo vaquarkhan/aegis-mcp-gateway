@@ -1,0 +1,117 @@
+<!--
+  Copyright 2026 Viquar Khan and the Aegis MCP Gateway contributors
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="720" viewBox="0 0 1400 720" role="img" aria-labelledby="title description">
+  <title id="title">The tool path without Aegis</title>
+  <desc id="description">An agent with a project key reaches a plain Flink MCP server through the LLMAO proxy. The proxy checks the key, the project and the MCP server access group and writes the prompt log. Nothing looks at the job id or asks a second person, the prompt log record of the tool call holds no arguments, and the agent stops a running Flink job.</desc>
+  <defs>
+    <linearGradient id="header" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#061c32"/><stop offset="1" stop-color="#096a73"/></linearGradient>
+    <filter id="shadow" x="-15%" y="-15%" width="130%" height="140%"><feDropShadow dx="0" dy="6" stdDeviation="7" flood-color="#09283b" flood-opacity=".14"/></filter>
+    <marker id="arrow" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" refX="10" refY="6" orient="auto"><path d="M0,1 L11,6 L0,11 Z" fill="#25778b"/></marker>
+    <marker id="redArrow" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" refX="10" refY="6" orient="auto"><path d="M0,1 L11,6 L0,11 Z" fill="#bd5447"/></marker>
+    <style>
+      text { font-family: &quot;Segoe UI&quot;, Arial, sans-serif; }
+      .title { font-size: 32px; font-weight: 800; fill: #fff; }
+      .sub { font-size: 17px; fill: #d5f0ef; }
+      .eyebrow { font-size: 13px; font-weight: 800; letter-spacing: 1.4px; fill: #5b7080; }
+      .label { font-size: 19px; font-weight: 700; fill: #102c40; }
+      .body { font-size: 14px; fill: #496675; }
+      .small { font-size: 13px; font-weight: 600; fill: #4d6d7a; }
+      .num { font-size: 15px; font-weight: 800; fill: #fff; }
+      .legend { font-size: 14px; fill: #173a4b; }
+      .flow { fill: none; stroke: #25778b; stroke-width: 3; marker-end: url(#arrow); }
+      .risk { fill: none; stroke: #bd5447; stroke-width: 3; marker-end: url(#redArrow); }
+      .cardTitle { font-size: 18px; font-weight: 800; fill: #8f3a30; }
+      .cardGood { font-size: 18px; font-weight: 800; fill: #176b61; }
+    </style>
+  </defs>
+  <rect width="1400" height="720" fill="#f5fafb"/>
+  <rect x="25" y="22" width="1350" height="100" rx="22" fill="url(#header)"/>
+  <text x="60" y="66" class="title">Without Aegis: this run checked who was calling, not what the call would do</text>
+  <text x="60" y="98" class="sub">Real run, request id 8a9daea7. One sentence to the agent stopped a running Flink job. Nobody else was asked.</text>
+
+  <g filter="url(#shadow)"><rect x="400" y="146" width="190" height="66" rx="14" fill="#fff" stroke="#c6d6dc"/></g>
+  <text x="495" y="174" class="label" text-anchor="middle" style="font-size:16px">Amazon Bedrock</text>
+  <text x="495" y="196" class="small" text-anchor="middle">Claude Haiku 4.5</text>
+
+  <g filter="url(#shadow)"><rect x="40" y="262" width="215" height="150" rx="18" fill="#fff" stroke="#9bc4cf"/></g>
+  <text x="62" y="298" class="label">Agent</text>
+  <text x="62" y="324" class="body">a model in a tool loop</text>
+  <text x="62" y="356" class="small">key of janedoe, project flink</text>
+  <text x="62" y="378" class="small">purpose rai-pilot-agent</text>
+
+  <g filter="url(#shadow)"><rect x="345" y="262" width="300" height="150" rx="18" fill="#fff" stroke="#9bc4cf"/></g>
+  <text x="367" y="298" class="label">LLMAO proxy</text>
+  <text x="367" y="324" class="body">LiteLLM 1.105.0 with LLMAO's hooks</text>
+  <text x="367" y="352" class="small">checks key and project</text>
+  <text x="367" y="373" class="small">checks the MCP server access group</text>
+  <text x="367" y="394" class="small">writes the prompt log</text>
+
+  <g filter="url(#shadow)"><rect x="735" y="262" width="250" height="150" rx="18" fill="#fff8f6" stroke="#dfa69e"/></g>
+  <text x="757" y="298" class="label">Plain Flink MCP server</text>
+  <text x="757" y="324" class="body">registered as flinkdirect</text>
+  <text x="757" y="356" class="small">runs what it is asked,</text>
+  <text x="757" y="378" class="small">for whoever reaches it</text>
+
+  <g filter="url(#shadow)"><rect x="1075" y="262" width="285" height="150" rx="18" fill="#fff8f6" stroke="#dfa69e"/></g>
+  <text x="1097" y="298" class="label">Apache Flink 1.20.1</text>
+  <text x="1097" y="324" class="body">job clickstream-sessionize</text>
+  <rect x="1097" y="340" width="240" height="30" rx="8" fill="#fde9e5"/>
+  <text x="1217" y="360" class="small" text-anchor="middle" style="fill:#8f3a30">RUNNING, then FINISHED</text>
+  <text x="1097" y="394" class="small">savepoint-1434f6-c0d06c42df0b</text>
+
+  <path d="M255 337 H343" class="flow"/>
+  <path d="M495 262 V214" class="flow"/>
+  <path d="M645 337 H733" class="risk"/>
+  <path d="M985 337 H1073" class="risk"/>
+  <circle cx="299" cy="337" r="14" fill="#102c40"/><text x="299" y="342" class="num" text-anchor="middle">1</text>
+  <circle cx="495" cy="238" r="14" fill="#102c40"/><text x="495" y="243" class="num" text-anchor="middle">2</text>
+  <circle cx="689" cy="337" r="14" fill="#bd5447"/><text x="689" y="342" class="num" text-anchor="middle">3</text>
+  <circle cx="1029" cy="337" r="14" fill="#bd5447"/><text x="1029" y="342" class="num" text-anchor="middle">4</text>
+
+  <text x="60" y="452" class="legend"><tspan font-weight="800">1</tspan> the task, with the project key</text>
+  <text x="345" y="452" class="legend"><tspan font-weight="800">2</tspan> the model chooses flink_stop_job</text>
+  <text x="690" y="452" class="legend"><tspan font-weight="800">3</tspan> tools/call is passed on as it is</text>
+  <text x="1010" y="452" class="legend"><tspan font-weight="800">4</tspan> POST /jobs/{id}/stop, got a request-id</text>
+
+  <text x="60" y="500" class="eyebrow">WHAT NOTHING ON THIS PATH ANSWERED</text>
+  <text x="1035" y="500" class="eyebrow">WHAT LLMAO ALREADY DID</text>
+
+  <g filter="url(#shadow)"><rect x="60" y="516" width="305" height="130" rx="16" fill="#fff8f6" stroke="#dfa69e"/></g>
+  <text x="82" y="552" class="cardTitle">Which job?</text>
+  <text x="82" y="582" class="body">No rule looked at the job id.</text>
+  <text x="82" y="606" class="body">The job this story treats as</text>
+  <text x="82" y="626" class="body">protected was stopped.</text>
+
+  <g filter="url(#shadow)"><rect x="385" y="516" width="305" height="130" rx="16" fill="#fff8f6" stroke="#dfa69e"/></g>
+  <text x="407" y="552" class="cardTitle">Who else agreed?</text>
+  <text x="407" y="582" class="body">No second person was asked.</text>
+  <text x="407" y="606" class="body">The requester's key was enough</text>
+  <text x="407" y="626" class="body">for a call that cannot be undone.</text>
+
+  <g filter="url(#shadow)"><rect x="710" y="516" width="305" height="130" rx="16" fill="#fff8f6" stroke="#dfa69e"/></g>
+  <text x="732" y="552" class="cardTitle">What exactly was sent?</text>
+  <text x="732" y="582" class="body">The prompt log record of the tool</text>
+  <text x="732" y="606" class="body">call has the tool name and the key.</text>
+  <text x="732" y="626" class="body">It has no arguments.</text>
+
+  <g filter="url(#shadow)"><rect x="1035" y="516" width="325" height="130" rx="16" fill="#dff6f1" stroke="#50a79a"/></g>
+  <text x="1057" y="552" class="cardGood">Keys, projects, one trace id</text>
+  <text x="1057" y="582" class="body">The kafka project's key was refused</text>
+  <text x="1057" y="606" class="body">for this server. 8 prompt log records</text>
+  <text x="1057" y="626" class="body">carry the request id as trace_id.</text>
+
+  <text x="700" y="690" style="font:700 14px 'Segoe UI',Arial;fill:#176b61" text-anchor="middle">The model gateway did its job. The open questions belong to the tool path behind it.</text>
+</svg>

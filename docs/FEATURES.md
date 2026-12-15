@@ -792,6 +792,7 @@ Each entry has five parts:
 - **Tests:** `AsfIdentityBridgeTest.aSecondIssuerIsTriedOnlyWhenTheFirstRefusesAndNeitherAcceptsTheOthersTokens`,
   `AsfIdentityBridgeTest.aSecondIssuerComesWithAStartupWarningThatAPersonNeedsOneNameOnBothIssuers`,
   `GatewayHostTest.aSecondIssuerIsAnnouncedAtStartupWithTheOperatorsDutyAboutNames`.
+  Run end to end in [responsible-ai/responcible-ai-with-aegis.md](responsible-ai/responcible-ai-with-aegis.md).
 - **Limit:** one secondary issuer, JWT only, own host only, and not with `identity.type: spiffe`.
   Names are not linked across issuers. Separation of duties and one vote per approver compare
   names (NFKC and case folded), so a person named differently on the two issuers is not recognised
@@ -811,7 +812,8 @@ Each entry has five parts:
   `GatewayFactory` (`approval.promoteOnRetry`, default false).
 - **Tests:** `PromoteOnRetryTest` (promoted once; off by default and a presented token still works; an
   expired approval is not promoted and can be requested again; a declined request is never promoted;
-  a destructive call still needs its dry-run receipt and the approval is not spent without it).
+  a destructive call still needs its dry-run receipt and the approval is not spent without it). Run
+  end to end in [responsible-ai/responcible-ai-with-aegis.md](responsible-ai/responcible-ai-with-aegis.md).
 - **Limit:** opt in. With it on, the first repeat of the approved call by that caller runs, whoever
   on the caller's side triggers it. Leave it off when requesters can reach the admin API.
 
@@ -975,6 +977,8 @@ Each entry has five parts:
 - **Design:** `OwnServerSecuritySettings.claimGroupMapFile`.
 - **Tests:** `AsfIdentityBridgeTest.aTeamMapReadFromAFileBehavesLikeAnInlineMap`.
 - **Limit:** read at startup only; restart after the file changes.
+
+F48 to F55 were run end to end with a stock client in [responsible-ai/responcible-ai-with-aegis.md](responsible-ai/responcible-ai-with-aegis.md).
 
 ## Deviations from 0.1 conventions (for maintainer review)
 
