@@ -1,3 +1,6 @@
+---
+layout: null
+---
 <!--
   Copyright 2026 Viquar Khan and the Aegis MCP Gateway contributors
 
@@ -24,7 +27,7 @@
 </head>
 <body>
   <aside class="sidebar" aria-label="Tutorials navigation">
-    <a class="brand" href="../index.html">Aegis <span>Gateway 2.0</span></a>
+    <a class="brand" href="../index.html">Aegis <span>Gateway</span></a>
     <nav>
       <a href="#start">Start here</a>
       <a href="#platform-series">Platform MCP series</a>
@@ -36,9 +39,10 @@
       <a href="handbook.html">User handbook</a>
       <a href="security.html">Security guide</a>
       <a href="threat-modeling.html">Threat modeling</a>
+      <a href="responsible-ai.html">Responsible AI</a>
       <a href="modules.html">Module reference</a>
     </nav>
-    <p class="sidebar-note">Each tutorial is copied from a retained run through both front doors, own host and Knox. The outputs are what Aegis actually answered, not illustrations.</p>
+    <p class="sidebar-note">Each project tutorial is copied from a retained run through both front doors, own host and Knox. The Responsible AI story is one run on the own host behind a model gateway and was not run behind Knox. The outputs are what Aegis actually answered, not illustrations.</p>
   </aside>
   <main>
     <header id="start" class="hero">
@@ -59,9 +63,9 @@
       <p>One Aegis MCP gateway in front of real Kafka, Flink, Iceberg, and Spark. Part 1 stands the platform up and proves least privilege from your IDE. Part 2 walks the governance file, dry-run, and independent approval. Part 3 runs the same gateway on AWS with Cognito and Terraform. Runnable companion: <a href="https://github.com/vaquarkhan/aegis-platform-mcp-tutorial">aegis-platform-mcp-tutorial</a>.</p>
       <div class="cards">
         <article><h3><a href="../tutorials/platform-mcp/">Series index</a></h3><p>Dataset, use case, build notes, and links to all three parts. Start here if you want the full platform story in one place.</p></article>
-        <article><h3><a href="../tutorials/platform-mcp/part1/DZONE-ARTICLE-PART1.html">Part 1 — Stand it up</a></h3><p>The incident, MCP risk, local build, tokens, Cursor / Kiro / VS Code / Claude / Gemini, and the first allow and deny calls.</p></article>
-        <article><h3><a href="../tutorials/platform-mcp/part2/DZONE-ARTICLE-PART2.html">Part 2 — Governance proof</a></h3><p>How each engine starts, <code>aegis.yaml</code> rule by rule, hard deny on finance, dry-run receipt, independent approval, audit verify.</p></article>
-        <article><h3><a href="../tutorials/platform-mcp/part3/DZONE-ARTICLE-PART3.html">Part 3 — Same gateway on AWS</a></h3><p>SSM-only EC2, Cognito JWT identity, S3 evidence, modular Terraform, and teardown.</p></article>
+        <article><h3><a href="../tutorials/platform-mcp/part1/DZONE-ARTICLE-PART1.html">Part 1: Stand it up</a></h3><p>The incident, MCP risk, local build, tokens, Cursor / Kiro / VS Code / Claude / Gemini, and the first allow and deny calls.</p></article>
+        <article><h3><a href="../tutorials/platform-mcp/part2/DZONE-ARTICLE-PART2.html">Part 2: Governance proof</a></h3><p>How each engine starts, <code>aegis.yaml</code> rule by rule, hard deny on finance, dry-run receipt, independent approval, audit verify.</p></article>
+        <article><h3><a href="../tutorials/platform-mcp/part3/DZONE-ARTICLE-PART3.html">Part 3: Same gateway on AWS</a></h3><p>SSM-only EC2, Cognito JWT identity, S3 evidence, modular Terraform, and teardown.</p></article>
       </div>
     </section>
 
@@ -72,6 +76,8 @@
       <div class="cards">
         <article><h3><a href="../tutorials/platform-mcp/">Platform MCP (Kafka + Flink + Iceberg + Spark)</a></h3><p>Three-part series: one gateway, four real engines, IDE agents, approvals, and an AWS replay. Featured above.</p></article>
         <article><h3><a href="../TUTORIAL-SPARK-ICEBERG.html">Spark and Iceberg from your IDE</a></h3><p>Spark 4.0.1 over Spark Connect with Iceberg 1.10.1 tables on a REST catalog. Own host and Knox 3.0.0, with VS Code, Kiro, Cursor, Claude Desktop and the MCP Python SDK. The complete developer path.</p></article>
+        <article><h3><a href="../responsible-ai/responcible-ai-with-aegis.html">Responsible AI with Aegis: one agent, two runs</a></h3><p>Flink 1.20.1 behind a LiteLLM 1.105.0 proxy with LLMAO's hooks and a model on Amazon Bedrock. The same stock agent without Aegis and with it: protected jobs, two approvers, a time-boxed grant and one request id. Own host behind a model gateway.</p></article>
+        <article><h3><a href="../TUTORIAL-RAI-MODEL-GATEWAY.html">Put Aegis behind a model gateway</a></h3><p>A hands-on run on one machine: a LiteLLM 1.105.0 proxy in front of Aegis and a small stand-in backend, with no model and no cloud account. Register Aegis, see an allowed call, a denial and a held call, approve it, and check the journal.</p></article>
         <article><h3><a href="../TUTORIAL-SPARK-AND-SPARK-CONNECT.html">Spark and Spark Connect</a></h3><p>Spark 4.0.1 monitoring REST API and Spark Connect through a scripted client. Run Spark jobs and SQL through an agent.</p></article>
         <article><h3><a href="../TUTORIAL-ICEBERG.html">Iceberg REST catalog</a></h3><p>The Iceberg 1.10.1 RESTCatalogServer with resource scopes, approvals and destructive-operation receipts over namespaces, properties and drops.</p></article>
         <article><h3><a href="../TUTORIAL-KAFKA-AND-KAFKA-CONNECT.html">Kafka and Kafka Connect</a></h3><p>A Kafka 3.9.1 KRaft broker and a Connect worker. Govern topic administration and the connector lifecycle.</p></article>
@@ -112,6 +118,7 @@
             <tr><td>Apache Pinot</td><td>1.2.0</td><td><a href="../tutorials/pinot.html">Open tutorial</a></td></tr>
             <tr><td>Apache Pulsar</td><td>4.0.13</td><td><a href="../tutorials/pulsar.html">Open tutorial</a></td></tr>
             <tr><td>Apache Ranger</td><td>2.9.0</td><td><a href="../tutorials/ranger.html">Open tutorial</a></td></tr>
+            <tr><td>Apache SkyWalking</td><td>9.7.0</td><td><a href="../tutorials/skywalking.html">Open tutorial</a></td></tr>
             <tr><td>Apache Solr</td><td>9.10.1</td><td><a href="../tutorials/solr.html">Open tutorial</a></td></tr>
             <tr><td>Apache Spark</td><td>4.0.1</td><td><a href="../tutorials/spark.html">Open tutorial</a></td></tr>
             <tr><td>Apache Spark Connect</td><td>4.0.1</td><td><a href="../tutorials/spark-connect.html">Open tutorial</a></td></tr>
@@ -127,8 +134,8 @@
     <section id="pending">
       <p class="eyebrow">NOT YET</p>
       <h2>Projects with a profile but no run on record.</h2>
-      <p>Atlas, Cassandra, Impala and Paimon each have a configuration profile that passes the contract test, which proves route rendering and governance order, not that the product answers. None has a real run on record, so none has a tutorial yet.</p>
-      <p>The status and blocker of each are in the <a href="../evidence/ADOPTER-REAL-ENGINE-STATUS.html">adopter real-engine status</a> and the repository <a href="https://github.com/vaquarkhan/aegis-mcp-gateway/blob/main/examples/adopters/README.md">adopter catalog</a>.</p>
+      <p>Atlas, AsterixDB, Cassandra, Impala and Paimon each have a configuration profile that passes the contract test, which proves route rendering and governance order, not that the product answers. None has a real run on record, so none has a tutorial yet. The issue-triage workload profile is contract-tested only.</p>
+      <p>The status and blocker of each are in the <a href="../evidence/ADOPTER-REAL-ENGINE-STATUS.html">adopter real-engine status</a> and the repository <a href="https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/examples/adopters/README.md">adopter catalog</a>.</p>
     </section>
 
     <section id="references" class="band">
@@ -141,6 +148,7 @@
         <a href="modules.html"><strong>Module reference</strong><span>What each module enforces</span></a>
         <a href="security.html"><strong>Security guide</strong><span>Zones, STRIDE, S1 to S31</span></a>
         <a href="threat-modeling.html"><strong>Threat modeling</strong><span>Honest coverage and gaps</span></a>
+        <a href="responsible-ai.html"><strong>Responsible AI</strong><span>Governance where the agent acts</span></a>
       </div>
     </section>
   </main>

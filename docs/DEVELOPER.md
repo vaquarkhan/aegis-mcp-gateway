@@ -63,9 +63,15 @@ Checklist for a new source:
 6. If the backend should see each user rather than one gateway account, use
    `credentials.type: token-exchange` (RFC 8693, own host with JWT identity; see
    [CONFIGURATION.md](CONFIGURATION.md#per-caller-credentials-rfc-8693-token-exchange)).
-7. Decide how the human step works: who approves each source (`access.approverGroupsBySource`)
-   how many approvers a class needs (`approval.quorum`) and whether a routine request may be
-   answered with a grant (`approval.grants`).
+7. If the backend names things by an id that changes, such as a Flink job id, add
+   `lookup: {tool, pointer, type}` to the resource rule so policy can use the stable name
+   ([resource lookups](CONFIGURATION.md#resource-lookups)). List the new resource type in your
+   ALLOW rules first.
+8. Decide how the human step works: who approves each source (`access.approverGroupsBySource`),
+   how many approvers a class needs (`approval.quorum`), whether approvers are told
+   (`approval.notify`), whether a routine request may be answered with a grant
+   (`approval.grants`), and whether a stock client completes a held call by repeating it
+   (`approval.promoteOnRetry`, `vrp.previewOnHold`).
 
 For a REST API with an OpenAPI 3.x document, `--openapi-draft` writes a starting file in which every
 tool is `DESTRUCTIVE` and policy denies everyone; work through the checklist above before use.
@@ -76,8 +82,17 @@ tool is `DESTRUCTIVE` and policy denies everyone; work through the checklist abo
   clients send `MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name` headers matching the body; 2025
   clients call `initialize` and then use the `Mcp-Session-Id` they receive.
 - **stdio**: run the jar with `--stdio`; the identity is `host.stdio`.
+- **Knox**: `https://<knox>/gateway/<topology>/aegis-mcp/v1/mcp`; Knox authenticates and admits the
+  route, Aegis governs the call.
+- **Through a model gateway**: register the own host as one MCP server in a LiteLLM proxy like the
+  one the LLMAO project runs. The agent keeps its model gateway key; Aegis takes the caller from the token the model
+  gateway signs, or from the headers a trusted client asserts. See
+  [RESPONSIBLE-AI-INTEGRATION.md](RESPONSIBLE-AI-INTEGRATION.md).
 - **Control values** go in `params._meta`: `io.github.vaquarkhan.aegis/dryRun`, `.../approvalToken`,
-  `.../dryRunReceipt`, and optionally a W3C `traceparent`.
+  `.../dryRunReceipt`, and optionally a W3C `traceparent`. With `approval.promoteOnRetry` and
+  `vrp.previewOnHold` a client sends none of them and repeats the same call once it is approved.
+- **Request id**: with `server.correlationHeader` set, the calling system's request id (for example
+  `X-Request-Id`) is written to every journal record and span of the call.
 - **Decisions** come back in `result._meta["io.github.vaquarkhan.aegis/decision"]` for tools, and as
   JSON-RPC error -32010 with the deny code for resources, prompts and completion.
 
@@ -87,7 +102,9 @@ tool is `DESTRUCTIVE` and policy denies everyone; work through the checklist abo
   With `approval.quorum`, a request stays pending until that many different approvers have approved.
   With `approval.grants`, an approver can answer with `POST /aegis/v1/approvals/{id}/grant`, list
   grants with `GET /aegis/v1/approvals/grants` and end one with
-  `POST /aegis/v1/approvals/grants/{grantId}/revoke`.
+  `POST /aegis/v1/approvals/grants/{grantId}/revoke`. One source's queue is
+  `GET /aegis/v1/approvals/source/{source}`. Every route, status and message is in
+  [APPROVALS-API.md](APPROVALS-API.md).
 - Catalog: `GET /aegis/v1/catalog`, then `POST /aegis/v1/catalog/{tool}/accept` with exactly one
   `Aegis-Definition-Digest: sha256:...` header copied from the reviewed quarantined entry; prompts
   use the same header at `/aegis/v1/prompts/{prompt}/accept`.

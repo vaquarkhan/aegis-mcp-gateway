@@ -24,7 +24,7 @@
 </head>
 <body>
   <aside class="sidebar" aria-label="Threat modeling navigation">
-    <a class="brand" href="../index.html">Aegis <span>Gateway 2.0</span></a>
+    <a class="brand" href="../index.html">Aegis <span>Gateway</span></a>
     <nav>
       <a href="#start">Start here</a>
       <a href="#plane">Complete control plane</a>
@@ -79,11 +79,20 @@
     <section id="present">
       <p class="eyebrow">ENFORCED TODAY</p>
       <h2>What is implemented and tested in this build.</h2>
-      <p>Each control below has a class that enforces it and a test that must stay green. Breaking one is treated as a vulnerability. These are the gateway-ownable controls that passes four to seven added or hardened.</p>
+      <p>Each control below has a class that enforces it and a test that must stay green. Breaking one is treated as a vulnerability. These are the gateway-ownable controls added or hardened in the 2.0 security hardening work.</p>
       <div class="steps">
         <div><strong>DNS and egress pinning</strong><span>Outbound HTTP resolves once and connects to the pinned address, closing the rebinding window. Nested URLs and redirects are classified, not followed.</span></div>
         <div><strong>Token revocation</strong><span>JWT jti plus a revocation list refuses a stolen token before expiry, now across the full delegation chain, with a durable store required under complete control.</span></div>
         <div><strong>Pre-auth limits</strong><span>Per-address and per-IPv6 /64 limits and lockout run before token verification, opt-in and paired with a trusted-proxy list so a shared proxy cannot lock everyone out.</span></div>
+      </div>
+      <p>This finding from the frontier scanner review is fixed in this build.</p>
+      <div class="table-wrap">
+        <table class="ref-table">
+          <thead><tr><th>Id</th><th>Finding</th><th>State and reason</th></tr></thead>
+          <tbody>
+            <tr><td>P-8</td><td>Retained handle bodies were stored redacted but in plaintext in the state store.</td><td>Fixed in the seventh pass with optional AES-256-GCM, and still best paired with database at-rest encryption and a short retention window.</td></tr>
+          </tbody>
+        </table>
       </div>
       <div class="two-column">
         <div>
@@ -100,11 +109,11 @@
 
     <section id="owasp" class="band">
       <p class="eyebrow">OWASP MCP AND LLM</p>
-      <h2>Thirteen of twenty risks are gateway-ownable and closed.</h2>
-      <p>Across the OWASP MCP Top 10 and the OWASP LLM Top 10, 13 of 20 risks reach a closed state on the gateway path or the managed path. The gateway-ownable part of every other risk is also implemented. Seven risks have a part that no tool gateway can own, and those are listed as external below.</p>
+      <h2>Where each OWASP MCP and LLM risk stands today.</h2>
+      <p>Across the OWASP MCP Top 10 and the OWASP LLM Top 10, the grid shows which risks have a full control on the gateway path and which are partial until the managed-path controls ship. Seven risks have a part that no tool gateway can own, and those are listed as external below.</p>
       <div class="owasp-grid">
         <div class="strong"><strong>MCP01, MCP02, MCP07, MCP08</strong>Full gateway path: token non-forwarding and revocation, scope and privilege control, strict authentication with pre-auth limits, and hash-chained audit with checkpoints.</div>
-        <div class="strong"><strong>MCP03, MCP04, MCP05, MCP06, MCP10</strong>Full managed path: signed catalog and pins, artifact admission, execution contracts with no free-form, normalised screening, and structured or handle-only output.</div>
+        <div><strong>MCP03, MCP04, MCP05, MCP06, MCP10</strong>Partial on the gateway path: pins and quarantine for changed definitions, heuristic screening, caller-filtered discovery. The managed-path controls that would close them (artifact admission, sandbox runtime, endpoint guard) are not all shipped.</div>
         <div class="external"><strong>MCP09 Shadow servers</strong>A gateway that is not on a server's path cannot discover it. The signed catalog and egress allow list bound what Aegis can reach; endpoint and network control own the rest.</div>
         <div class="limited"><strong>LLM01, LLM03, LLM04, LLM07, LLM08, LLM09</strong>External or split: direct user-to-model injection, model weights, training data, system prompts, vector stores and truth are owned by the model provider, client or data pipeline.</div>
       </div>
@@ -124,7 +133,6 @@
             <tr><td>P-4</td><td>Pinned HTTP opens a fresh TCP and TLS connection per call, with no pool and no HTTP/2.</td><td>Fixable, deliberately deferred. Purely performance. A pinned keep-alive pool adds stale-connection and pin-invalidation risk for no security gain.</td></tr>
             <tr><td>P-6</td><td>The confusables table is a curated Cyrillic, Greek, Armenian and IPA subset, not the full Unicode TR39 data.</td><td>Fixable only at build time; left curated. Generating the complete table from the Unicode source is the only full fix; a hand-added partial set risks wrong mappings.</td></tr>
             <tr><td>P-7</td><td>Pre-authentication limits are per address or per IPv6 /64. A flood from many networks is bounded only by the worker pool and connection cap.</td><td>Not fixed by choice. A global cap is itself a denial-of-service lever: one attacker would trip it for everyone. Distributed floods belong to edge rate limiting in front of Aegis.</td></tr>
-            <tr><td>P-8</td><td>Retained handle bodies were stored redacted but in plaintext in the state store.</td><td>Fixed in the seventh pass with optional AES-256-GCM, and still best paired with database at-rest encryption and a short retention window.</td></tr>
           </tbody>
         </table>
       </div>
@@ -145,7 +153,7 @@
     <section id="scanner">
       <p class="eyebrow">FRONTIER SCANNER REVIEW</p>
       <h2>What a model-class scan would report here.</h2>
-      <p>I could not run a frontier scanner on this host, so I did that review by hand across the whole tree: following data flow between modules and trying to write an input that breaks each new control. The fifth pass found five defects I had introduced, all fixed and tested. A second re-review after the sixth pass fixed three more and triaged the static-analysis output.</p>
+      <p>No frontier scanner was run on this host. The review was done by hand across the whole tree: following data flow between modules and trying to write an input that breaks each new control. The fifth pass found five defects that the earlier hardening changes had introduced, all fixed and tested. A second re-review after the sixth pass fixed three more and triaged the static-analysis output.</p>
       <ul>
         <li>A scanner would report P-1 and P-2 as findings: the phrase list is a tripwire by design, and the signing key is co-located with the journal until WORM storage is used.</li>
         <li>It would report the rest as notes: performance and scope limits (P-4, P-6, P-7), one control proven by compilation only (Knox-path revocation, no Knox runtime here), and items that need a cluster, a CI service or the real engines this host does not have.</li>

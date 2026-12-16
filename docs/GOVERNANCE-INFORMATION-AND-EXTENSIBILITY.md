@@ -74,7 +74,8 @@ blocked. Approval and receipt nonce operations may already have succeeded and re
 those operations and the journal append are not one transaction.
 
 **Mandatory intent fails closed; observers do not become controls.** `AuditSink.append` must succeed for
-`ALLOW_INTENT` before credentials or backend execution. A denial or terminal result has already been
+`ALLOW_INTENT` before credentials or backend execution (the one exception, off unless configured, is
+the READ that `resources[].lookup` runs before policy; see Seam 5). A denial or terminal result has already been
 determined, so failure to append that best-effort record is logged without changing the response.
 
 **Tampering is detectable offline, with no server.** Each record chains to the previous one's hash:
@@ -131,11 +132,16 @@ GET  /aegis/v1/approvals                  pending requests            (approvers
 GET  /aegis/v1/approvals/{id}             one request
 POST /aegis/v1/approvals/{id}/approve     a decision                  (approvers, not the requester)
 POST /aegis/v1/approvals/{id}/deny
+GET  /aegis/v1/approvals/source/{source}  one source's pending requests (that source's approvers)
 GET  /aegis/v1/catalog                    every tool, with integrity status and digest (approvers)
 POST /aegis/v1/catalog/{tool}/accept      adopt a quarantined definition (approvers)
 GET  /aegis/v1/prompts                    the same for prompts
 POST /aegis/v1/prompts/{prompt}/accept
+GET  /aegis/v1/audit/verify               verified true or false      (audit-verifier group)
 ```
+
+The grant and revoke routes, which exist only where `approval.grants` is configured, are in
+[APPROVALS-API.md](APPROVALS-API.md).
 
 `GET /catalog` is the one to notice. It answers "what can agents currently reach here, and has any of it
 changed since it was approved?" A tool whose definition changed is quarantined rather than adopted, and
@@ -257,7 +263,9 @@ result appends are best effort after the response outcome is determined.
 ### Seam 5: credentials
 
 `CredentialProvider` resolves the backend credential **per target, after all pre-execution controls and
-durable `ALLOW_INTENT` succeed**. `CallerIdentity` has no credential field. A static provider returns the
+durable `ALLOW_INTENT` succeed**. The one exception, off unless configured, is the READ that
+`resources[].lookup` runs with the source credential before policy (see
+[SECURITY.md](SECURITY.md#what-aegis-does-not-promise)). `CallerIdentity` has no credential field. A static provider returns the
 gateway service credential. With own-host `credentials.type: token-exchange`, the verified inbound JWT
 travels only to the configured, egress-checked token endpoint to obtain a backend-audience token; the
 inbound token itself never travels to the protected backend, audit journal, hook payload, or policy input.
@@ -281,7 +289,7 @@ grant, or otherwise alter the enforcement result.
 
 **An adapter cannot contribute policy.** Adapters provide tool definitions, resources, egress hosts and
 backend calls. The moment an adapter could relax a control, every adapter becomes security-critical and
-the current 25-configuration inventory could not be reviewed as capability-only data.
+the current 28-configuration inventory could not be reviewed as capability-only data.
 
 ## Part 4: worked example, end to end
 
@@ -315,7 +323,7 @@ system, where it belongs, and the gateway is the place it gets applied.
 - [DENY-CODES.md](DENY-CODES.md): the ten steps and the code registry
 - [PLUG-AND-PLAY.md](PLUG-AND-PLAY.md): the extension points as an operator sees them
 - [CONFIGURATION.md](CONFIGURATION.md): `hooks`, `policy`, `audit`, `tracing`, `metrics`
-- [GOVERNANCE-MAPPING.md](GOVERNANCE-MAPPING.md): the controls against OWASP Agentic and the MCP
-  specification
+- [GOVERNANCE-MAPPING.md](GOVERNANCE-MAPPING.md): the controls against regulatory frameworks and the
+  OWASP LLM and Agentic lists
 - [ARCHITECTURE.md](ARCHITECTURE.md): the module boundaries that keep the engine host-neutral
 - [ROADMAP.md](ROADMAP.md): the seams that exist with no second implementation yet

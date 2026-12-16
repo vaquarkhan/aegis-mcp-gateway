@@ -31,6 +31,7 @@ layout: null
     <a class="site-brand" href="index.html">Aegis Gateway 2.0</a>
     <ul>
       <li><a href="#start">Start</a></li>
+      <li><a href="#flows">Flows</a></li>
       <li><a href="#guides">Guides</a></li>
       <li><a href="#evidence">Evidence</a></li>
       <li class="nav-divider"><a href="guide/handbook.html">Handbook</a></li>
@@ -66,7 +67,7 @@ layout: null
         <article class="card"><h4><a href="guide/deploy.html">Deploy on AWS and your AI IDE</a></h4><p>Run the gateway image on EKS, ECS or EC2, then connect Kiro, Cursor, VS Code or Claude Desktop as a governed MCP server.</p></article>
         <article class="card"><h4><a href="KNOX-EXTENSION.html">Apache Knox host integration</a></h4><p>Connect Aegis semantic governance to an existing Knox topology for perimeter, identity, and route admission.</p></article>
         <article class="card"><h4><a href="guide/tutorials.html">All tutorials</a></h4><p>Deep-dive walkthroughs and one IDE-ready tutorial per verified Apache project, each from a retained real run.</p></article>
-        <article class="card"><h4><a href="tutorials/platform-mcp/">Tutorial: Platform MCP series</a></h4><p>One gateway over Kafka, Flink, Iceberg, and Spark — laptop proof, governance walkthrough, and AWS replay. <a href="guide/tutorials.html">Tutorials hub</a>.</p></article>
+        <article class="card"><h4><a href="tutorials/platform-mcp/">Tutorial: Platform MCP series</a></h4><p>One gateway over Kafka, Flink, Iceberg, and Spark: laptop proof, governance walkthrough, and AWS replay. <a href="guide/tutorials.html">Tutorials hub</a>.</p></article>
         <article class="card"><h4><a href="TUTORIAL-SPARK-ICEBERG.html">Tutorial: Spark and Iceberg from your IDE</a></h4><p>A tiny Iceberg dataset, Spark Connect, and your IDE's agent governed by Aegis, with and without Knox. <a href="TUTORIALS.html">All tutorials</a>.</p></article>
       </div>
     </section>
@@ -75,9 +76,9 @@ layout: null
       <div class="grid">
         <article class="card"><h4><a href="guide/security.html">Security and threat model</a></h4><p>Trust zones, STRIDE abuse cases TM01 to TM10, OWASP MCP Top 10 handling, S1 to S31 promises, and dated control-suite records with their attestation status.</p></article>
         <article class="card"><h4><a href="guide/threat-modeling.html">Threat modeling and honest coverage</a></h4><p>The complete control plane, the controls enforced today, and a direct list of the open findings, the components Aegis does not own, and the checks that need a cluster or runtime.</p></article>
-        <article class="card"><h4><a href="guide/mcp-cve-containment.html">MCP CVE containment demo</a></h4><p>Three real MCP server CVE classes exploited directly, then denied or contained through Aegis, with before-and-after evidence from a real run.</p></article>
+        <article class="card"><h4><a href="guide/mcp-cve-containment.html">MCP CVE containment demo</a></h4><p>Local reproductions of three MCP server CVE classes exploited directly, then denied or contained through Aegis, with before-and-after evidence from a real run.</p></article>
         <article class="card"><h4><a href="SECURITY.html">Security properties</a></h4><p>Full S1 to S31 table, documented limits, the <a href="THREAT-MODEL.html">threat model</a>, and <a href="evidence/SECURITY-VALIDATION.html">security validation</a>.</p></article>
-        <article class="card"><h4><a href="APPROVALS-API.html">Approvals API</a></h4><p>The routes an approval screen calls: one source's queue, and the message to show for each answer.</p></article>
+        <article class="card"><h4><a href="APPROVALS-API.html">Approvals API</a></h4><p>The routes an approval screen calls: one source's queue, quorum votes, time-boxed grants, and the message to show for each answer.</p></article>
       </div>
     </section>
     <section class="task-group" aria-labelledby="group-responsible-ai">
@@ -97,6 +98,15 @@ layout: null
         <article class="card"><h4><a href="guide/developer.html">Developer guide</a></h4><p>Build, configure, connect an IDE, operate approvals and audit, and write sources, hooks, state and secret providers while preserving the engine’s fixed governance boundary.</p></article>
       </div>
     </section>
+
+    <h2 id="flows">Three request flows, one governance decision</h2>
+    <p>A call reaches Aegis through its own host, through an Apache Knox topology, or through a model gateway placed in front of the own host, for example a LiteLLM proxy like the one the LLMAO project runs (LLMAO does not run Aegis). The first two are hosts. The third is a caller: the model gateway keeps models, keys and budgets, and Aegis decides the action. Every flow ends in the same engine. Aegis is not an Apache project. Nothing on this page is a statement by, or an endorsement from, the Apache Software Foundation, Apache Knox, the LLMAO project or LiteLLM.</p>
+    <img class="hero-image" src="assets/aegis-three-flows.svg" alt="Three request flows into Aegis: an MCP client to the own host, an MCP client through Apache Knox, and an agent through a model gateway to the own host. All three end in the same governance engine.">
+    <div class="grid">
+      <article class="card"><h3><a href="ADOPTION-GUIDE.html#step-5a-run-the-gateway-on-its-own-server-aegiss-own-security">Flow 1: own host</a></h3><p>Aegis authenticates the caller with a JWT, a hashed static token or a SPIFFE identity, then governs the call.</p></article>
+      <article class="card"><h3><a href="KNOX-EXTENSION.html">Flow 2: Apache Knox</a></h3><p>An existing Knox topology authenticates and admits the route. Aegis receives the Knox subject and governs the call.</p></article>
+      <article class="card"><h3><a href="RESPONSIBLE-AI-INTEGRATION.html">Flow 3: model gateway</a></h3><p>The model gateway forwards an agent's tool calls with the caller's identity and its request id. Shown end to end in <a href="responsible-ai/responcible-ai-with-aegis.html">one agent, two runs</a>.</p></article>
+    </div>
 
     <section class="evidence" id="guides">
       <h2>Learn from working integrations</h2>
@@ -119,10 +129,10 @@ layout: null
       <tbody>
         <tr><td>Core governance</td><td>Default build on 2026-10-03: 364 tests in a 20-project reactor, 0 failures, 0 errors, 0 skipped, and a clean Apache RAT check.</td><td><a href="VALIDATION.html">Validation report</a></td></tr>
         <tr><td>Adapter catalog</td><td>28 deployable adapter configurations and 133 tools, parsed and governed in the default build.</td><td><a href="https://github.com/vaquarkhan/aegis-mcp-gateway/tree/{{ site.github.source.branch }}/examples/adopters">Repository adopter catalog</a></td></tr>
-        <tr><td>Real-engine runs</td><td>Twenty-eight profiles have own-host and Knox runs, each with an IDE-ready tutorial. Four more ship as configuration for the next product-stack run: Atlas, Cassandra, Impala, and Paimon.</td><td><a href="evidence/ADOPTER-REAL-ENGINE-STATUS.html">Adopter status</a></td></tr>
+        <tr><td>Real-engine runs</td><td>Twenty-eight profiles have own-host and Knox runs, each with an IDE-ready tutorial. Five more ship as configuration for the next product-stack run: Atlas, AsterixDB, Cassandra, Impala, and Paimon. The issue-triage workload profile is contract-tested only.</td><td><a href="evidence/ADOPTER-REAL-ENGINE-STATUS.html">Adopter status</a></td></tr>
         <tr><td>Security and threat model</td><td>Threat model (STRIDE, TM01 to TM10), security properties S1 to S31, and a focused control suite of 227 tests with 0 failures.</td><td><a href="guide/security.html">Security guide</a></td></tr>
-        <tr><td>Security hardening and build gates (2.0)</td><td>Hardened build on 2026-11-07: 408 tests across the eight core modules, 0 failures, with SpotBugs and the FindSecBugs plugin, JaCoCo coverage, and the Apache RAT license check all green. CodeQL and an OSV dependency scan are added as CI workflows.</td><td><a href="guide/threat-modeling.html">Threat modeling</a></td></tr>
-        <tr><td>MCP CVE containment</td><td>Three real MCP server CVE classes (filesystem path traversal, command injection, arbitrary file access) exploited directly, then denied or contained through Aegis, with before-and-after evidence from a real run.</td><td><a href="guide/mcp-cve-containment.html">CVE containment</a></td></tr>
+        <tr><td>Security hardening and build gates (2.0)</td><td>Hardened build on 2026-11-07: 408 tests across eight modules of the reactor (a subset that did not include aegis-state-derby or aegis-source-jdbc), 0 failures, with SpotBugs and the FindSecBugs plugin, JaCoCo coverage, and the Apache RAT license check all green. CodeQL and an OSV dependency scan are added as CI workflows.</td><td><a href="guide/threat-modeling.html">Threat modeling</a> and the <a href="https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/threat-model/README.md">build record</a></td></tr>
+        <tr><td>MCP CVE containment</td><td>Local reproductions of three MCP server CVE classes (filesystem path traversal, command injection, arbitrary file access) exploited directly, then denied or contained through Aegis, with before-and-after evidence from a real run.</td><td><a href="guide/mcp-cve-containment.html">CVE containment</a></td></tr>
         <tr><td>Added 2026-10-03</td><td>Per-caller backend credentials by RFC 8693 token exchange (Keycloak 26.8.0), A2A agents as governed tools (a2a-sdk 1.2.1 through both front doors), an OpenAPI-to-draft command, three reference hook services, and a container image and Helm chart.</td><td><a href="VALIDATION.html#runs-added-on-2026-10-03">Runs added on 2026-10-03</a></td></tr>
         <tr><td>Added 2026-12-11</td><td>Approval that a stock agent can complete (promote on retry, preview on hold), approver notification, approver quorum, time-boxed grants, resource lookups, claims to groups, a second token issuer, a request id from the calling system, and an evidence bundle per request id. A retained run on one machine against a local Apache Flink 1.20.1 MiniCluster, with test names as requester and approvers, shows one agent without and with Aegis: the 33-record journal verifies, and the bundle for the approved stop holds 17 records. It was not run behind Knox, with LLMAO's portal or with a real ASF-issued token.</td><td><a href="responsible-ai/responcible-ai-with-aegis.html">Responsible AI with Aegis</a></td></tr>
         <tr><td>Knox extension</td><td>Knox 3.0.0 API-level tests, and a 2026-10-05 run of the current bundle inside a stock Knox 3.0.0 gateway against real ZooKeeper. Knox 3.1 needs a Jakarta build. An operator must validate their Knox topology and plugin set.</td><td><a href="KNOX-EXTENSION.html">Knox extension guide</a></td></tr>

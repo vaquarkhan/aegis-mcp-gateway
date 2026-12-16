@@ -16,7 +16,7 @@
 # Scope changes from 0.1 to 2.0
 
 This document records how the scope of Aegis 2.0 differs from 0.1: what was removed deliberately and
-why, what remains deferred, how 2.0 behaves differently, and the known limitations operators should
+why, what remains deferred, how 2.0 behaves differently, and the documented boundaries operators should
 account for. The commitments were taken from the 0.1 design documents (in Git history) and compared with
 the 2.0 code. Fixed issues are recorded in [DEFECT-LOG.md](DEFECT-LOG.md), and the complete per-tool
 comparison of all 33 engines and 156 0.1 tools is in [COVERAGE-0.1-VS-2.0.md](COVERAGE-0.1-VS-2.0.md).
@@ -125,8 +125,9 @@ are not claimed by any document:
   does not use the SPIRE Workload API or JWT-SVIDs.
 - Cedar as a policy engine. 2.0 ships the built-in rule policy and OPA over HTTP.
 - RFC 8693 token exchange inside Knox. On the own host, `credentials.type: token-exchange` exchanges the
-  verified caller JWT for a per-caller backend token (verified against Keycloak 26.8.0,
-  [evidence](evidence/TOKEN-EXCHANGE-KEYCLOAK.md)); inside Knox no verified inbound token reaches Aegis,
+  verified caller JWT for a per-caller backend token (a recorded own-host run against Keycloak 26.8.0,
+  which predates the current stricter token parsing and retained no immutable raw output; claims
+  matrix S21, [evidence](evidence/TOKEN-EXCHANGE-KEYCLOAK.md)); inside Knox no verified inbound token reaches Aegis,
   so such a source refuses every call there.
 - Shared catalog pins and circuit breakers across replicas. `aegis-state-postgres` shares approval and
   receipt nonces, approval requests and rate windows across gateway processes. It is integration-tested
@@ -145,21 +146,21 @@ are not claimed by any document:
 | Property | 0.1 | 2.0 |
 | --- | --- | --- |
 | Resources, prompts, completion | The design did not state whether `resources/read` traversed the chain (`ResourceDef.redact` was a boolean) | `ContentGovernor` runs the same numbered chain for `resources/read`, `prompts/get` and `completion/complete`, with the same deny codes, and rebuilds results from spec fields only. Prompts are pinned like tools |
-| Caller credentials | The caller's outbound `Authorization` header travelled on the identity object; the 0.1 proposal records pass-through as 0.1's behaviour | `CallerIdentity` has no credential field. After pre-execution controls and durable `ALLOW_INTENT`, a source resolves either a static service credential or an exchanged backend-audience token; the inbound token is never sent to the backend |
-| Approval separation of duties | Compared `CallerIdentity.subject` only | Compares actor, effective subject and the whole actor chain after NFKC normalisation and case folding, refuses to let a delegated caller approve or accept a quarantined definition, shows the approver redacted arguments and the dry-run preview, and journals every decision before it takes effect (`SeparationOfDutiesTest`) |
+| Caller credentials | The caller's outbound `Authorization` header travelled on the identity object; the 0.1 proposal records pass-through as 0.1's behaviour | `CallerIdentity` has no credential field. After pre-execution controls and durable `ALLOW_INTENT`, a source resolves either a static service credential or an exchanged backend-audience token; the inbound token is never sent to the backend. The one exception, off unless configured, is the READ that `resources[].lookup` runs with the source credential before policy (see [SECURITY.md](SECURITY.md#what-aegis-does-not-promise)) |
+| Approval separation of duties | Compared `CallerIdentity.subject` only | Compares actor, effective subject and the whole actor chain after NFKC normalisation and case folding, refuses to let a delegated caller approve or accept a quarantined definition, shows the approver redacted arguments and the dry-run preview, and journals every decision before it takes effect (`SeparationOfDutiesTest`). Names are compared as issued, so with a second issuer (`host.identity.secondary.jwt`, off unless configured) a person must have the same name on both |
 | Token binding | `Approval.mint` signed tool, scope (default `*`), expiry and nonce, without caller or arguments | Approval token and dry-run receipt bound to the caller, gateway name, tool, class, source, typed resources, argument digest and the pinned definition digest, so neither survives a definition change or moves to another gateway |
 | OAuth scopes | Not enforced | Optional per-route required scopes with a 403 `insufficient_scope` step-up challenge (`ScopeEnforcementTest`), plus optional per-tool `actionScopes` checked at step 2 (`SCOPE_DENIED`, `GovernanceEngineTest`) |
 | Egress | Allow list plus metadata and link-local deny | Every DNS answer checked, not only the first; IPv4-mapped, NAT64, 6to4 and Teredo IPv6 classified by the embedded IPv4; URLs found at any nesting depth in arguments; user-info in a URL refused |
 | Chain order | Pluggable interceptors with `priority()` over a hard-coded chain | One fixed chain. Extensions get one slot, and a hook cannot introduce a new deny code |
 | Catalog integrity | Tool digests, trust-on-first-use | Tool **and** prompt digests, with a quarantine state, an operator accept path, and a class that can only rise; optionally a signed `serverCatalog` that fixes which sources may start and which tools each may bind, plus a separately signed break-glass order that can only reduce capability by quarantining or revoking named sources |
-| Commit semantics | Approval nonce single-use | Approval and receipt nonce operations are individually atomic, but their consumption and `ALLOW_INTENT` append form a nontransactional, at-most-once sequence. An intent-journal failure denies before credentials or execution but can leave already consumed controls requiring replacement |
+| Commit semantics | Approval nonce single-use | Approval and receipt nonce operations are individually atomic, but their consumption and `ALLOW_INTENT` append form a nontransactional, at-most-once sequence. An intent-journal failure denies before credentials or execution but can leave already consumed controls requiring replacement. Where an approver has answered with a time-boxed grant (`approval.grants`, off unless configured), the grant is used up to its configured number of uses instead of a single-use approval |
 | 2026-07-28 round trips | Not addressed | Multi round-trip requests governed as first-class: the client's answers are screened and the retry is governed again |
 | Extension controls | Before/after hooks on tool calls | Hooks over all four governed operations, with `ENFORCE`/`AUDIT`/`OFF` modes, conditions, and an out-of-process `remote` type needing no Java |
 | Adapter surface | 33 Maven modules of Java adapters that built URLs by string concatenation | **28 deployable adapter configurations and 133 tools**. HTTP adapters validate schema/path/resource rules; Hive and Calcite use the JDBC converter; ZooKeeper uses its client-protocol converter. The inventory is enforced by `AdapterConfigsTest` and `DocumentationClaimsTest`. |
 
 ---
 
-## 6. Known limitations
+## 6. Documented boundaries
 
 - The `sql-readonly` hook is a keyword and shape guard, not a SQL parser. Classify a SQL tool `MUTATE`, or
   give its source a read-only database credential, where certainty is required (section 1).

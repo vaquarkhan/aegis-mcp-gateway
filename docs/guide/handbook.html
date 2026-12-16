@@ -21,13 +21,13 @@ layout: null
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="A task-focused handbook for deploying and operating Aegis Gateway 2.0.">
+  <meta name="description" content="A task-focused handbook for deploying and operating Aegis Gateway.">
   <title>Aegis Gateway handbook</title>
   <link rel="stylesheet" href="handbook.css">
 </head>
 <body>
   <aside class="sidebar" aria-label="Handbook navigation">
-    <a class="brand" href="../index.html">Aegis <span>Gateway 2.0</span></a>
+    <a class="brand" href="../index.html">Aegis <span>Gateway</span></a>
     <nav>
       <a href="#start">Start here</a>
       <a href="hello-world.html">Hello World</a>
@@ -38,6 +38,7 @@ layout: null
       <a href="#security">Threat model</a>
       <a href="#own-host">Own-host deployment</a>
       <a href="#knox">Optional Knox integration</a>
+      <a href="#model-gateway">Behind a model gateway</a>
       <a href="#evidence">Evidence and examples</a>
       <a href="#operate">Operate safely</a>
       <a href="#references">Reference map</a>
@@ -77,6 +78,7 @@ layout: null
         <article><h3>Adopt a typed source</h3><p>Use JDBC, ZooKeeper, Kafka Admin, Spark Connect, A2A, or a custom Java plugin.</p><a href="../PLUG-AND-PLAY.html">Explore typed integrations</a></article>
         <article><h3>Start from an OpenAPI document</h3><p>Generate a draft with <code>--openapi-draft</code>: every tool <code>DESTRUCTIVE</code> and a deny-all policy until a person reviews it.</p><a href="../CONFIGURATION.html#a-draft-from-an-openapi-document">Read the draft command</a></article>
         <article><h3>Offer an A2A agent as a tool</h3><p>One A2A 1.0 agent becomes one governed tool; Aegis is an A2A client, not an A2A server.</p><a href="https://github.com/vaquarkhan/aegis-mcp-gateway/tree/{{ site.github.source.branch }}/adopters/configurations/a2a">Open the A2A profile</a></article>
+        <article><h3>Run beside a model gateway</h3><p>Keep the model gateway for models and add Aegis for actions: one request id across both logs, approvals a stock agent can complete.</p><a href="../RESPONSIBLE-AI-INTEGRATION.html">Read the integration guide</a></article>
         <article><h3>See one agent without and with Aegis</h3><p>The same sentence on a local Apache Flink 1.20.1 MiniCluster, run twice, with the evidence for every step.</p><a href="../responsible-ai/responcible-ai-with-aegis.html">Open the story</a></article>
         <article><h3>Start with an Apache engine</h3><p>Choose a retained two-front-door example, or a clearly labelled contract-only profile.</p><a href="https://github.com/vaquarkhan/aegis-mcp-gateway/tree/{{ site.github.source.branch }}/examples/adopters">Open the adopter catalog</a></article>
       </div>
@@ -87,6 +89,8 @@ layout: null
       <h2>Aegis owns one MCP decision path; hosts are deployment choices.</h2>
       <p>Aegis owns the MCP action decision in every deployment. Its own host establishes identity with Aegis configuration. An optional Knox integration supplies external identity and route admission from an existing topology. The Aegis engine then evaluates exposure, input and resource scope, policy, egress, rate/budget, breaker, screening, approval, receipt, audit intent, and execution in a fixed order.</p>
       <img class="explainer-image" src="../assets/aegis-mcp-first-host-boundaries.svg" alt="Aegis is the MCP-first governance core, with its own host and optional Knox adapter as deployment choices.">
+      <p>A call reaches that decision path in one of three ways: an MCP client to the own host, an MCP client through an Apache Knox topology, or an agent through a model gateway placed in front of the own host. The first two are hosts; the third is a caller.</p>
+      <img class="explainer-image" src="../assets/aegis-three-flows.svg" alt="Three request flows into Aegis: own host, Apache Knox, and a model gateway in front of the own host, all ending in the same governance engine.">
       <img src="../assets/aegis-architecture.svg" alt="Aegis own-host and Apache Knox integration choices reach one shared governance core before configured backend sources.">
       <div class="steps">
         <div><strong>READ</strong><span>Standard governance controls.</span></div>
@@ -133,25 +137,35 @@ layout: null
       <p><a href="../KNOX-EXTENSION.html#install">Follow the exact Knox installation steps</a>. Add only the state and plugin jars required by your configuration.</p>
     </section>
 
+    <section id="model-gateway">
+      <p class="eyebrow">FLOW THREE: A CALLER IN FRONT OF THE OWN HOST</p>
+      <h2>Optional: put Aegis behind a model gateway.</h2>
+      <p>Use this flow when agents already reach their models through a model gateway, for example a LiteLLM proxy like the one the LLMAO project runs. The model gateway keeps keys, budgets, model access and the prompt log. Aegis runs as its own host, is registered in the model gateway as one MCP server, and decides each tool call.</p>
+      <ol><li>Start the own host.</li><li>Register Aegis in the model gateway as one MCP server over Streamable HTTP.</li><li>Tell Aegis who each call is for: a token the model gateway signs for every request (<code>host.identity.jwt.claimGroups</code>), or a user stated by a trusted client (<code>host.identity.assertion</code>). A signed token is verified; an asserted user is believed.</li><li>Set <code>server.correlationHeader</code> so one request id joins the prompt log and the Aegis journal.</li><li>Turn on <code>approval.promoteOnRetry</code> and <code>vrp.previewOnHold</code> so a stock agent completes a held call by repeating it.</li></ol>
+      <div class="two-column"><div><h3>The model gateway decides</h3><p>Which key may use which model, within which budget, and what goes into the prompt log.</p></div><div><h3>Aegis decides</h3><p>Which tool call may run, on which resource, for which person, who else must approve, and what is journaled.</p></div></div>
+      <p><a href="../RESPONSIBLE-AI-INTEGRATION.html">Read the integration guide</a> for the configuration of each step, or <a href="../responsible-ai/responcible-ai-with-aegis.html">follow one agent without and with Aegis</a>. The run was made once, on one machine, with LiteLLM 1.105.0 and LLMAO's hooks and a local Apache Flink 1.20.1 MiniCluster. The requester and the approvers are test names played by a script. It was not run behind Knox, with LLMAO's portal or with a real ASF-issued token.</p>
+      <p>Aegis is not an Apache project. Nothing on this page is a statement by, or an endorsement from, the Apache Software Foundation, Apache Knox, the LLMAO project or LiteLLM.</p>
+    </section>
+
     <section id="evidence" class="band">
       <p class="eyebrow">EVIDENCE BEFORE CLAIMS</p>
       <h2>Prove the exact path you plan to operate.</h2>
       <p>The default build establishes deterministic governance, configuration, documentation-contract, and embedded-real converter evidence. A retained run against the named target version establishes target verification for an adopter profile.</p>
-      <div class="two-column"><div><h3>Verified examples</h3><p>Twenty-eight profiles have retained own-host and Knox results, configuration, topology, engine files, and audit journals, each with an IDE-ready tutorial.</p><a href="https://github.com/vaquarkhan/aegis-mcp-gateway/tree/{{ site.github.source.branch }}/examples/adopters">Browse verified examples</a></div><div><h3>Contract-only profiles</h3><p>Four profiles load and are governance-tested. Atlas, Cassandra, Impala, and Paimon are on the <a href="../ROADMAP.html#future-roadmap-remaining-target-verification">future roadmap</a> until a real product answers them.</p><a href="../VALIDATION.html">Read validation boundaries</a></div></div>
+      <div class="two-column"><div><h3>Verified examples</h3><p>Twenty-eight profiles have retained own-host and Knox results, configuration, topology, engine files, and audit journals, each with an IDE-ready tutorial.</p><a href="https://github.com/vaquarkhan/aegis-mcp-gateway/tree/{{ site.github.source.branch }}/examples/adopters">Browse verified examples</a></div><div><h3>Contract-only profiles</h3><p>Five profiles load and are governance-tested. Atlas, AsterixDB, Cassandra, Impala, and Paimon are on the <a href="../ROADMAP.html#future-roadmap-remaining-target-verification">future roadmap</a> until a real product answers them. The issue-triage workload profile is contract-tested only.</p><a href="../VALIDATION.html">Read validation boundaries</a></div></div>
       <p>New to Aegis? The <a href="../TUTORIAL-SPARK-ICEBERG.html">Spark and Iceberg tutorial</a> takes you from a tiny dataset to a governed change from your IDE, with and without Knox. Then pick the real walkthrough closest to your deployment from the <a href="../TUTORIALS.html">tutorial index</a>: <a href="../TUTORIAL-KAFKA-AND-KAFKA-CONNECT.html">Kafka</a>, <a href="../TUTORIAL-SPARK-AND-SPARK-CONNECT.html">Spark</a>, <a href="../TUTORIAL-ICEBERG.html">Iceberg</a>, or <a href="../TUTORIAL-FLINK.html">Flink</a>. Docker Keep tutorials now also cover Airflow, CouchDB, Doris, Druid, Hadoop, HBase, NiFi, Pinot, Storm, and Superset.</p>
     </section>
 
     <section id="operate">
       <p class="eyebrow">OPERATIONAL CHECKLIST</p>
       <h2>Operate safely from day one.</h2>
-      <ul><li>Keep backend credentials least-privileged and outside configuration files; where the backend should see each user, use RFC 8693 token exchange (<code>credentials.type: token-exchange</code>).</li><li>Start custom controls from the reference PII, secrets and change-window hook services in <code>adopters/hooks</code>.</li><li>Allow only known backend egress destinations and enforce network policy below Aegis.</li><li>Separate approvers from requesters; delegated callers cannot approve.</li><li>Ask for more than one approver on calls that cannot be undone (<code>approval.quorum</code>), and keep standing approval bounded with time-boxed grants (<code>approval.grants</code>).</li><li>Protect audit journals and durable state as operational records. Collect one request's records with <code>--evidence</code> after the journal verifies.</li><li>Validate the exact backend version and front door you will run.</li><li>Read documented limitations before treating a control as a complete defence.</li></ul>
+      <ul><li>Keep backend credentials least-privileged and outside configuration files; where the backend should see each user, use RFC 8693 token exchange (<code>credentials.type: token-exchange</code>).</li><li>Start custom controls from the reference PII, secrets and change-window hook services in <code>adopters/hooks</code>.</li><li>Allow only known backend egress destinations and enforce network policy below Aegis.</li><li>Separate approvers from requesters; delegated callers cannot approve.</li><li>Ask for more than one approver on calls that cannot be undone (<code>approval.quorum</code>), tell approvers when a request opens (<code>approval.notify</code>), and keep standing approval bounded with time-boxed grants (<code>approval.grants</code>).</li><li>Set <code>server.correlationHeader</code> so the calling system's request id is on every journal record, and collect one request's records with <code>--evidence</code>.</li><li>Protect audit journals and durable state as operational records.</li><li>Validate the exact backend version and front door you will run.</li><li>Read documented limitations before treating a control as a complete defence.</li></ul>
       <div class="actions"><a class="button primary" href="security.html">Open the security guide</a><a class="button" href="../SECURITY.html">S1 to S31 properties</a></div>
     </section>
 
     <section id="references">
       <p class="eyebrow">REFERENCE MAP</p>
       <h2>Continue by role.</h2>
-      <div class="reference-table"><a href="../ADOPTION-GUIDE.html"><strong>Application teams</strong><span>Adoption guide</span></a><a href="../CONFIGURATION.html"><strong>Operators</strong><span>Configuration reference</span></a><a href="security.html"><strong>Security reviewers</strong><span>Threat model and S1 to S31</span></a><a href="../responsible-ai/responcible-ai-with-aegis.html"><strong>Evaluators</strong><span>One agent, two runs</span></a><a href="developer.html"><strong>Developers and plugin authors</strong><span>Developer guide</span></a><a href="modules.html"><strong>Every module</strong><span>Module reference</span></a><a href="../ROADMAP.html"><strong>Project reviewers</strong><span>Roadmap and gaps</span></a><a href="../HANDBOOK.html"><strong>Full handbook</strong><span>Architecture, modules, YAML, and operations</span></a></div>
+      <div class="reference-table"><a href="../ADOPTION-GUIDE.html"><strong>Application teams</strong><span>Adoption guide</span></a><a href="../CONFIGURATION.html"><strong>Operators</strong><span>Configuration reference</span></a><a href="security.html"><strong>Security reviewers</strong><span>Threat model and S1 to S31</span></a><a href="../RESPONSIBLE-AI-INTEGRATION.html"><strong>Teams with a model gateway</strong><span>Integration guide</span></a><a href="../APPROVALS-API.html"><strong>Approvers and portal builders</strong><span>Approvals API</span></a><a href="../responsible-ai/responcible-ai-with-aegis.html"><strong>Evaluators</strong><span>One agent, two runs</span></a><a href="developer.html"><strong>Developers and plugin authors</strong><span>Developer guide</span></a><a href="modules.html"><strong>Every module</strong><span>Module reference</span></a><a href="../ROADMAP.html"><strong>Project reviewers</strong><span>Roadmap and gaps</span></a><a href="../HANDBOOK.html"><strong>Full handbook</strong><span>Architecture, modules, YAML, and operations</span></a></div>
     </section>
   </main>
 </body>

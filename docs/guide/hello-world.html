@@ -102,6 +102,11 @@ layout: null
           <p>Knox authenticates and admits the route. Aegis still decides each MCP action. Same YAML governance as own host.</p>
           <a href="../KNOX-EXTENSION.html">Knox extension guide</a>
         </article>
+        <article>
+          <h3>Optional: a model gateway already in front of your agents</h3>
+          <p>The model gateway keeps models, keys and budgets. Aegis runs as its own host, is registered there as one MCP server, and still decides each MCP action.</p>
+          <a href="../RESPONSIBLE-AI-INTEGRATION.html">Integration guide</a>
+        </article>
       </div>
       <p class="callout">Links ending in <code>.html</code> on this page target the rendered documentation site. In a source checkout, open the corresponding <code>.md</code> source when a rendered page has not been generated locally.</p>
     </section>
@@ -245,7 +250,7 @@ $env:APPROVER_TOKEN = [guid]::NewGuid().ToString('N')
         </div>
         <div>
           <h3>What you add once</h3>
-          <p>One Aegis configuration per governed surface; host identity (JWT or static tokens); approver groups; egress allow list; IDE MCP entry that targets Aegis.</p>
+          <p>One Aegis configuration per governed surface; host identity (JWT, static tokens or SPIFFE); approver groups; egress allow list; IDE MCP entry that targets Aegis.</p>
         </div>
       </div>
       <p>Container and cluster options: <a href="https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/Dockerfile">Dockerfile</a> and <a href="https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/charts/aegis/README.md">Helm chart</a>. Operator details: <a href="developer.html">developer guide</a> and <a href="../CONFIGURATION.html">configuration reference</a>.</p>
@@ -261,9 +266,9 @@ $env:APPROVER_TOKEN = [guid]::NewGuid().ToString('N')
           <tr><td>Its own MCP server</td><td><code>type: mcp</code></td><td><a href="../local-tutorials.html#existing-mcp-server">existing MCP server tutorial</a></td></tr>
           <tr><td>A documented REST / HTTP Admin API</td><td><code>type: http</code> declarative tools</td><td>Shipped adapter under <code>adopters/configurations/adapters/&lt;name&gt;/</code></td></tr>
           <tr><td>SQL over JDBC (Hive, Calcite/Avatica, …)</td><td><code>type: jdbc</code></td><td>Hive / Calcite profiles + JDBC converter</td></tr>
-          <tr><td>ZooKeeper data tree / AdminServer</td><td>ZooKeeper converter + HTTP Admin commands</td><td><a href="../local-tutorials.html#zookeeper">ZooKeeper tutorial</a></td></tr>
-          <tr><td>Spark Connect</td><td>typed Spark Connect plugin</td><td><a href="../local-tutorials.html#spark-connect">Spark Connect tutorial</a></td></tr>
-          <tr><td>Kafka Admin / Connect REST</td><td><code>kafka-admin</code> + HTTP Connect tools</td><td><a href="../local-tutorials.html#kafka">Kafka tutorial</a></td></tr>
+          <tr><td>ZooKeeper data tree / AdminServer</td><td>ZooKeeper converter + HTTP Admin commands</td><td><a href="../tutorials/zookeeper.html">ZooKeeper tutorial</a></td></tr>
+          <tr><td>Spark Connect</td><td>typed Spark Connect plugin</td><td><a href="../tutorials/spark-connect.html">Spark Connect tutorial</a></td></tr>
+          <tr><td>Kafka Admin / Connect REST</td><td><code>kafka-admin</code> + HTTP Connect tools</td><td><a href="../tutorials/kafka.html">Kafka tutorial</a></td></tr>
         </tbody>
       </table></div>
 
@@ -276,7 +281,7 @@ $env:APPROVER_TOKEN = [guid]::NewGuid().ToString('N')
         <li>Wire groups: readers, operators, approvers. Separate people who request from people who approve.</li>
         <li>Run the matching tutorial Keep (or contract test) before you call the path “verified” for a release.</li>
       </ol>
-      <p class="callout">Twenty-eight profiles already have retained own-host and Knox Keep runs with IDE tutorials. Four more (Atlas, Cassandra, Impala, Paimon) are contract-supported until a full product stack Keep lands. What each still needs is on the <a href="../ROADMAP.html#future-roadmap-remaining-target-verification">future roadmap</a>.</p>
+      <p class="callout">Twenty-eight profiles already have retained own-host and Knox Keep runs with IDE tutorials. Five more (Atlas, AsterixDB, Cassandra, Impala, Paimon) are contract-supported until a full product stack Keep lands. The issue-triage workload profile is contract-tested only. What each still needs is on the <a href="../ROADMAP.html#future-roadmap-remaining-target-verification">future roadmap</a>.</p>
       <p>Deep adoption narrative (MCP vs HTTP vs typed source): <a href="../ADOPTION-GUIDE.html">Adoption guide</a>. Security reviewers: <a href="security.html">security and threat-model guide</a>.</p>
     </section>
 

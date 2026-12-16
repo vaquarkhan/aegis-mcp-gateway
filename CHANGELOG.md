@@ -122,7 +122,9 @@
   OAP image with H2 storage, governs the three GraphQL reads through the own host and Knox, and
   asserts structured GraphQL data lists and the retained audit chains; the OAP has no reporting
   agents, so the run proves schema and variable compatibility, not non-empty telemetry mapping.
-  The keep gate refuses to keep a run whose audit journals fail `--verify-audit`.
+  The keep gate refuses to keep a run whose audit journals fail `--verify-audit`. The catalog
+  wording is now 29 retained runs: 28 adopter profiles plus the Spark and Iceberg tutorial scenario.
+  The 28 in the older entries below is the count before this run.
 - Hello World reports ready only after both the gateway and the inventory service answer, and the Bash
   launcher no longer needs `seq`. Generated Knox tutorials stop the demo LDAP process their shell started,
   and Kiro setup explains how to Base64-encode the local Knox demo credentials.
