@@ -24,7 +24,9 @@ request id it carries.
 
 A result belongs to one LiteLLM version. The script reads the installed version and refuses to
 report a pass for any version other than the pinned one unless --allow-other-version is given, in
-which case the summary says the run is not the pinned one.
+which case the summary says the run is not the pinned one. compat_matrix.py in this folder runs
+this test for a list of versions, each in its own environment; COMPATIBILITY.md records the
+versions that were run and what they gave.
 
 Usage (standard library only; run it with any Python 3.10 or newer):
 
@@ -71,7 +73,7 @@ ENV = {
 }
 
 # LiteLLM lists upstream tools as <server name><separator><tool>. With the default settings of
-# LiteLLM 1.105.0 that is "aegis-<tool>". The prefix is LiteLLM's to choose
+# every version in COMPATIBILITY.md that is "aegis-<tool>". The prefix is LiteLLM's to choose
 # (MCP_TOOL_PREFIX_SEPARATOR, LITELLM_USE_SHORT_MCP_TOOL_PREFIX), so --tool-prefix can name another
 # one, or "auto" to take the prefix LiteLLM puts in front of the read tool in the first listing.
 SERVER_PREFIX = "aegis-"
@@ -461,7 +463,7 @@ def main():
         help='what LiteLLM puts in front of an Aegis tool name (default "%s"), or "auto" to take it from the'
         " first listing" % SERVER_PREFIX,
     )
-    parser.add_argument("--result-file", help="also write the result as JSON to this file")
+    parser.add_argument("--result-file", help="also write the result as JSON to this file (compat_matrix.py reads it)")
     args = parser.parse_args()
 
     checks = Checks()
@@ -501,6 +503,7 @@ def main():
             raise SetupError(
                 "this conformance test is bound to litellm %s; found %s. Install the pinned version, or pass"
                 " --allow-other-version to try another one (the result is then not the pinned result)."
+                " COMPATIBILITY.md lists the versions that were run; compat_matrix.py runs a list of them."
                 % (TESTED_LITELLM, version)
             )
         for port in (BACKEND_PORT, AEGIS_PORT, LITELLM_PORT):
@@ -575,6 +578,8 @@ def main():
             "Tool name prefix: --tool-prefix %s, LiteLLM listed the read tool with %r"
             % (args.tool_prefix, observed.get("tool_prefix"))
         )
+    if not pinned:
+        print("Versions recorded as passing are in COMPATIBILITY.md; compat_matrix.py runs this test for a list of versions.")
     print(
         "%d checks, %d failed, LiteLLM %s%s"
         % (len(checks.rows), len(failed), version, "" if pinned else " (NOT the pinned version)")
