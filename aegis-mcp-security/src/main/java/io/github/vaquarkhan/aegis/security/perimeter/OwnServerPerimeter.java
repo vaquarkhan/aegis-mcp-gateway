@@ -141,9 +141,20 @@ public final class OwnServerPerimeter {
    * Exact-origin CORS preflight. It never authenticates, buffers a body or loosens route admission.
    */
   public Preflight preflight(String origin, String requestedMethod, String requestedHeaders) {
+    return preflight(null, origin, requestedMethod, requestedHeaders);
+  }
+
+  /**
+   * As {@link #preflight(String, String, String)}, for a request to {@code route}. With {@code
+   * host.cors.routes} set, a preflight for a route that is not listed is rejected exactly as one
+   * from an origin that is not allowed. A null route is covered only by a policy that is not scoped
+   * to routes.
+   */
+  public Preflight preflight(
+      RouteGroup route, String origin, String requestedMethod, String requestedHeaders) {
     OwnServerSecuritySettings.CorsPolicy cors = settings.cors();
     if (!cors.enabled()
-        || !cors.allowsOrigin(origin)
+        || !cors.allowsOrigin(route, origin)
         || requestedMethod == null
         || !cors.allowedMethods().contains(requestedMethod.toUpperCase(Locale.ROOT))
         || !requestedHeadersAllowed(requestedHeaders, cors.allowedHeaders())) {
@@ -165,8 +176,16 @@ public final class OwnServerPerimeter {
    * Response CORS headers for an allowed browser origin, empty for non-browser or rejected origins.
    */
   public Map<String, String> responseCorsHeaders(String origin) {
+    return responseCorsHeaders(null, origin);
+  }
+
+  /**
+   * As {@link #responseCorsHeaders(String)}, for a response from {@code route}: empty as well when
+   * {@code host.cors.routes} is set and does not list the route.
+   */
+  public Map<String, String> responseCorsHeaders(RouteGroup route, String origin) {
     OwnServerSecuritySettings.CorsPolicy cors = settings.cors();
-    if (!cors.enabled() || !cors.allowsOrigin(origin)) {
+    if (!cors.enabled() || !cors.allowsOrigin(route, origin)) {
       return Map.of();
     }
     Map<String, String> headers = new LinkedHashMap<>();

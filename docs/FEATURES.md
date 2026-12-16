@@ -1000,6 +1000,27 @@ F48 to F55 were run end to end with a stock client in [responsible-ai/responcibl
   was read, and the grant route decides. Nobody but a caller who could decide the request is told
   the grant limits. `serverTime` is not on the answers of the decision routes.
 
+## F57. Cross-origin access for one route
+
+- **Issue:** `host.cors.allowedOrigins` applied to every route. Allowing the origin of an approver
+  console for the admin API allowed it on the MCP endpoint too, which a console never calls.
+- **Solution:** `host.cors.routes` lists the routes the CORS policy applies to, `mcp`, `admin` or
+  both. Without the key nothing changes. With `routes: [admin]`, a preflight or a request with an
+  `Origin` header for the MCP path is refused exactly as for an origin that is not allowed, before
+  authentication, and paths outside the listed routes send no CORS header. An unknown value, an
+  empty list, or the key without `allowedOrigins` stops startup with `config.host.cors.routes`.
+- **Design:** `OwnServerSecuritySettings.CorsPolicy.routes/appliesTo/allowsOrigin`,
+  `OwnServerPerimeter.preflight/responseCorsHeaders` (with the route), `AegisServer.route/routeOf`.
+- **Tests:** `OwnServerPerimeterTest.corsRoutesLimitTheAllowedOriginToTheListedRoutes`,
+  `OwnServerPerimeterTest.withoutCorsRoutesThePolicyCoversEveryRouteAsBefore`,
+  `OwnServerSecuritySettingsTest.corsRoutesAreAClosedSetAndABadValueStopsStartupWithTheKeyPath`,
+  `GatewayHostTest.corsRoutesKeepAConsoleOriginOffTheMcpRoute`.
+- **Limit:** the own host only. `server.allowedOrigins` stays one list for the MCP handler and the
+  admin API, and the console origin must be in it. Without `host.cors`, and behind Knox, the MCP
+  handler therefore still accepts that origin, without any CORS header from the gateway. One list
+  of origins serves all listed routes; there is no list per route. See
+  [CONFIGURATION.md](CONFIGURATION.md#cross-origin-access-for-the-admin-api-only).
+
 ## Deviations from 0.1 conventions (for maintainer review)
 
 1. **AGENTS.md rule:** every MUTATE and DESTRUCTIVE tool must list `approvalToken` in `required[]`.

@@ -370,6 +370,7 @@
           <tr><td>oauth.resource / authorizationServers / scopesSupported / documentation / allowAudienceMismatch</td><td>off / required with resource / [] / none / false</td><td>RFC 9728 metadata; https, or loopback http for local development.</td></tr>
           <tr><td>routes.mcpGroups / adminGroups / mcpScopes / adminScopes</td><td>[]</td><td>Empty groups means any authenticated caller; scopes need jwt.</td></tr>
           <tr><td>cors.allowedOrigins / allowedMethods / allowedHeaders / exposedHeaders / maxAgeSeconds / allowCredentials</td><td>[] / POST, DELETE, GET / MCP headers / [] / 600 / false</td><td>Browser access.</td></tr>
+          <tr><td>cors.routes</td><td>every route</td><td>The routes the CORS policy applies to: <code>mcp</code>, <code>admin</code> or both. With <code>[admin]</code>, the origin of an approver console is refused on the MCP path like an origin that is not allowed. Any other value stops startup.</td></tr>
           <tr><td>stdio.actor / groups</td><td>none</td><td>Fixed identity for <code>--stdio</code>. It carries no OAuth scopes, so tools with <code>actionScopes</code> are denied.</td></tr>
           <tr><td>metrics.path / allowedGroups / requiredScopes</td><td>/metrics / [] / []</td><td>Authenticated Prometheus endpoint.</td></tr>
         </tbody>

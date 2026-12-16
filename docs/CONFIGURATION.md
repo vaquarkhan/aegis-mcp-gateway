@@ -926,6 +926,40 @@ Before adapting the profile, obtain community agreement on action classes and re
 | `cors.allowedOrigins` | `[]` | Exact browser origins. Empty disables CORS/preflight. Wildcards are refused. `server.allowedOrigins` remains the common MCP/admin origin admission check for all hosts. |
 | `cors.allowedMethods` / `allowedHeaders` | MCP defaults when CORS is enabled | Exact methods/header names allowed by preflight. |
 | `cors.exposedHeaders` / `maxAgeSeconds` / `allowCredentials` | `[]` / 600 / false | Response headers exposed to browser code, cached preflight lifetime (0 to 86400), and explicit credential sharing. Credentials need at least one exact origin. |
+| `cors.routes` | every route | Optional list of the routes the CORS policy applies to: `mcp`, `admin` or both. Without the key the policy applies to every route, as before. With it, the allowed origins are browser origins on the listed routes only. On a route that is not listed, a preflight and a request with an `Origin` header are refused as for an origin that is not allowed (403, no CORS header), and the health, readiness and metrics paths send no CORS header. Any other value, an empty list, or the key without `cors.allowedOrigins` stops startup. See [Cross-origin access for the admin API only](#cross-origin-access-for-the-admin-api-only) |
+
+### Cross-origin access for the admin API only
+
+An approver console is a web page. It calls the admin API from the approver's browser, so its
+origin has to be in `host.cors.allowedOrigins`. It never calls the MCP endpoint. Without
+`cors.routes` that origin is allowed on the MCP endpoint as well. Name the admin route to keep it
+off:
+
+```yaml
+server:
+  allowedOrigins: [https://approvals.example.org]
+host:
+  cors:
+    allowedOrigins: [https://approvals.example.org]
+    allowedMethods: [GET, POST]
+    allowedHeaders: [Authorization, Content-Type]
+    routes: [admin]
+```
+
+- The console origin must still be listed in `server.allowedOrigins`. The admin API checks every
+  `Origin` header against that list on every host, and startup stops when `host.cors.allowedOrigins`
+  holds an origin that `server.allowedOrigins` lacks.
+- `server.allowedOrigins` is one list for the MCP handler and the admin API. It cannot name an
+  origin for the admin API alone. On the gateway's own listener `cors.routes: [admin]` closes that
+  gap: with CORS enabled, the listener refuses any `Origin` on the MCP path before the request is
+  authenticated and before the MCP handler sees it.
+- What stays open: without `host.cors`, or behind Apache Knox, the MCP handler accepts a request
+  that carries an origin from `server.allowedOrigins`. The gateway sends no CORS header there, so a
+  page cannot read the answer and its preflight fails, and the request still needs a valid
+  credential. Behind Knox, cross-origin access is decided by Knox.
+- `host.adminListen` puts the admin API on its own address and port. It separates who can reach
+  the admin API on the network. It does not change the origin checks, so use it together with
+  `cors.routes`, not instead of it.
 
 ### Claims to groups
 

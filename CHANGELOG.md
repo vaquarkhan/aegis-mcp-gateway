@@ -17,6 +17,12 @@
 
 ## 2.0.0 (unreleased)
 
+- `host.cors.routes` (`mcp`, `admin` or both; for example `[admin]`) limits the CORS policy to the
+  listed routes, so the origin of an approver console is not allowed on the MCP endpoint of the
+  gateway's own listener. Without the key nothing changes. An unknown value, an empty list, or the
+  key without `allowedOrigins` stops startup. It does not change `server.allowedOrigins`, which
+  stays one list for the MCP handler and the admin API, and it does not apply behind Apache Knox.
+  See `docs/CONFIGURATION.md`.
 - Approvals API additions for an approver's screen, all additive. `GET /whoami` answers the
   caller's own name, whether the identity is delegated, and the sources it approves. A pending
   request read by a caller who could decide it carries `grantable`: the limits a grant may have, or
