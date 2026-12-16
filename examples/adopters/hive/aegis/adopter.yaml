@@ -49,15 +49,15 @@ tools:
       required: [ schema ]
       additionalProperties: false
     resources: [ { type: "hive:schema", pointer: /schema } ]
-    jdbc_describe_table:
-      class: READ
-      inputSchema:
-        type: object
-        properties:
-          catalog: { type: string, maxLength: 256 }
-          schema: { type: string, minLength: 1, maxLength: 256 }
-          table: { type: string, minLength: 1, maxLength: 256 }
-        required: [ schema, table ]
-        additionalProperties: false
-      resources: [ { type: "hive:table", pointers: [ /schema, /table ] } ]
+  jdbc_describe_table:
+    class: READ
+    inputSchema:
+      type: object
+      properties:
+        catalog: { type: string, maxLength: 256 }
+        schema: { type: string, minLength: 1, maxLength: 256 }
+        table: { type: string, minLength: 1, maxLength: 256 }
+      required: [ schema, table ]
+      additionalProperties: false
+    resources: [ { type: "hive:table", pointers: [ /schema, /table ] } ]
   jdbc_run_query: {class: READ}
