@@ -1,0 +1,93 @@
+# Copyright 2026 Viquar Khan and the Aegis MCP Gateway contributors
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# Gateway configuration of the latency benchmark (bench.py in this folder).
+#
+# This file is a template. bench.py replaces the three words in double underscores and writes the
+# result next to the audit journal in its run folder, once with audit.fsync true and once with
+# false. The exact text it started the gateway with is kept in the result file.
+#
+#   __BACKEND_PORT__   the stand-in backend (stub_backend.py)
+#   __GATEWAY_PORT__   the gateway's own listener
+#   __AUDIT_FSYNC__    true (the default of the gateway) or false
+#
+# Everything that is not written here keeps the gateway's default: state is "memory", screening is
+# ENFORCE, metrics are on, there is no OPA, no hook, no TLS, no tracing export. rateLimits and
+# host.limits are left out on purpose, which is how both are turned off, so no call of the
+# benchmark is refused for its rate.
+#
+# The names are examples. Every token and key is read from an environment variable that bench.py
+# fills with a random value for one run; none is in this file.
+gateway:
+  name: aegis-latency-bench
+access:
+  writeGroups: ["bench-writers"]
+  # Somebody must be able to approve, or a write is refused instead of held. Nobody in this
+  # benchmark holds a token in this group, so no request is ever approved.
+  approverGroupsBySource:
+    bench: ["bench-approvers"]
+approval:
+  keyEnv: BENCH_APPROVAL_KEY          # at least 32 bytes
+policy:
+  rules:
+    - {id: bench-read, groups: ["bench-readers"], classes: [READ], tools: ["bench_*"]}
+    - {id: bench-write, groups: ["bench-writers"], classes: [MUTATE], resources: ["bench:job:*"]}
+egress:
+  allowCidrs: ["127.0.0.0/8"]         # the local stand-in backend only
+audit:
+  file: audit.jsonl
+  fsync: __AUDIT_FSYNC__
+sources:
+  - id: bench
+    type: http
+    baseUrl: http://127.0.0.1:__BACKEND_PORT__
+    tools:
+      - name: bench_list_jobs
+        description: List the jobs of the stand-in backend.
+        class: READ
+        inputSchema: {type: object, properties: {}, additionalProperties: false}
+        request: {method: GET, path: "/jobs"}
+      - name: bench_stop_job
+        description: Stop one job of the stand-in backend.
+        class: MUTATE
+        inputSchema:
+          type: object
+          properties:
+            jobId: {type: string, minLength: 1, maxLength: 64}
+          required: [jobId]
+          additionalProperties: false
+        request: {method: POST, path: "/jobs/{jobId}/stop"}
+        resources: [{type: "bench:job", pointer: /jobId}]
+host:
+  listen: {host: 127.0.0.1, port: __GATEWAY_PORT__}
+  identity:
+    type: static
+    static:
+      tokens:
+        # Allowed to read.
+        - {tokenEnv: BENCH_READER_TOKEN, actor: bench-reader, groups: ["bench-readers"]}
+        # Known to the gateway, named by no policy rule: every call is denied with POLICY_DENIED.
+        - {tokenEnv: BENCH_OUTSIDER_TOKEN, actor: bench-outsider, groups: ["bench-others"]}
+        # May ask for a write. This caller repeats one call, which reuses its open approval request.
+        - {tokenEnv: BENCH_WRITER_TOKEN, actor: bench-writer, groups: ["bench-writers"]}
+        # These five callers open new approval requests. The gateway lets one caller open 100 new
+        # requests an hour, so bench.py spreads the calls and keeps each caller at 90.
+        - {tokenEnv: BENCH_WRITER_NEW_1_TOKEN, actor: bench-writer-new-1, groups: ["bench-writers"]}
+        - {tokenEnv: BENCH_WRITER_NEW_2_TOKEN, actor: bench-writer-new-2, groups: ["bench-writers"]}
+        - {tokenEnv: BENCH_WRITER_NEW_3_TOKEN, actor: bench-writer-new-3, groups: ["bench-writers"]}
+        - {tokenEnv: BENCH_WRITER_NEW_4_TOKEN, actor: bench-writer-new-4, groups: ["bench-writers"]}
+        - {tokenEnv: BENCH_WRITER_NEW_5_TOKEN, actor: bench-writer-new-5, groups: ["bench-writers"]}
+        # The LiteLLM proxy of the optional model gateway block (bench.py --litellm). It may read.
+        # No call uses this token when the block is not run.
+        - {tokenEnv: BENCH_PROXY_TOKEN, actor: bench-proxy, groups: ["bench-readers"]}
