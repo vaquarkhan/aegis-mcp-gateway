@@ -29,7 +29,8 @@ resolves every documentation link; Mermaid blocks are rendered by mermaid-cli (`
 
 ## 1. Shape
 
-One engine, two front doors, three kinds of backend. Every arrow into the engine carries a
+One engine, two front doors, three kinds of backend. A model gateway can sit in front of front door A
+as a third request flow (section 10). Every arrow into the engine carries a
 `CallerIdentity` that the host established. After durable `ALLOW_INTENT`, every backend call carries
 either a static gateway service credential or an exchanged backend-audience token. The verified inbound
 caller token itself is never forwarded to the backend.
@@ -39,6 +40,7 @@ flowchart TB
     subgraph clients["MCP clients (agents, IDEs, desktop apps)"]
         C1["Streamable HTTP client<br/>2025-03-26 .. 2026-07-28"]
         C2["stdio client<br/>(local desktop)"]
+        C3["Model gateway<br/>(LiteLLM proxy, forwards an agent's tool calls)"]
     end
 
     subgraph doorA["Front door A: aegis-gateway + aegis-mcp-security"]
@@ -68,6 +70,7 @@ flowchart TB
     end
 
     C1 --> S1 --> S2 --> S4 --> H
+    C3 --> S1
     C2 --> S3 --> H
     C1 --> K1 --> K2 --> K3 --> H
     H --> E
@@ -95,6 +98,8 @@ results can differ because Knox and the own host intentionally authenticate and 
 | `aegis-gateway` | JDK HTTP(S) binding, stdio host, `/metrics`, shaded runnable jar | config, mcp-security, mcp-guardrails, state-derby, snakeyaml |
 | `aegis-source-jdbc` / `aegis-source-zookeeper` | typed converter sources (`type: jdbc`, `type: zookeeper`) | config; the engine's own client |
 | `aegis-state-derby` | optional `state.type: derby-local` provider | config; Apache Derby |
+| `aegis-state-postgres` | optional `state.type: postgres` provider for several replicas | config; PostgreSQL JDBC driver |
+| `aegis-source-a2a` | one A2A 1.0 agent as one governed tool (`type: a2a`) | config, mcp |
 | `aegis-knox3-extension` | Knox 3.0 Service API (JAX-RS), Subject bridge, lifecycle | config; Knox 3.0.0 `provided` |
 | `examples/aegis-examples` | Kafka Admin plugin, and the tests that load every file in `adopters/configurations/` | config; kafka-clients optional |
 | `examples/aegis-spark-connect` | Spark Connect plugin (`type: spark-connect`) | config, Spark Connect JVM client |
@@ -119,6 +124,10 @@ chain) and deliberately carries **no credential**.
 - **Own server:** `JwtVerifier` enforces an algorithm allow list, exact `iss`, required `aud`,
   bounded clock skew, and a bounded JWKS cache that fails closed once expired. RFC 8693 `act`
   claims become the actor chain. Static tokens are stored as SHA-256 digests and compared in constant time.
+  A second issuer (`host.identity.secondary.jwt`) is tried only when the primary identity does not
+  accept the request, `claimGroups` rules turn verified claims into groups, and SPIFFE X.509-SVIDs
+  are accepted over mutual TLS. With `host.identity.assertion` a named, authenticated client states
+  the user. That user is believed, not verified, is always a delegated identity and can never approve.
 - **Knox:** `KnoxIdentityBridge` reads the Subject that Knox's provider chain established:
   `PrimaryPrincipal`, `ImpersonatedPrincipal`, `GroupPrincipal` and `ActorChainPrincipal`.
 
@@ -178,6 +187,19 @@ Design choices:
 - **One canonical action.** Policy, approval, receipts and audit all bind to `Action`: tool,
   class, source, resources, and the SHA-256 of the canonical backend arguments. What was approved
   is exactly what runs.
+- **A lookup is part of step 2.** A resource rule with `lookup` runs one READ tool of the same
+  source after exposure, the schema, action scopes and the scope of the named resources, and
+  before policy. Its result becomes a second typed resource of the same `Action`, so policy,
+  approvals, receipts and grants bind to the stable name as well as the id. A lookup that fails
+  denies with `SCOPE_DENIED`.
+- **A stock client can complete a held call.** With `approval.promoteOnRetry` the engine uses the
+  stored approval when the same caller repeats the same call. With `vrp.previewOnHold` it runs the
+  dry run of a held DESTRUCTIVE call itself and keeps the receipt with the request. An approval
+  without a kept, valid receipt is set aside on the repeated call. The chain and its order do not
+  change; only where the token and the receipt come from does.
+- **Approval can need several people, or cover several calls.** A quorum keeps a request pending
+  until enough different approvers agree. A grant covers the same caller, tool and resources for a
+  limited time and number of uses. Both are journaled per vote and per use.
 
 The dry-run path (validate, run, promote) is the same chain with a preview executor:
 
@@ -246,7 +268,8 @@ three requests the specification allows:
 - The client's retry is a **new request, governed again from step 1**. Its `inputResponses` are
   screened like arguments (injection, embedded URLs), `requestState` is size-bounded and forwarded
   unchanged (integrity is the backend's job, as the specification requires), and an approval token is
-  single use, so a retried approval-gated call needs a fresh approval.
+  single use, so a retried approval-gated call needs a fresh approval unless a grant in force covers
+  it (`approval.grants`).
 - A 2025 client cannot carry `inputResponses`: it gets an explanatory error, and sending MRTR fields
   in a 2025 request is rejected (-32602).
 
@@ -320,7 +343,8 @@ flowchart LR
 
 ## 9. State
 
-`StateStore` holds single-use approval and receipt nonces, pending approvals, rate and budget windows,
+`StateStore` holds single-use approval and receipt nonces, pending approvals with their evidence,
+kept preview receipts and quorum votes, grants and their use counts, rate and budget windows,
 and, when supported, signed-file serial high-water marks. Each store operation is atomic, but a sequence
 of operations is not one transaction. TOFU tool and prompt pins are maintained by `CatalogIntegrity`
 and optionally persisted to `catalog.pinFile`; they are not stored by `StateStore` or shared through
@@ -357,14 +381,30 @@ flowchart LR
     subgraph C["Local desktop (stdio)"]
         c1["IDE / desktop app"] -->|"stdio"| c2["aegis-gateway --stdio"] --> c3["local or remote backend"]
     end
+    subgraph D["Behind a model gateway (own server)"]
+        d1["agent"] -->|"project key"| d2["model gateway<br/>LiteLLM proxy: keys, budgets, models, prompt log"] -->|"MCP + caller identity + request id"| d3["aegis-gateway"] --> d4["Spark / Flink / Kafka / MCP server"]
+    end
 ```
+
+Shapes A, B and D are the three request flows:
+
+![Three request flows into Aegis: own host, Apache Knox, and a model gateway in front of the own host](assets/aegis-three-flows.svg)
+
+In shape D the model gateway is a client of front door A. It is not a third host: Aegis runs unchanged
+as its own server and is registered in the model gateway as one MCP server. Three own-host settings
+carry the flow. `host.identity.jwt.claimGroups` (or `host.identity.assertion`) turns what the model
+gateway says about the caller into a `CallerIdentity`, `server.correlationHeader` records the model
+gateway's request id on every audit record and span, and `approval.promoteOnRetry` with
+`vrp.previewOnHold` lets an agent that knows nothing about Aegis complete a held call. The details are
+in [Responsible AI integration](RESPONSIBLE-AI-INTEGRATION.md). The flow has a retained run with
+LiteLLM 1.105.0 on Apache Flink 1.20.1 and has not been run behind Knox.
 
 ## 11. Trust boundaries
 
 | Input | Trusted? | Handling |
 | --- | --- | --- |
 | Operator config file | yes | strict parse; unknown keys fatal; secrets only via environment |
-| Caller identity from host | yes (host's job) | never anonymous; 401 without it |
+| Caller identity from host | yes (host's job) | never anonymous; 401 without it; an asserted user is believed, not verified, and cannot approve |
 | Request body | no | strict JSON, bounded, header/body match, schema subset, recursive screening |
 | Upstream tool and prompt definitions | no | pinned, screened, class can only rise |
 | Backend responses, resources, prompt messages | no | rebuilt from spec fields, bounded, redacted, content-screened, SSE server requests refused |

@@ -58,6 +58,7 @@ before a release claim.
 ### 3.1 Logical components
 
 1. **MCP client / agent.** Selects a tool and supplies arguments. Context may be prompt-injected.
+   The agent connects directly, or through a model gateway that forwards its tool calls (section 3.4).
 2. **Host perimeter.** Own-host (`aegis-gateway` + `aegis-mcp-security`) or Apache Knox 3.0.0 topology
    plus `aegis-knox3-extension`. Authenticates the caller and admits the route.
 3. **MCP protocol handler.** Parses JSON-RPC, enforces era rules, sessions, size/depth, duplicate keys.
@@ -75,8 +76,8 @@ before a release claim.
 
 | Zone | Components | Trust posture |
 | --- | --- | --- |
-| Z1 Client | Agent, IDE, MCP client, untrusted documents in context | Untrusted for authorization |
-| Z2 Host perimeter | TLS, JWT/JWKS/static/SPIFFE, Knox Subject, CORS, route groups, scopes | Trusted only after successful verification |
+| Z1 Client | Agent, IDE, MCP client, a model gateway that forwards an agent's calls, untrusted documents in context | Untrusted for authorization |
+| Z2 Host perimeter | TLS, JWT/JWKS (primary and optional second issuer)/static/SPIFFE, asserted identity from a trusted client, Knox Subject, CORS, route groups, scopes | Trusted only after successful verification |
 | Z3 Governance core | Catalog, policy, egress, screening, approval, receipt, hooks, audit | Fail-closed decision plane; single product trust root for MCP action |
 | Z4 Source adapters | HTTP executor, MCP client, plugins | Capability only; must not bypass Z3 |
 | Z5 Backend | Kafka, Spark, Iceberg, JDBC targets, etc. | Trusted for own responses; ACLs still required |
@@ -105,6 +106,33 @@ backends (S3/S29).
 Attackers may try to skip F3-F5 (confused deputy), poison catalog before F3 (MCP03), smuggle URLs in
 arguments (SSRF), or reach Z5 without Z3 (shadow MCP, TM07).
 
+### 3.4 A model gateway in front of the own host
+
+An agent can reach Aegis through a model gateway, for example a LiteLLM proxy as LLMAO runs it,
+which forwards the agent's tool calls to the own host. The model gateway is in Z1. It is a caller,
+not part of the host perimeter, and nothing it sends is trusted for authorization until Z2 has
+checked it.
+
+| What arrives from the model gateway | How Z2 treats it |
+| --- | --- |
+| A token it signs for each MCP request (`host.identity.jwt` with `claimGroups`) | Verified like any JWT: signature against the configured JWKS, issuer, audience and expiry. A team id becomes a group only through the operator's map. The token carries an `act` claim, so the identity is delegated |
+| A user and groups in request headers, from a client with its own credential (`host.identity.assertion`) | The client is authenticated first and must be in `trustedActors`; groups must match `allowedGroups`; any other caller that sends the headers is refused. The user is believed, not verified. The identity is delegated |
+| Its request id in a header (`server.correlationHeader`) | Written to the journal and the span. No control reads it |
+
+What this bounds:
+
+- A delegated identity cannot approve, accept a definition, revoke a token or release a result. A
+  compromised or misconfigured model gateway can therefore ask for the calls policy allows the users
+  it names, and every call among them that needs approval still waits for a person who signs in
+  with their own credential.
+- The model gateway's own identity should hold no groups, so a call that names no user can do nothing.
+- A request id is an identifier. It joins two logs and proves nothing about the caller.
+
+What stays with the operator (Z6): the model gateway's signing key and its team map decide which
+project a call belongs to, so they need the care an identity provider gets. Where the model gateway
+only asserts the user, Aegis cannot tell a real user from one the gateway invented. This flow has a
+retained run on the own host and has not been run behind Knox.
+
 ## 4. Assets
 
 | ID | Asset | Sensitivity | Impact if lost |
@@ -112,7 +140,7 @@ arguments (SSRF), or reach Z5 without Z3 (shadow MCP, TM07).
 | A1 | Backend service credentials | Critical | Broad mutate/destroy on production engines |
 | A2 | Caller tokens / exchanged tokens | Critical | Impersonation, confused deputy |
 | A3 | Tool and prompt definitions | High | Agent steering, tool poisoning |
-| A4 | Approval and dry-run nonces | High | Replay of mutate/destructive actions |
+| A4 | Approval and dry-run nonces, and time-boxed grants | High | Replay of mutate/destructive actions |
 | A5 | Typed resource scope bindings | High | Cross-tenant or cross-object access |
 | A6 | Audit journal and checkpoints | High | Loss of accountability |
 | A7 | Catalog pins / signed manifests / signed server catalog and break-glass orders | High | Unauthorized callable surface |
@@ -126,6 +154,7 @@ arguments (SSRF), or reach Z5 without Z3 (shadow MCP, TM07).
 | --- | --- | --- |
 | Untrusted model / agent context | Chooses tools and arguments from mixed context | Accidental or injected misuse |
 | Authenticated low-privilege caller | Valid token, limited groups | Curious analyst, compromised laptop |
+| Model gateway in front of the own host | Forwards agents' tool calls; signs or asserts who each call is for | Compromise or misconfiguration names the wrong user or project (section 3.4) |
 | Authenticated privileged caller | Broader groups; still not an approver by default | Insider misuse |
 | Approver | May decide MUTATE/DESTRUCTIVE for others | Rubber-stamp risk |
 | Malicious upstream MCP server | Changes tool schemas/descriptions; returns hostile content | Rug-pull, exfiltration |
@@ -139,11 +168,13 @@ arguments (SSRF), or reach Z5 without Z3 (shadow MCP, TM07).
 | --- | --- | --- |
 | `POST /mcp` (own host) | Required (JWT/static/SPIFFE) | Primary MCP surface |
 | Knox MCP route | Knox provider chain | Same GovernanceEngine after Subject bridge |
+| `POST /mcp` (own host) from a model gateway | The model gateway's signed token, or its own credential plus asserted headers | The caller is delegated; see section 3.4 |
 | Admin API (`/aegis/v1/...`) | Approver groups + Origin | Approvals, catalog accept, audit verify |
 | `/metrics` | Optional group gate | Must not expose arguments |
 | OAuth metadata / health / ready | Public by design | Metadata URL scheme restricted |
 | stdio host | Process boundary | Operator-configured child only |
 | Remote hooks / OPA / OTLP | Egress-checked at start-up | Optional data path if includeArguments |
+| Approval notification webhook (`approval.notify`, off unless configured) | Outbound only; egress-checked at start-up; HMAC-signed | Best effort, two attempts; the event carries the requester and the resource names and no arguments; nothing can be decided from it |
 
 ## 7. STRIDE by trust zone
 
@@ -155,8 +186,12 @@ arguments (SSRF), or reach Z5 without Z3 (shadow MCP, TM07).
 | Z2 | Missing client cert / wrong SPIFFE ID | SPIFFE mTLS mapping | `SpiffeMutualTlsTest`, `SpiffeIdentityTest` |
 | Z2 | Anonymous MCP | No anonymous mode | `GatewayHostTest`, `KnoxExtensionTest` |
 | Z3 | Delegated identity treated as approver | SoD folding | `SeparationOfDutiesTest` |
+| Z2 | Asserted user headers from a client that is not trusted (`host.identity.assertion`, off unless configured) | The client is authenticated first and must be in `trustedActors`; groups must match `allowedGroups`; the identity is delegated and cannot approve (section 3.4) | `IdentityAssertionTest` |
+| Z2 | Token of one issuer accepted by the other (`host.identity.secondary.jwt`, off unless configured) | Each issuer checks its own issuer, audience, algorithms and key | `AsfIdentityBridgeTest` |
 
-Residual: valid stolen tokens; IdP group mistakes; Knox topology misconfig.
+Residual: valid stolen tokens; IdP group mistakes; Knox topology misconfig; a user named by a trusted
+client through `host.identity.assertion` is believed, not verified (section 3.4); a second issuer
+that names a person differently from the primary (TM06).
 
 ### 7.2 Tampering
 
@@ -198,7 +233,8 @@ Residual: approver rubber-stamping; redaction hiding a detail the human needed.
 
 Residual: heuristic redaction; client retention after delivery (MCP10); a denial after a resource
 lookup does not carry the looked-up value, but a caller who may name an id can still learn whether
-that attribute is in scope or allowed.
+that attribute is in scope or allowed; approval notifications (`approval.notify`) carry the
+requester and resource names to the configured URL.
 
 ### 7.5 Denial of service
 
@@ -216,6 +252,7 @@ Residual: network-layer DoS; breakers are per replica unless shared state is use
 | --- | --- | --- | --- |
 | Z3 | Unlisted tool as writable | Default `DESTRUCTIVE` | `GovernanceEngineTest` |
 | Z3 | Self-approval / name folding | S5 SoD | `SeparationOfDutiesTest` |
+| Z2/Z3 | Same person named differently by a second issuer (`host.identity.secondary.jwt`, off unless configured) | Operator duty: one name per person across issuers; not enforced by Aegis | none (residual) |
 | Z3 | READ SQL that mutates | sql-readonly hook | `ControlsTest` / hook tests |
 | Z3 | SSRF to metadata | S8 egress + nested URL | `ControlsTest`, `ExistingMcpServerProxyTest` |
 | Z3 | Quarantined source still callable | S22 | `GatewayFactoryTest`, `ServerCatalogConfigTest` |
@@ -238,7 +275,13 @@ Each scenario lists preconditions, attacker steps, expected gateway outcome, and
   resources, approval, and dry-run receipt still gate execution (S4/S5/S6).
 - **Proof:** `ControlsTest` (screening), `GovernanceEngineTest` (approval/receipt),
   `SeparationOfDutiesTest`.
-- **Residual:** Novel phrasing; human must still read the approval payload.
+- **Residual:** Novel phrasing; human must still read the approval payload. Two settings, each off
+  unless configured, widen this ([SECURITY.md](SECURITY.md#what-aegis-does-not-promise)). Where an
+  approver has answered with a time-boxed grant (`approval.grants`) for the caller, tool and exact
+  resources, an injected call inside the grant runs without a new approval and its other arguments
+  may differ (MUTATE only unless configured; a granted DESTRUCTIVE call still needs a receipt per
+  use). With `approval.promoteOnRetry`, the first repeat of an approved call runs whoever on the
+  caller's side sends it.
 
 ### TM02 Tool poisoning / rug-pull
 
@@ -259,7 +302,8 @@ Each scenario lists preconditions, attacker steps, expected gateway outcome, and
 - **Steps:** Caller invokes a destructive tool; route ACL alone would allow any method.
 - **Expected:** Body-level authorization runs before the credential is resolved for the call (the
   one exception, off unless configured, is the READ that `resources[].lookup` runs before policy;
-  section 3.2); caller token never forwarded (S3). Knox `AclsAuthz` is proven body-blind; Aegis still denies.
+  section 3.2); caller token never forwarded (S3). The tested Knox `AclsAuthz` route path decides on
+  the route and does not read the MCP body; Aegis adds the action decision after route admission.
 - **Proof:** `KnoxAclRouteScopeTest`, `GovernanceEngineTest`, `GatewayHostTest` (`auth=null` at
   backend).
 - **Residual:** Backend ACLs still required for defense in depth. A denial after a resource lookup

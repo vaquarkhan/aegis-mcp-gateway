@@ -24,7 +24,7 @@
 </head>
 <body>
   <aside class="sidebar" aria-label="Deployment navigation">
-    <a class="brand" href="../index.html">Aegis <span>Gateway 2.0</span></a>
+    <a class="brand" href="../index.html">Aegis <span>Gateway</span></a>
     <nav>
       <a href="#start">Start here</a>
       <a href="#image">Build the image</a>
@@ -55,14 +55,15 @@
     <section id="image">
       <p class="eyebrow">IMAGE</p>
       <h2>One image, built from the repository Dockerfile.</h2>
+      <p class="callout">Evidence boundary: CI lints and renders the Helm chart and builds and starts the image. Installing the chart on a cluster is planned work, so validate the EKS and ECS steps in your own account before relying on them.</p>
       <p>The Dockerfile builds the gateway jar on a Temurin 21 base, then runs it as a non-root user (uid 10001) with a read-only root filesystem. The only writable directory is <code>/var/lib/aegis</code>, where the audit journal lives. Configuration is mounted read-only at <code>/etc/aegis/aegis.yaml</code>. Base images are pinned by digest.</p>
       <pre><code># Build and push to Amazon ECR
 aws ecr create-repository --repository-name aegis-gateway
-docker build -t aegis-gateway:2.0.0 .
+docker build -t aegis-gateway:2.0.0-SNAPSHOT .
 aws ecr get-login-password --region us-east-1 \
   | docker login --username AWS --password-stdin &lt;account&gt;.dkr.ecr.us-east-1.amazonaws.com
-docker tag aegis-gateway:2.0.0 &lt;account&gt;.dkr.ecr.us-east-1.amazonaws.com/aegis-gateway:2.0.0
-docker push &lt;account&gt;.dkr.ecr.us-east-1.amazonaws.com/aegis-gateway:2.0.0</code></pre>
+docker tag aegis-gateway:2.0.0-SNAPSHOT &lt;account&gt;.dkr.ecr.us-east-1.amazonaws.com/aegis-gateway:2.0.0-SNAPSHOT
+docker push &lt;account&gt;.dkr.ecr.us-east-1.amazonaws.com/aegis-gateway:2.0.0-SNAPSHOT</code></pre>
       <p class="callout">Record the pushed image digest (<code>sha256:...</code>). The Helm chart can pin by digest, and complete-control mode requires it: a mutable tag is refused.</p>
     </section>
 
@@ -91,7 +92,7 @@ config:
   # ... identity, policy, sources ...</code></pre>
       <pre><code>helm upgrade --install aegis charts/aegis -n aegis --create-namespace -f values-prod.yaml
 kubectl -n aegis get pods
-kubectl -n aegis logs deploy/aegis | Select-String listening</code></pre>
+kubectl -n aegis logs statefulset/aegis | grep listening</code></pre>
       <p>Expose it with an <code>Ingress</code> on an AWS Load Balancer Controller (ALB) that terminates TLS and adds authentication at the edge if you want, or keep it <code>ClusterIP</code> and reach it from agent workloads inside the cluster. For more than one replica, set <code>sharedState: true</code> and configure a Postgres state store, otherwise an approval granted on one pod is unknown to the next; the chart refuses <code>replicaCount &gt; 1</code> without shared state.</p>
     </section>
 
@@ -117,7 +118,7 @@ kubectl -n aegis logs deploy/aegis | Select-String listening</code></pre>
       <h2>EC2, or any host, as a plain process.</h2>
       <p>The gateway is a single jar. On an EC2 instance with a JRE 21, this is the whole deployment:</p>
       <pre><code>export AEGIS_SIGNING_KEY=...        # from Secrets Manager or SSM Parameter Store
-java -XX:MaxRAMPercentage=75 -jar aegis-gateway-2.0.0-all.jar --config /etc/aegis/aegis.yaml</code></pre>
+java -XX:MaxRAMPercentage=75 -jar aegis-gateway-2.0.0-SNAPSHOT-all.jar --config /etc/aegis/aegis.yaml</code></pre>
       <p>Run it under systemd as a non-login user, keep <code>/etc/aegis/aegis.yaml</code> read-only, and let the audit journal write to a dedicated data directory. This own-host path is the same one the tutorials use, so a profile you proved locally moves to EC2 unchanged.</p>
     </section>
 
@@ -156,7 +157,7 @@ java -XX:MaxRAMPercentage=75 -jar aegis-gateway-2.0.0-all.jar --config /etc/aegi
 }</code></pre>
         </div>
       </div>
-      <p>Claude Desktop and the MCP Python SDK connect the same way: the gateway URL plus a bearer token. Ready-made per-project settings for VS Code, Kiro and Cursor, including the optional Knox front door, are in the repository tutorial directory. Walk one end to end on the <a href="tutorials.html">tutorials page</a>.</p>
+      <p>Claude Desktop and the MCP Python SDK connect the same way: the gateway URL plus a bearer token. Ready-made per-project settings for VS Code, Kiro and Cursor, including the optional Knox front door, are in the repository tutorial directory. Walk one end to end on the <a href="tutorials.html">tutorials page</a>. Agents that reach their models through a model gateway connect through it: see the <a href="../RESPONSIBLE-AI-INTEGRATION.html">integration guide</a>.</p>
       <p class="callout">The token identifies the caller to Aegis. Its groups decide which tool classes it may use, whether a write needs an independent approver, and what it may read. Issue a narrow token per person or per agent, not one shared admin token.</p>
     </section>
 
@@ -170,7 +171,7 @@ java -XX:MaxRAMPercentage=75 -jar aegis-gateway-2.0.0-all.jar --config /etc/aegi
         <li>Durable state (Postgres) and <code>sharedState</code> set before scaling past one replica.</li>
         <li>Network policy or security groups allow only agent workloads to reach the gateway, and allow the gateway only its reviewed egress destinations.</li>
         <li>Audit journal on durable storage; forward checkpoints to a SIEM or object-lock bucket the gateway host cannot rewrite.</li>
-        <li>Narrow per-caller tokens; approver groups for destructive tools.</li>
+        <li>Narrow per-caller tokens; approver groups for every MUTATE and DESTRUCTIVE tool, and a quorum (<code>approval.quorum</code>) where one approver is not enough.</li>
       </ul>
     </section>
 

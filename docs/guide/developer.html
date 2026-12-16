@@ -18,7 +18,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Developer guide for Aegis Gateway 2.0: build and run, write a configuration, connect a client, operate approvals and audit, and extend Aegis with sources, hooks, state and secret providers.">
+  <meta name="description" content="Developer guide for Aegis Gateway: build and run, write a configuration, connect a client, operate approvals and audit, and extend Aegis with sources, hooks, state and secret providers.">
   <title>Aegis Gateway developer guide</title>
   <link rel="stylesheet" href="handbook.css">
 </head>
@@ -78,14 +78,17 @@ helm install aegis charts/aegis -f my-values.yaml          # StatefulSet, one au
     <section id="configure">
       <p class="eyebrow">2. WRITE A CONFIGURATION</p>
       <h2>Start from the closest profile; unknown keys stop start-up.</h2>
-      <p>Shared profiles live in <code>adopters/configurations/&lt;name&gt;/&lt;name&gt;.yaml</code> (Spark, Spark Connect, Flink, Iceberg, Kafka, an A2A agent, an existing MCP server, and the teaching template <code>template/TEMPLATE.yaml</code>), and 25 adapter profiles in <code>adopters/configurations/adapters/</code>. The minimum file has <code>sources</code>, <code>policy</code>, <code>audit.file</code> and a host section. Every key is in the <a href="../CONFIGURATION.html">configuration reference</a>.</p>
+      <p>Shared profiles live in <code>adopters/configurations/&lt;name&gt;/&lt;name&gt;.yaml</code> (Spark, Spark Connect, Flink, Iceberg, Kafka, an A2A agent, an existing MCP server, and the teaching template <code>template/TEMPLATE.yaml</code>), and 28 adapter profiles in <code>adopters/configurations/adapters/</code>. The minimum file has <code>sources</code>, <code>policy</code>, <code>audit.file</code> and a host section. Every key is in the <a href="../CONFIGURATION.html">configuration reference</a>.</p>
       <div class="table-wrap"><table class="ref-table">
         <thead><tr><th>Step</th><th>Why</th></tr></thead>
         <tbody>
           <tr><td>Classify every tool with <code>class</code></td><td>An unclassified tool is <code>DESTRUCTIVE</code>; <code>MUTATE</code> and <code>DESTRUCTIVE</code> need an independent per-call approval, and <code>DESTRUCTIVE</code> also a fresh dry-run receipt.</td></tr>
           <tr><td>Name the resources each tool touches (<code>resources: [{type, pointer}]</code>)</td><td>Policy rules and scopes match typed resources, not raw arguments.</td></tr>
           <tr><td>Give destructive tools a real preview (<code>dryRun</code>)</td><td>The backend's validate-only flag (<code>ARGUMENT</code>) or a read tool (<code>TOOL</code>) shows the approver the actual target.</td></tr>
+          <tr><td>Write policy against a name that survives a restart (<code>resources[].lookup</code>)</td><td>An id such as a Flink job id changes on every submission. <code>lookup: {tool, pointer, type}</code> runs a READ tool of the same source before policy and adds the stable name as a second typed resource. It fails closed with <code>SCOPE_DENIED</code>. List the new resource type in your ALLOW rules first.</td></tr>
+          <tr><td>Let a stock agent complete a held call (<code>approval.promoteOnRetry</code>, <code>vrp.previewOnHold</code>)</td><td>The agent repeats the same call once it is approved and never holds a token or a receipt. For a DESTRUCTIVE call the gateway runs the dry run itself and shows the preview to the approvers.</td></tr>
           <tr><td>Decide who approves, and how many (<code>access.approverGroupsBySource</code>, <code>approval.quorum</code>)</td><td>A project's own group approves that project's source, and a class can need more than one approver, for example <code>{DESTRUCTIVE: 2}</code>.</td></tr>
+          <tr><td>Turn an issuer's claims into groups (<code>host.identity.jwt.claimGroups</code>)</td><td><code>prefix</code>, <code>whenTrue</code>, <code>map</code> or <code>mapFile</code> rules build groups from verified claims. <code>host.identity.secondary.jwt</code> adds a second issuer for the people who approve.</td></tr>
           <tr><td>List every backend host in <code>egress</code></td><td>Every HTTP destination, including URLs inside arguments, plus Kafka bootstrap and Spark Connect endpoints is checked. Kafka listener addresses advertised after bootstrap need Kafka listener configuration and network policy.</td></tr>
           <tr><td>Test policy changes in CI</td><td><code>--policy-test &lt;aegis.yaml&gt; &lt;cases.json&gt;</code> evaluates declarative <code>type: http</code> cases without backend, audit or approval. MCP and plugin sources are refused before discovery, and a remote OPA PDP is refused; it exits 1 when a case does not match.</td></tr>
           <tr><td>Start a REST API from its OpenAPI document</td><td><code>--openapi-draft</code> writes every operation as a <code>DESTRUCTIVE</code> tool with a deny-all policy and lists what it could not express; classify, trim and write policy before use.</td></tr>
@@ -99,13 +102,15 @@ helm install aegis charts/aegis -f my-values.yaml          # StatefulSet, one au
 
     <section id="client">
       <p class="eyebrow">3. CONNECT A CLIENT OR IDE</p>
-      <h2>Streamable HTTP, stdio, or through Knox.</h2>
+      <h2>Streamable HTTP, stdio, through Knox, or through a model gateway.</h2>
       <ul>
         <li><strong>Own host, HTTP.</strong> <code>POST http://host:8080/mcp</code> with <code>Authorization: Bearer &lt;token&gt;</code>. 2026-07-28 clients send <code>MCP-Protocol-Version</code>, <code>Mcp-Method</code> and <code>Mcp-Name</code> headers that must match the body; 2025 clients call <code>initialize</code> and use the <code>Mcp-Session-Id</code> they receive.</li>
         <li><strong>Own host, mutual TLS.</strong> With <code>host.tls.clientAuth: require</code> the client presents a certificate from the <code>clientCaFile</code> bundle; with <code>identity.type: spiffe</code> that certificate is an X.509-SVID mapped to a caller.</li>
         <li><strong>stdio.</strong> Run the jar with <code>--stdio</code>; the caller is <code>host.stdio</code>.</li>
         <li><strong>Knox.</strong> <code>https://&lt;knox&gt;/gateway/&lt;topology&gt;/aegis-mcp/v1/mcp</code>; Knox authenticates and checks the route ACL, Aegis governs the call.</li>
-        <li><strong>Controls</strong> go in <code>params._meta</code>: <code>io.github.vaquarkhan.aegis/dryRun</code>, <code>.../approvalToken</code>, <code>.../dryRunReceipt</code>, and optionally a W3C <code>traceparent</code>.</li>
+        <li><strong>Through a model gateway.</strong> Register the own host as one MCP server in a LiteLLM proxy like the one the LLMAO project runs. The agent keeps its model gateway key; Aegis takes the caller from the token the model gateway signs, or from the headers a trusted client asserts. See the <a href="../RESPONSIBLE-AI-INTEGRATION.html">integration guide</a>.</li>
+        <li><strong>Controls</strong> go in <code>params._meta</code>: <code>io.github.vaquarkhan.aegis/dryRun</code>, <code>.../approvalToken</code>, <code>.../dryRunReceipt</code>, and optionally a W3C <code>traceparent</code>. With <code>approval.promoteOnRetry</code> and <code>vrp.previewOnHold</code> a client sends none of them: it repeats the same call once it is approved.</li>
+        <li><strong>Request id.</strong> When <code>server.correlationHeader</code> names a header such as <code>X-Request-Id</code>, the calling system's request id is written to every journal record and span of the call.</li>
         <li><strong>Decisions</strong> come back in <code>result._meta["io.github.vaquarkhan.aegis/decision"]</code> for tools, and as JSON-RPC error -32010 with the deny code for resources, prompts and completion.</li>
       </ul>
       <p>Generated IDE files differ by client. VS Code includes separate own-host <code>mcp.json</code> and Knox <code>mcp.knox.json</code> variants. Kiro uses one <code>mcp.json</code> with own host enabled and the Knox entry present but disabled. Cursor's generated <code>mcp.json</code> is own-host only. The token supplied to the selected own-host entry decides who the assistant is to Aegis.</p>
@@ -237,7 +242,7 @@ helm install aegis charts/aegis -f my-values.yaml          # StatefulSet, one au
     <section id="tutorials">
       <p class="eyebrow">10. TUTORIALS</p>
       <h2>One per project with a kept real run.</h2>
-      <p>The <a href="../TUTORIALS.html">tutorial index</a> lists the deep-dive tutorials (Spark and Iceberg, Spark and Spark Connect, Iceberg, Kafka, Flink) and one IDE-ready tutorial per verified project, built by <code>tools/build-project-tutorials.py</code> from that project's kept two-door run. Twenty-seven generated tutorials cover the Keep-verified engines, including Airflow, CouchDB, Doris, Druid, Hadoop, HBase, Hive, NiFi, Pinot, Ranger, Storm, and Superset. Projects with a configuration but no real run (Atlas, Cassandra, Impala, Paimon) have no tutorial; they are on the <a href="../ROADMAP.html#future-roadmap-remaining-target-verification">future roadmap</a>.</p>
+      <p>The <a href="../TUTORIALS.html">tutorial index</a> lists the deep-dive tutorials (Spark and Iceberg, Spark and Spark Connect, Iceberg, Kafka, Flink) and one IDE-ready tutorial per verified project, built by <code>tools/build-project-tutorials.py</code> from that project's kept two-door run. Twenty-eight generated tutorials cover the Keep-verified engines, including Airflow, CouchDB, Doris, Druid, Hadoop, HBase, Hive, NiFi, Pinot, Ranger, Storm, and Superset. Projects with a configuration but no real run (Atlas, AsterixDB, Cassandra, Impala, Paimon) have no tutorial; they are on the <a href="../ROADMAP.html#future-roadmap-remaining-target-verification">future roadmap</a>. The issue-triage workload profile is contract-tested only.</p>
       <p>Security reviewers should start with the <a href="security.html">HTML security guide</a> (threat zones, TM01 to TM10, OWASP MCP handling, S1 to S31, and dated control-suite records with their attestation status) before reading <a href="../THREAT-MODEL.html">THREAT-MODEL</a> and <a href="../SECURITY.html">SECURITY</a>.</p>
     </section>
 

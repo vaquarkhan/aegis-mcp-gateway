@@ -129,6 +129,11 @@ Every future feature must retain the central engine sequence:
 No registry, generated profile, emergency mode, OAuth scope, or Knox integration may introduce an
 alternate execution path around this sequence.
 
+**Status note, 2026-12-11:** `resources[].lookup` (F51), which is off unless configured, is a
+documented exception to this order. Where it is configured, the gateway runs one READ tool of the
+same source with the source credential after step 2 and before the policy decision in step 3, and
+fails closed with `SCOPE_DENIED`. See [SECURITY.md](SECURITY.md#what-aegis-does-not-promise).
+
 ## 3. Workstream A: managed MCP server catalog and onboarding
 
 ### 3.1 Current gap
@@ -492,6 +497,8 @@ or tree digest, and no raw Maven/Surefire reports or immutable artifact. `CLAIMS
 marks G03 `verified-current`, even though the matrix itself requires raw output/transcript before such a
 promotion.
 
+(Resolved later: G03 is now `recorded` in the claims matrix.)
+
 Until a bound rerun exists, downgrade G03 to `verified-historical` or a clearly named recorded-but-
 unattested state. Remove wording that says it proves the current tree.
 
@@ -514,6 +521,8 @@ raw evidence, not a prose total.
 Canonical `docs/SECURITY.md` uses S19 for hook fail-closed behavior. The claims matrix reuses S19 for
 SPIFFE mTLS, and `SECURITY-VALIDATION.md` says `SpiffeMutualTlsTest` claims S19. This makes control-to-test
 traceability ambiguous.
+
+(Resolved later: the SPIFFE row in the claims matrix is H12.)
 
 Assign the SPIFFE row a unique host/identity identifier, for example `H12` subject to the project numbering
 convention. Update the validation table to cite that identifier and retain S19 only for hook tests.

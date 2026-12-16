@@ -175,6 +175,42 @@ gate who reaches the route at all. Aegis then governs each tool call. The `host:
 ignored in Knox mode. Use JSON, or YAML if the Knox classpath has snakeyaml (Knox 3.0.0 ships 2.4).
 Details are in [KNOX-EXTENSION.md](KNOX-EXTENSION.md).
 
+## Step 5c: put the gateway behind a model gateway (a LiteLLM proxy like the one the LLMAO project runs)
+
+This is step 5a with one more piece in front. Agents keep one key for the model gateway, and the model
+gateway forwards their tool calls to Aegis as one registered MCP server.
+
+```yaml
+server:
+  correlationHeader: X-Request-Id        # the model gateway's request id, on every audit record
+host:
+  identity:
+    type: jwt
+    jwt:                                 # the token the model gateway signs for each MCP request
+      issuer: https://gateway.example.org
+      audience: aegis
+      jwksUri: https://gateway.example.org/.well-known/jwks.json
+      claimGroups:
+        - {claim: /act/sub, mapFile: teams.json}   # team id of the key -> "project:<name>"
+    secondary:
+      jwt:                               # people who approve sign in elsewhere
+        issuer: https://portal.example.org
+        audience: aegis-admin
+        jwksUri: https://portal.example.org/jwks
+approval:
+  promoteOnRetry: true                   # the agent repeats the same call once it is approved
+vrp:
+  previewOnHold: true                    # the gateway runs the dry run and shows it to the approvers
+```
+
+Where the model gateway cannot sign a token, it can authenticate as a named client and state the user
+in a header (`host.identity.assertion`). That user is believed, not verified. Both shapes, the LiteLLM
+registration and a conformance test are in
+[RESPONSIBLE-AI-INTEGRATION.md](RESPONSIBLE-AI-INTEGRATION.md), and a retained run of the whole flow
+is in [Responsible AI with Aegis](responsible-ai/responcible-ai-with-aegis.md). The flow was run once,
+on one machine, with `litellm[proxy]==1.105.0` on the own host. It has not been run behind Knox,
+with LLMAO's portal or with a token issued by the ASF.
+
 ## Step 6: operate
 
 - **Audit:** `java -jar aegis-gateway-...-all.jar --verify-audit audit/aegis.jsonl` verifies the hash chain.
@@ -194,6 +230,7 @@ Nothing in its code. It may want to:
 
 - give Aegis a service credential (for example a catalog token), referenced by `tokenEnv`;
 - allow the gateway's network address in its own firewall.
+
 ## Durable state without an external database
 
 The default `state.type: memory` is appropriate for development and one process that can lose pending

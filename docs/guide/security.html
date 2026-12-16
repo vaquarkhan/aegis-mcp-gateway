@@ -24,7 +24,7 @@
 </head>
 <body>
   <aside class="sidebar" aria-label="Security guide navigation">
-    <a class="brand" href="../index.html">Aegis <span>Gateway 2.0</span></a>
+    <a class="brand" href="../index.html">Aegis <span>Gateway</span></a>
     <nav>
       <a href="#start">Start here</a>
       <a href="#boundary">System boundary</a>
@@ -61,7 +61,7 @@
     <section id="boundary">
       <p class="eyebrow">BOUNDARY</p>
       <h2>What is under review.</h2>
-      <p>Aegis is reviewed as the MCP decision plane after host identity is established and before a source presents a backend credential. Own-host and Knox are front-door choices; both feed the same governance engine.</p>
+      <p>Aegis is reviewed as the MCP decision plane after host identity is established and before a source presents a backend credential. Own-host and Knox are front-door choices; both feed the same governance engine. A model gateway placed in front of the own host is a caller in the client zone, not a third front door: what it says about the user is verified when it signs a token and believed when it only asserts a header, and an asserted identity can never approve. See <a href="../THREAT-MODEL.html#34-a-model-gateway-in-front-of-the-own-host">the threat model, section 3.4</a>.</p>
       <img class="explainer-image" src="../assets/aegis-threat-model.svg" alt="Aegis threat model: trust zones Z1 to Z6, STRIDE highlights, and the governed MCP boundary before backend credentials.">
       <div class="two-column">
         <div>
@@ -83,7 +83,7 @@
         <table class="ref-table">
           <thead><tr><th>Zone</th><th>Components</th><th>Posture</th></tr></thead>
           <tbody>
-            <tr><td>Z1 Client</td><td>Agent, IDE, MCP client, untrusted documents</td><td>Untrusted for authorization</td></tr>
+            <tr><td>Z1 Client</td><td>Agent, IDE, MCP client, a model gateway that forwards an agent's calls, untrusted documents</td><td>Untrusted for authorization</td></tr>
             <tr><td>Z2 Host perimeter</td><td>TLS, JWT/JWKS/static/SPIFFE, Knox Subject, CORS, routes, scopes</td><td>Trusted only after verification</td></tr>
             <tr><td>Z3 Governance core</td><td>Catalog, policy, egress, screening, approval, receipt, hooks, audit</td><td>Fail-closed MCP action root</td></tr>
             <tr><td>Z4 Sources</td><td>HTTP, MCP proxy, plugins</td><td>Capability only; must not bypass Z3</td></tr>
@@ -149,8 +149,8 @@
       <p class="eyebrow">RECORDED EVIDENCE</p>
       <h2>Focused control-suite record.</h2>
       <p>The 2026-10-05 record reports a focused S1 to S31 selection run on JDK 17 with Maven Surefire: <strong>227 selected tests, 0 failures</strong>. Tests added after that date are outside the 227 count.</p>
-      <p>A later hardening pass on 2026-11-07 ran the eight core modules as one build with every gate on: <strong>408 tests, 0 failures</strong>, with SpotBugs and the FindSecBugs plugin, JaCoCo coverage, and the Apache RAT license check all green. The SpotBugs run reported 72 findings on its first pass; the real defects (constant-time digest comparison, a regex denial-of-service path, null guards, dead code) were fixed, and every remaining exclusion carries a written reason. CodeQL and an OSV dependency scan are committed as CI workflows but are not yet run from this host.</p>
-      <p class="callout">Build gates in the hardened profile: SpotBugs with FindSecBugs (static and security analysis), JaCoCo (coverage), Apache RAT (license headers), and the CI-side CodeQL and OSV scans. The <a href="mcp-cve-containment.html">CVE containment demo</a> adds a runtime before-and-after proof against three real MCP server flaw classes.</p>
+      <p>A later hardening pass on 2026-11-07 ran eight modules of the reactor as one build with every gate on: <strong>408 tests, 0 failures</strong>, with SpotBugs and the FindSecBugs plugin, JaCoCo coverage, and the Apache RAT license check all green. The SpotBugs run reported 72 findings on its first pass; the real defects (constant-time digest comparison, a regex denial-of-service path, null guards, dead code) were fixed, and every remaining exclusion carries a written reason. CodeQL and an OSV dependency scan are committed as CI workflows but are not yet run from this host.</p>
+      <p class="callout">Build gates in the hardened profile: SpotBugs with FindSecBugs (static and security analysis), JaCoCo (coverage), Apache RAT (license headers), and the CI-side CodeQL and OSV scans. The <a href="mcp-cve-containment.html">CVE containment demo</a> adds a runtime before-and-after proof against local reproductions of three MCP server flaw classes.</p>
       <div class="two-column">
         <div>
           <h3>Included</h3>

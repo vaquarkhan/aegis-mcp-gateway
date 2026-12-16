@@ -15,11 +15,11 @@
 -->
 # Aegis Gateway handbook
 
-Aegis Gateway 2.0 is a configuration-driven governance boundary for Model Context Protocol (MCP) calls. An agent or client talks to one Aegis endpoint; Aegis decides whether a declared action may reach an existing MCP server, a REST API, or a typed Java-client integration. The backend project does not need to add an Aegis dependency, rebuild, or embed governance code.
+Aegis Gateway is a configuration-driven governance boundary for Model Context Protocol (MCP) calls. An agent or client talks to one Aegis endpoint; Aegis decides whether a declared action may reach an existing MCP server, a REST API, or a typed Java-client integration. The backend project does not need to add an Aegis dependency, rebuild, or embed governance code.
 
 This handbook explains the product from problem through deployment and operation. Evidence has two positive stages: a configuration/contract profile demonstrates that Aegis parses and governs a declared integration shape; a retained run against the named target version establishes target-version verification.
 
-> **Build governed MCP actions with evidence.** The [validation report](VALIDATION.md) records deterministic regression evidence and retained target evidence. The [adopter catalog](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/examples/adopters/README.md) identifies 28 retained runs (27 adopter profiles plus the Spark and Iceberg tutorial scenario) and 4 configuration/contract profiles that still need a full product stack (Atlas, Cassandra, Impala, Paimon).
+> **Build governed MCP actions with evidence.** The [validation report](VALIDATION.md) records deterministic regression evidence and retained target evidence. The [adopter catalog](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/examples/adopters/README.md) identifies 29 retained runs (28 adopter profiles plus the Spark and Iceberg tutorial scenario) and 6 configuration/contract profiles that have not yet been run against a product (Atlas, AsterixDB, Cassandra, Impala, Paimon, and the issue-triage workload profile, which is contract-tested only).
 
 ## Contents
 
@@ -35,8 +35,9 @@ This handbook explains the product from problem through deployment and operation
 10. [End-to-end configuration walkthrough](#end-to-end-configuration-walkthrough)
 11. [Run the own-host front door](#run-the-own-host-front-door)
 12. [Optional: run Aegis in Apache Knox](#optional-run-aegis-in-apache-knox)
-13. [State, audit, operations, and upgrades](#state-audit-operations-and-upgrades)
-14. [Validate before you claim support](#validate-before-you-claim-support)
+13. [Optional: put Aegis behind a model gateway](#optional-put-aegis-behind-a-model-gateway)
+14. [State, audit, operations, and upgrades](#state-audit-operations-and-upgrades)
+15. [Validate before you claim support](#validate-before-you-claim-support)
 
 ## What MCP is and why it needs a governance layer
 
@@ -106,10 +107,24 @@ Aegis can run with either of these host integrations:
 
 | Aegis host integration | Host responsibility | Aegis responsibility |
 | --- | --- | --- |
-| **Aegis own host** (`aegis-gateway`) | Aegis listener verifies JWT through JWKS or HS256, or hashed static tokens; it applies TLS, CORS, route groups, OAuth metadata, and optional scopes. | Parses MCP and applies the common governance engine. |
+| **Aegis own host** (`aegis-gateway`) | Aegis listener verifies JWT through JWKS or HS256, hashed static tokens or SPIFFE; it applies TLS, CORS, route groups, OAuth metadata, and optional scopes. | Parses MCP and applies the common governance engine. |
 | **Optional Apache Knox extension** (`aegis-knox3-extension`) | An existing Knox topology supplies edge TLS, authentication, identity/groups, and route admission. | Receives the authenticated Knox subject, parses MCP, and applies that same common governance engine. |
 
 The host integrations differ at the edge and converge before policy and backend execution: both use the same `McpServerHandler`, `GovernanceEngine`, `ToolCatalog`, state store, audit sink, source definitions, and output protection. In a Knox deployment, the topology provides perimeter context and Aegis applies the MCP action decision after route admission. The own-host option supplies the equivalent Aegis-managed edge for deployments that do not use Knox.
+
+### Three request flows
+
+![Three request flows into Aegis: own host, Apache Knox, and a model gateway in front of the own host](assets/aegis-three-flows.svg)
+
+A call reaches the engine in one of three ways. Flows 1 and 2 are the two hosts above. Flow 3 puts a model gateway in front of the own host.
+
+| Flow | Path | Who establishes the caller | Guide |
+| --- | --- | --- | --- |
+| 1. Own host | MCP client to `aegis-gateway` | Aegis: JWT, hashed static token or SPIFFE | [Run the own-host front door](#run-the-own-host-front-door) |
+| 2. Apache Knox | MCP client to a Knox topology, then `aegis-knox3-extension` | Knox: its provider chain and identity assertion | [Optional: run Aegis in Apache Knox](#optional-run-aegis-in-apache-knox) |
+| 3. Model gateway | Agent to a model gateway (a LiteLLM proxy like the one the LLMAO project runs), then `aegis-gateway` | The model gateway signs a token for each call, or asserts the user as a trusted client; Aegis verifies the token or the client | [Optional: put Aegis behind a model gateway](#optional-put-aegis-behind-a-model-gateway) |
+
+Every flow ends in the same `McpServerHandler` and `GovernanceEngine`, so the same configuration gives the same decision. Retained runs exist for flows 1 and 2 on each verified adopter profile, and for flow 3 on Apache Flink 1.20.1 with LiteLLM 1.105.0. Flow 3 has not been run behind Knox.
 
 Aegis supports three backend shapes without changing the backend project:
 
@@ -140,7 +155,7 @@ Aegis treats a destructive operation as a controlled state transition, not a pri
 9. **Execute with backend credentials.** Only now does the source resolve either a static gateway service credential or an exchanged backend-audience token. The inbound caller token is never forwarded to the backend.
 10. **Bound, redact, audit.** Aegis bounds and redacts returned text, writes the result audit event, and returns the governed result with decision metadata.
 
-This order is fixed. A plugin adds capability, tool descriptors, and an executor, but it does not add a back door around policy, approval, audit, or output protection. The stable wire-level denial vocabulary is documented in [Deny codes](DENY-CODES.md).
+This order is fixed. The numbers in this list are a reading order. The step numbers used in denials and audit records are the ones in [Deny codes](DENY-CODES.md). A plugin adds capability, tool descriptors, and an executor, but it does not add a back door around policy, approval, audit, or output protection. The stable wire-level denial vocabulary is documented in [Deny codes](DENY-CODES.md).
 
 ### Tool classes and human control
 
@@ -158,7 +173,10 @@ Optional settings shape the human step without changing the classes, and all of 
 | --- | --- |
 | `access.approverGroupsBySource` | Each source gets its own approvers and its own queue |
 | `approval.quorum` | A class needs more than one approver, for example two for `DESTRUCTIVE`. See [Approver quorum](CONFIGURATION.md#approver-quorum) |
+| `approval.notify` | A signed event tells the approvers when a request opens and when it is decided. See [Telling the approvers](CONFIGURATION.md#telling-the-approvers) |
 | `approval.grants` | An approver can answer a routine request with a grant limited by time and uses. See [Time-boxed grants](CONFIGURATION.md#time-boxed-grants) |
+| `approval.promoteOnRetry`, `vrp.previewOnHold` | A stock MCP client completes a held call by repeating it. See [Preview on hold](CONFIGURATION.md#preview-on-hold) |
+| `resources[].lookup` | Policy can name a thing by a name that survives a restart. See [Resource lookups](CONFIGURATION.md#resource-lookups) |
 
 ## OWASP MCP Top 10 coverage
 
@@ -196,9 +214,9 @@ A project does not modify its code. An operator selects the backend boundary tha
 
 ### Retained adopter state
 
-The repository includes **28 retained runs**: the 27 profiles ActiveMQ Classic, Airflow, BookKeeper, Apache Burr (incubating), Calcite/Avatica, CouchDB, Doris, Druid, an existing MCP server, Flink, Flume, Hadoop HDFS, HBase, Hive, Iceberg REST catalog, Ignite, Kafka and Kafka Connect, NiFi, Pinot, Pulsar, Ranger, Solr, Spark, Spark Connect, Storm, Superset, and ZooKeeper, plus the Spark and Iceberg tutorial scenario. Each run used own-host Aegis and a stock Apache Knox 3.0.0 process, with run materials in its adopter folder and an IDE-ready tutorial under [tutorials/](tutorials/).
+The repository includes **29 retained runs**: the 28 profiles ActiveMQ Classic, Airflow, BookKeeper, Apache Burr (incubating), Calcite/Avatica, CouchDB, Doris, Druid, an existing MCP server, Flink, Flume, Hadoop HDFS, HBase, Hive, Iceberg REST catalog, Ignite, Kafka and Kafka Connect, NiFi, Pinot, Pulsar, Ranger, SkyWalking, Solr, Spark, Spark Connect, Storm, Superset, and ZooKeeper, plus the Spark and Iceberg tutorial scenario. Each run used own-host Aegis and a stock Apache Knox 3.0.0 process, with run materials in its adopter folder and an IDE-ready tutorial under [tutorials/](tutorials/).
 
-Four more profiles ship as configuration for their product-stack run: Atlas, Cassandra, Impala, and Paimon. Each folder has the canonical YAML. The product each one still needs is on the [future roadmap](ROADMAP.md#future-roadmap-remaining-target-verification).
+Six more profiles ship as configuration and have not yet been run against a product: Atlas, AsterixDB, Cassandra, Impala, Paimon, and the issue-triage workload profile, which is contract-tested only. Each has its canonical YAML among the adapter configurations. The product each engine profile still needs is on the [future roadmap](ROADMAP.md#future-roadmap-remaining-target-verification).
 
 The catalog has 28 deployable adapter configurations and 133 tools. The comparison surface is 165 tools, including Kafka Admin reads and Apache Burr (incubating). Arrow, Beam, Hudi, Kudu, and Ozone are planned typed sources for a later release. See [Validation](VALIDATION.md), the [coverage contract](COVERAGE-0.1-VS-2.0.md), and the [adopter catalog](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/examples/adopters/README.md).
 
@@ -209,6 +227,7 @@ The catalog has 28 deployable adapter configurations and 133 tools. The comparis
 | Default Maven regression | governance controls, strict parsing, configuration loading, embedded-real Derby/ZooKeeper behavior, packaging, documentation contracts | a third-party service is running or compatible in your environment |
 | Contract/configuration harness | a YAML tool shape renders and is governed as declared | the target product/version exposes that REST route |
 | Retained real-engine two-door run | the named target version completed its recorded own-host and Knox scenario | every deployment topology, credential system, or future release |
+| Retained model gateway run (flow 3) | one run on 2026-12-11, on one machine, of an agent through a local LiteLLM 1.105.0 proxy started from LLMAO's code with LLMAO's hooks, a model on Amazon Bedrock and a local Apache Flink 1.20.1 MiniCluster, in front of the own host, with test names as requester and approvers | the flow behind Knox, with LLMAO's portal or with a token issued by the ASF, or with other LiteLLM versions, models or engines |
 | PostgreSQL provider and two gateway processes (`-Ppostgres-integration`) | real PostgreSQL shares approvals, nonces and rate windows across providers and across two gateway JVMs | replication, failover and backup behavior of your PostgreSQL deployment |
 
 ## Modules and responsibilities
@@ -226,6 +245,7 @@ The reactor is arranged so that the governance core remains host-neutral and opt
 | `aegis-gateway` | JDK HTTP(S) listener, stdio host, health/readiness/metrics bindings, shaded runnable jar | own-host deployment |
 | `aegis-source-jdbc` | typed JDBC metadata and governed SQL converter | configurations using `type: jdbc`; the operator supplies the backend driver |
 | `aegis-source-zookeeper` | typed ZooKeeper data-tree converter | configurations using `type: zookeeper` |
+| `aegis-source-a2a` | one A2A 1.0 agent as one governed tool | configurations using `type: a2a` |
 | `aegis-state-derby` | one-process durable local approval/rate/receipt state | `state.type: derby-local` |
 | `aegis-state-postgres` | shared PostgreSQL state provider for multi-replica approvals, receipts, rate, budget, and signed-serial high-water state | `state.type: postgres`; dated recorded-unattested evidence covers a temporary managed PostgreSQL run and two gateway processes on PostgreSQL 17.6 |
 | `aegis-knox3-extension` | Apache Knox 3.0 Service API endpoint and `Subject` identity bridge | Knox deployment; Knox dependencies remain `provided` |
@@ -385,6 +405,23 @@ Use this host integration when the platform already operates Knox for TLS, authe
 
 Knox decides who reaches the route. Aegis decides whether a particular MCP tool call is allowed and records the decision. The Aegis `host:` section is not active in Knox mode. Keep approvers on a non-impersonating topology path: a delegated identity can request work but cannot approve. [Knox extension](KNOX-EXTENSION.md#install) contains the precise jar, topology, endpoint, optional-plugin, and host-boundary instructions.
 
+## Optional: put Aegis behind a model gateway
+
+Use this flow when agents already reach their models through a model gateway such as a LiteLLM proxy like the one the LLMAO project runs. The model gateway keeps doing its job: keys, budgets, model access and the prompt log. Aegis is registered in it as one MCP server and decides each tool call. Aegis runs as its own host; nothing changes in the model gateway's code.
+
+1. Start the own host as in [Run the own-host front door](#run-the-own-host-front-door).
+2. Register Aegis in the model gateway as one MCP server over Streamable HTTP. The entry for LiteLLM 1.105.0 and a conformance test are in [`adopters/integrations/litellm`](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/adopters/integrations/litellm/README.md).
+3. Tell Aegis who each call is for. Either the model gateway signs a short-lived token for every MCP request, which Aegis verifies and maps to project groups (`host.identity.jwt.claimGroups`), or it authenticates as a named client and states the user in a header (`host.identity.assertion`). A signed token is verified; an asserted user is believed.
+4. Set `server.correlationHeader` to the header that carries the model gateway's request id, so one id joins the prompt log and the Aegis journal.
+5. Let a stock agent complete a held call with `approval.promoteOnRetry` and `vrp.previewOnHold`. People who approve sign in with their own credential, for example through `host.identity.secondary.jwt`, because a call that arrives for someone else can never approve.
+
+| What the model gateway decides | What Aegis decides |
+| --- | --- |
+| Which key may use which model, within which budget | Which tool call may run, on which resource, for which person |
+| What is written to the prompt log | Who else must approve, what the preview showed, what is journaled |
+
+[Responsible AI integration](RESPONSIBLE-AI-INTEGRATION.md) has the configuration for each step, and [Responsible AI with Aegis](responsible-ai/responcible-ai-with-aegis.md) is a retained run of the whole flow on Apache Flink 1.20.1, once without Aegis and once with it. That run used LiteLLM 1.105.0 with LLMAO's hooks and project keys. It did not use LLMAO's portal or a token issued by the ASF, and the flow has not been run behind Knox.
+
 ## State, audit, operations, and upgrades
 
 ### State choices
@@ -456,6 +493,7 @@ For a configuration/contract profile, read its prerequisite and treat the canoni
 | Configure a source or policy | [Adoption guide](ADOPTION-GUIDE.md) | [Configuration](CONFIGURATION.md) |
 | Sign which servers may start, or contain one in an incident | [Break-glass MCP servers](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/examples/break-glass-mcp-servers/README.md) | [`serverCatalog`](CONFIGURATION.md#servercatalog) |
 | Run Aegis beside a model gateway | [Responsible AI integration](RESPONSIBLE-AI-INTEGRATION.md) | [One agent, without and with Aegis](responsible-ai/responcible-ai-with-aegis.md) |
+| Build an approval screen, with queues, quorum and grants | [Approvals API](APPROVALS-API.md) | [Configuration](CONFIGURATION.md#approver-quorum) |
 | Review architecture and extension seams | [Architecture](ARCHITECTURE.md) | [Developer guide](DEVELOPER.md) |
 | Try Aegis end to end from an IDE | [Spark and Iceberg tutorial](TUTORIAL-SPARK-ICEBERG.md) | [all tutorials](TUTORIALS.md) |
 | Integrate Spark, Kafka, or existing MCP | [Plug and play](PLUG-AND-PLAY.md) | [engine tutorials](TUTORIALS.md) and adopter folders |

@@ -42,8 +42,11 @@ codes that need maintainer review before they become part of the registry.
 Notes:
 
 - Approval is evaluated after steps 5 to 8 (see ARCHITECTURE.md section 4) but keeps step number 4.
-- `approval.promoteOnRetry` does not change a code or a step. A call without a presented token is
-  not denied with `APPROVAL_REQUIRED` when a stored approval for that exact call is used.
+- The optional approval features do not change a code or a step. A call without a token is not
+  denied with `APPROVAL_REQUIRED` when a stored approval (`approval.promoteOnRetry`) or a grant in
+  force (`approval.grants`) covers that exact call. `APPROVAL_REQUIRED` is also the answer while a
+  quorum (`approval.quorum`) is not yet reached, and when one caller opens more than 100 new approval
+  requests in an hour.
 - With `resources[].lookup`, `SCOPE_DENIED` also covers a lookup that cannot be made or that returns
   no usable value. With `vrp.previewOnHold`, the receipt checked at step 9 can be the one the gateway
   kept when it held the call; a missing or invalid one is still `VRP_FAILED`.
