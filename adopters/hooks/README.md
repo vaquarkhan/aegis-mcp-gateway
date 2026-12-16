@@ -41,6 +41,10 @@ event whose id was already taken is answered 2xx and not handed on again. To dec
 still calls the Aegis admin API with their own credential. Tests:
 `python -m unittest test_approval_notify_receiver`.
 
+A receiver can put a link to the [approver console](../approval-console/README.md) into the message
+it sends: the address of the console, then `#request=` and the `approvalRequestId` of the event. The
+id is not a secret and stays in the fragment. A link never carries a token.
+
 ## How Aegis treats them
 
 - In `mode: ENFORCE`, any answer other than HTTP 200 with a literal boolean `allow` denies the call

@@ -105,6 +105,9 @@ tool is `DESTRUCTIVE` and policy denies everyone; work through the checklist abo
   `POST /aegis/v1/approvals/grants/{grantId}/revoke`. One source's queue is
   `GET /aegis/v1/approvals/source/{source}`. Every route, status and message is in
   [APPROVALS-API.md](APPROVALS-API.md).
+- A screen for the people who decide approvals: the reference
+  [approver console](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/adopters/approval-console/README.md),
+  a static page that calls these routes from the approver's browser with the approver's own token.
 - Catalog: `GET /aegis/v1/catalog`, then `POST /aegis/v1/catalog/{tool}/accept` with exactly one
   `Aegis-Definition-Digest: sha256:...` header copied from the reviewed quarantined entry; prompts
   use the same header at `/aegis/v1/prompts/{prompt}/accept`.
