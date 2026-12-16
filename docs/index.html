@@ -26,42 +26,79 @@ layout: null
   <link rel="stylesheet" href="assets/site.css">
 </head>
 <body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+  <nav class="site-nav" aria-label="Site">
+    <a class="site-brand" href="index.html">Aegis Gateway 2.0</a>
+    <ul>
+      <li><a href="#start">Start</a></li>
+      <li><a href="#guides">Guides</a></li>
+      <li><a href="#evidence">Evidence</a></li>
+      <li class="nav-divider"><a href="guide/handbook.html">Handbook</a></li>
+      <li><a href="guide/tutorials.html">Tutorials</a></li>
+      <li><a href="guide/security.html">Security</a></li>
+      <li><a href="guide/responsible-ai.html">Responsible AI</a></li>
+      <li class="nav-external"><a href="https://github.com/vaquarkhan/aegis-mcp-gateway">GitHub</a></li>
+    </ul>
+  </nav>
   <header>
     <h1>Aegis Gateway 2.0</h1>
     <p>A configuration-driven governance layer for MCP calls. It gives agents one controlled route to real systems, with typed resources, approvals, destructive-action receipts, and locally verifiable audit evidence.</p>
     <p><a class="button-link" href="guide/hello-world.html">Start the Hello World</a> <a class="button-link" href="guide/handbook.html">Open the user handbook</a></p>
     <img class="hero-image" src="assets/aegis-architecture.svg" alt="Aegis own-host and Apache Knox integration choices share a fixed governance core before configured backend sources.">
   </header>
-  <main>
+  <main id="main-content">
     <section class="evidence">
       <strong>Start from a working profile.</strong> Aegis ships named configurations, IDE tutorials, and retained own-host and Apache Knox runs for the systems below. Read the <a href="VALIDATION.html">validation report</a>, <a href="evidence/CLAIMS-MATRIX.html">claims matrix</a>, and <a href="https://github.com/vaquarkhan/aegis-mcp-gateway/tree/{{ site.github.source.branch }}/examples/adopters">adopter catalog</a> to see which target version each profile exercised.
     </section>
 
-    <h2>Start with your task</h2>
-    <div class="grid">
-      <article class="card"><h3><a href="guide/hello-world.html">Hello World</a></h3><p>Put Aegis into your IDE and Apache project development cycle: build, start a profile, point MCP at Aegis, send one prompt.</p></article>
-      <article class="card"><h3><a href="guide/handbook.html">User handbook</a></h3><p>A concise route map for application teams, operators, security reviewers, and plugin authors.</p></article>
-      <article class="card"><h3><a href="guide/security.html">Security and threat model</a></h3><p>Trust zones, STRIDE abuse cases TM01 to TM10, OWASP MCP Top 10 handling, S1 to S31 promises, and dated control-suite records with their attestation status.</p></article>
-      <article class="card"><h3><a href="guide/threat-modeling.html">Threat modeling and honest coverage</a></h3><p>The complete control plane, the controls enforced today, and a direct list of the open findings, the components Aegis does not own, and the checks that need a cluster or runtime.</p></article>
-      <article class="card"><h3><a href="guide/mcp-cve-containment.html">MCP CVE containment demo</a></h3><p>Three real MCP server CVE classes exploited directly, then denied or contained through Aegis, with before-and-after evidence from a real run.</p></article>
-      <article class="card"><h3><a href="guide/deploy.html">Deploy on AWS and your AI IDE</a></h3><p>Run the gateway image on EKS, ECS or EC2, then connect Kiro, Cursor, VS Code or Claude Desktop as a governed MCP server.</p></article>
-      <article class="card"><h3><a href="guide/responsible-ai.html">Responsible AI</a></h3><p>Where Aegis contributes: human oversight, accountability, privacy and least privilege at the MCP action boundary, mapped to NIST AI RMF and the EU AI Act.</p></article>
-      <article class="card"><h3><a href="RESPONSIBLE-AI-INTEGRATION.html">Aegis beside a model gateway</a></h3><p>The model gateway decides which model an agent may call. Aegis decides which action a tool call may take, for whom, and with whose approval. Identity, request id and approvals across the two.</p></article>
-        <article class="card"><h3><a href="responsible-ai/responcible-ai-with-aegis.html">Responsible AI with Aegis: one agent, two runs</a></h3><p>The same agent and the same sentence on a local Apache Flink 1.20.1 MiniCluster, first without Aegis and then with it. Protected jobs, two approvers, a time-boxed grant, and one request id across both logs, each backed by a retained evidence file.</p></article>
+    <h2 id="start">Start with your task</h2>
+    <section class="task-group primary" aria-labelledby="group-start">
+      <h3 id="group-start">Start here</h3>
+      <div class="grid">
+        <article class="card"><h4><a href="guide/hello-world.html">Hello World</a></h4><p>Put Aegis into your IDE and Apache project development cycle: build, start a profile, point MCP at Aegis, send one prompt.</p></article>
+        <article class="card"><h4><a href="guide/handbook.html">User handbook</a></h4><p>A concise route map for application teams, operators, security reviewers, and plugin authors.</p></article>
+        <article class="card"><h4><a href="ADOPTION-GUIDE.html">Adopt Aegis</a></h4><p>Connect an MCP server, declare REST tools, or choose a typed source without changing the governed project.</p></article>
+      </div>
+    </section>
+    <section class="task-group" aria-labelledby="group-connect">
+      <h3 id="group-connect">Connect and deploy</h3>
+      <div class="grid">
+        <article class="card"><h4><a href="guide/deploy.html">Deploy on AWS and your AI IDE</a></h4><p>Run the gateway image on EKS, ECS or EC2, then connect Kiro, Cursor, VS Code or Claude Desktop as a governed MCP server.</p></article>
+        <article class="card"><h4><a href="KNOX-EXTENSION.html">Apache Knox host integration</a></h4><p>Connect Aegis semantic governance to an existing Knox topology for perimeter, identity, and route admission.</p></article>
+        <article class="card"><h4><a href="guide/tutorials.html">All tutorials</a></h4><p>Deep-dive walkthroughs and one IDE-ready tutorial per verified Apache project, each from a retained real run.</p></article>
+        <article class="card"><h4><a href="tutorials/platform-mcp/">Tutorial: Platform MCP series</a></h4><p>One gateway over Kafka, Flink, Iceberg, and Spark — laptop proof, governance walkthrough, and AWS replay. <a href="guide/tutorials.html">Tutorials hub</a>.</p></article>
+        <article class="card"><h4><a href="TUTORIAL-SPARK-ICEBERG.html">Tutorial: Spark and Iceberg from your IDE</a></h4><p>A tiny Iceberg dataset, Spark Connect, and your IDE's agent governed by Aegis, with and without Knox. <a href="TUTORIALS.html">All tutorials</a>.</p></article>
+      </div>
+    </section>
+    <section class="task-group" aria-labelledby="group-security">
+      <h3 id="group-security">Security and governance</h3>
+      <div class="grid">
+        <article class="card"><h4><a href="guide/security.html">Security and threat model</a></h4><p>Trust zones, STRIDE abuse cases TM01 to TM10, OWASP MCP Top 10 handling, S1 to S31 promises, and dated control-suite records with their attestation status.</p></article>
+        <article class="card"><h4><a href="guide/threat-modeling.html">Threat modeling and honest coverage</a></h4><p>The complete control plane, the controls enforced today, and a direct list of the open findings, the components Aegis does not own, and the checks that need a cluster or runtime.</p></article>
+        <article class="card"><h4><a href="guide/mcp-cve-containment.html">MCP CVE containment demo</a></h4><p>Three real MCP server CVE classes exploited directly, then denied or contained through Aegis, with before-and-after evidence from a real run.</p></article>
+        <article class="card"><h4><a href="SECURITY.html">Security properties</a></h4><p>Full S1 to S31 table, documented limits, the <a href="THREAT-MODEL.html">threat model</a>, and <a href="evidence/SECURITY-VALIDATION.html">security validation</a>.</p></article>
+        <article class="card"><h4><a href="APPROVALS-API.html">Approvals API</a></h4><p>The routes an approval screen calls: one source's queue, and the message to show for each answer.</p></article>
+      </div>
+    </section>
+    <section class="task-group" aria-labelledby="group-responsible-ai">
+      <h3 id="group-responsible-ai">Responsible AI and model gateways</h3>
+      <div class="grid">
+        <article class="card"><h4><a href="guide/responsible-ai.html">Responsible AI</a></h4><p>Where Aegis contributes: human oversight, accountability, privacy and least privilege at the MCP action boundary, mapped to NIST AI RMF and the EU AI Act.</p></article>
+        <article class="card"><h4><a href="responsible-ai/responcible-ai-with-aegis.html">Responsible AI with Aegis: one agent, two runs</a></h4><p>The same agent and the same sentence on a local Apache Flink 1.20.1 MiniCluster, first without Aegis and then with it. Protected jobs, two approvers, a time-boxed grant, and one request id across both logs, each backed by a retained evidence file.</p></article>
         <article class="card"><h4><a href="TUTORIAL-RAI-MODEL-GATEWAY.html">Tutorial: put Aegis behind a model gateway</a></h4><p>Do it yourself on one machine, with no model and no cloud account: a LiteLLM proxy in front of Aegis, an allowed call, a denial, a held call, an approval, and the journal check.</p></article>
-      <article class="card"><h3><a href="APPROVALS-API.html">Approvals API</a></h3><p>The routes an approval screen calls: one source's queue, and the message to show for each answer.</p></article>
-      <article class="card"><h3><a href="guide/tutorials.html">All tutorials</a></h3><p>Deep-dive walkthroughs and one IDE-ready tutorial per verified Apache project, each from a retained real run.</p></article>
-      <article class="card"><h3><a href="guide/modules.html">Module reference</a></h3><p>What each core root-reactor module does, its principal configuration keys, and the security controls it enforces.</p></article>
-      <article class="card"><h3><a href="tutorials/platform-mcp/">Tutorial: Platform MCP series</a></h3><p>One gateway over Kafka, Flink, Iceberg, and Spark — laptop proof, governance walkthrough, and AWS replay. <a href="guide/tutorials.html">Tutorials hub</a>.</p></article>
-      <article class="card"><h3><a href="TUTORIAL-SPARK-ICEBERG.html">Tutorial: Spark and Iceberg from your IDE</a></h3><p>A tiny Iceberg dataset, Spark Connect, and your IDE's agent governed by Aegis, with and without Knox. <a href="TUTORIALS.html">All tutorials</a>.</p></article>
-      <article class="card"><h3><a href="ADOPTION-GUIDE.html">Adopt Aegis</a></h3><p>Connect an MCP server, declare REST tools, or choose a typed source without changing the governed project.</p></article>
-      <article class="card"><h3><a href="KNOX-EXTENSION.html">Apache Knox host integration</a></h3><p>Connect Aegis semantic governance to an existing Knox topology for perimeter, identity, and route admission.</p></article>
-      <article class="card"><h3><a href="SECURITY.html">Security properties</a></h3><p>Full S1 to S31 table, documented limits, the <a href="THREAT-MODEL.html">threat model</a>, and <a href="evidence/SECURITY-VALIDATION.html">security validation</a>.</p></article>
-      <article class="card"><h3><a href="VALIDATION.html">Verify evidence</a></h3><p>See dated regression records, test boundaries, and real-engine evidence classifications.</p></article>
-      <article class="card"><h3><a href="guide/developer.html">Developer guide</a></h3><p>Build, configure, connect an IDE, operate approvals and audit, and write sources, hooks, state and secret providers while preserving the engine’s fixed governance boundary.</p></article>
-    </div>
+        <article class="card"><h4><a href="RESPONSIBLE-AI-INTEGRATION.html">Aegis beside a model gateway</a></h4><p>The model gateway decides which model an agent may call. Aegis decides which action a tool call may take, for whom, and with whose approval. Identity, request id and approvals across the two.</p></article>
+      </div>
+    </section>
+    <section class="task-group" aria-labelledby="group-reference">
+      <h3 id="group-reference">Evidence and reference</h3>
+      <div class="grid">
+        <article class="card"><h4><a href="VALIDATION.html">Verify evidence</a></h4><p>See dated regression records, test boundaries, and real-engine evidence classifications.</p></article>
+        <article class="card"><h4><a href="guide/modules.html">Module reference</a></h4><p>What each core root-reactor module does, its principal configuration keys, and the security controls it enforces.</p></article>
+        <article class="card"><h4><a href="guide/developer.html">Developer guide</a></h4><p>Build, configure, connect an IDE, operate approvals and audit, and write sources, hooks, state and secret providers while preserving the engine’s fixed governance boundary.</p></article>
+      </div>
+    </section>
 
-    <section class="evidence">
+    <section class="evidence" id="guides">
       <h2>Learn from working integrations</h2>
       <p>Start with the system you already operate. These guides connect a practical configuration, a governed MCP surface, and the evidence that describes what was exercised.</p>
       <div class="grid">
@@ -75,7 +112,8 @@ layout: null
     <h2>How a destructive action becomes executable</h2>
     <img class="hero-image" src="assets/aegis-governance-flow.png" alt="Evaluate, preview, independently approve, commit audit intent and execute. Any denial prevents the backend call.">
 
-    <h2>Delivery evidence at a glance</h2>
+    <h2 id="evidence">Delivery evidence at a glance</h2>
+    <div class="table-wrap" role="region" aria-label="Delivery evidence table" tabindex="0">
     <table>
       <thead><tr><th>Surface</th><th>Evidence status</th><th>Where to go next</th></tr></thead>
       <tbody>
@@ -90,6 +128,7 @@ layout: null
         <tr><td>Knox extension</td><td>Knox 3.0.0 API-level tests, and a 2026-10-05 run of the current bundle inside a stock Knox 3.0.0 gateway against real ZooKeeper. Knox 3.1 needs a Jakarta build. An operator must validate their Knox topology and plugin set.</td><td><a href="KNOX-EXTENSION.html">Knox extension guide</a></td></tr>
       </tbody>
     </table>
+    </div>
 
     <section class="evidence warning">
       <strong>How to read a profile:</strong> each adopter page names the target version that was exercised and links the tutorial that walks through it.

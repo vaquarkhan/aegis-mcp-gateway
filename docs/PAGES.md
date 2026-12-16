@@ -15,7 +15,7 @@
 -->
 # GitHub Pages publishing notes
 
-`docs/index.html` is the public landing page, `docs/guide/hello-world.html` is the Hello World path for putting Aegis into an IDE and Apache project development cycle, `docs/guide/handbook.html` is the task-focused user handbook, and `docs/guide/security.html` is the HTML security and threat-model entry for reviewers. Those pages use local CSS and static visual assets; no Node, Ruby, Python, or container build is required to render them. Linked Markdown pages are rendered by GitHub Pages through Jekyll.
+`docs/index.html` is the public landing page, `docs/guide/hello-world.html` is the Hello World path for putting Aegis into an IDE and Apache project development cycle, `docs/guide/handbook.html` is the task-focused user handbook, and `docs/guide/security.html` is the HTML security and threat-model entry for reviewers. Those pages use local CSS and static visual assets; no Node, Ruby, Python, or container build is required to render them. Linked Markdown pages are rendered by GitHub Pages through Jekyll with the layout in `docs/_layouts/default.html`, which gives them the site navigation and the styles in `docs/assets/site.css`. The layout uses only Liquid that GitHub Pages supports without plugins or a theme. The hand-written pages declare `layout: null` and are published as they are.
 
 After a human maintainer commits the 2.0 package, enable GitHub Pages with **Deploy from a branch** and select the branch and `/docs` directory that contain these files. This repository intentionally has no automated publishing workflow: publication makes material public and must remain a reviewed human action.
 
