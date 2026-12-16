@@ -398,13 +398,19 @@ public final class AegisServer implements AutoCloseable {
     Map<String, List<String>> headers = new LinkedHashMap<>();
     ex.getRequestHeaders().forEach(headers::put);
     String origin = ex.getRequestHeaders().getFirst("Origin");
+    OwnServerPerimeter.RouteGroup group =
+        admin ? OwnServerPerimeter.RouteGroup.ADMIN : OwnServerPerimeter.RouteGroup.MCP;
     if ("OPTIONS".equals(ex.getRequestMethod())) {
-      preflight(ex, admin, origin);
+      preflight(ex, group, origin);
       return;
     }
     // CORS policy belongs at the HTTP boundary. The shared MCP/admin handlers retain their own
     // origin check too, so Knox and embedding hosts get the same non-browser origin defense.
-    if (origin != null && settings.cors().enabled() && !settings.cors().allowsOrigin(origin)) {
+    // With host.cors.routes, an origin is allowed on the listed routes only: on any other route it
+    // is refused here, although server.allowedOrigins (which both handlers share) lists it.
+    if (origin != null
+        && settings.cors().enabled()
+        && !settings.cors().allowsOrigin(group, origin)) {
       refuseBeforeBody(ex, McpHttpResponse.json(403, Map.of("error", "origin not allowed")));
       return;
     }
@@ -420,8 +426,7 @@ public final class AegisServer implements AutoCloseable {
     List<X509Certificate> peer = verifiedPeerChain(ex);
     OwnServerPerimeter.Admission admission =
         perimeter.admit(
-            admin ? OwnServerPerimeter.RouteGroup.ADMIN : OwnServerPerimeter.RouteGroup.MCP,
-            new McpHttpRequest(ex.getRequestMethod(), rel, headers, new byte[0], peer));
+            group, new McpHttpRequest(ex.getRequestMethod(), rel, headers, new byte[0], peer));
     afterAdmission(client, ex, admission);
     if (!admission.allowed()) {
       refuseBeforeBody(
@@ -537,9 +542,11 @@ public final class AegisServer implements AutoCloseable {
   }
 
   /** Browser preflight is evaluated by the perimeter before authentication or body read. */
-  private void preflight(HttpExchange ex, boolean admin, String origin) throws IOException {
+  private void preflight(HttpExchange ex, OwnServerPerimeter.RouteGroup route, String origin)
+      throws IOException {
     OwnServerPerimeter.Preflight result =
         perimeter.preflight(
+            route,
             origin,
             ex.getRequestHeaders().getFirst("Access-Control-Request-Method"),
             ex.getRequestHeaders().getFirst("Access-Control-Request-Headers"));
@@ -671,12 +678,24 @@ public final class AegisServer implements AutoCloseable {
     }
   }
 
-  /** Adds CORS response headers only for an explicitly configured, exact allowed origin. */
+  /**
+   * Adds CORS response headers only for an explicitly configured, exact allowed origin, and with
+   * {@code host.cors.routes} only on a route that key lists.
+   */
   private void applyCorsHeaders(HttpExchange ex) {
     String origin = ex.getRequestHeaders().getFirst("Origin");
     perimeter
-        .responseCorsHeaders(origin)
+        .responseCorsHeaders(routeOf(ex), origin)
         .forEach((name, value) -> ex.getResponseHeaders().set(name, value));
+  }
+
+  /** The route group an exchange was dispatched to; null for health, readiness and metrics. */
+  private OwnServerPerimeter.RouteGroup routeOf(HttpExchange ex) {
+    String context = ex.getHttpContext().getPath();
+    if (context.equals(settings.adminPath())) {
+      return OwnServerPerimeter.RouteGroup.ADMIN;
+    }
+    return context.equals(settings.mcpPath()) ? OwnServerPerimeter.RouteGroup.MCP : null;
   }
 
   @Override

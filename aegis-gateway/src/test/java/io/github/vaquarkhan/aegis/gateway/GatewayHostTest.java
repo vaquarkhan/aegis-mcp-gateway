@@ -697,6 +697,163 @@ class GatewayHostTest {
     }
   }
 
+  private static HttpResponse<String> optionsFrom(
+      HttpClient http, URI uri, String origin, String method) throws Exception {
+    return http.send(
+        HttpRequest.newBuilder(uri)
+            .header("Origin", origin)
+            .header("Access-Control-Request-Method", method)
+            .header("Access-Control-Request-Headers", "Authorization, Content-Type")
+            .method("OPTIONS", HttpRequest.BodyPublishers.noBody())
+            .build(),
+        HttpResponse.BodyHandlers.ofString());
+  }
+
+  private static HttpResponse<String> getFrom(HttpClient http, URI uri, String origin, String token)
+      throws Exception {
+    HttpRequest.Builder b = HttpRequest.newBuilder(uri).GET();
+    if (origin != null) {
+      b.header("Origin", origin);
+    }
+    if (token != null) {
+      b.header("Authorization", "Bearer " + token);
+    }
+    return http.send(b.build(), HttpResponse.BodyHandlers.ofString());
+  }
+
+  private static boolean hasCorsHeader(HttpResponse<String> r) {
+    return r.headers().map().keySet().stream()
+        .anyMatch(name -> name.toLowerCase(java.util.Locale.ROOT).startsWith("access-control-"));
+  }
+
+  /**
+   * An approver console's origin is allowed on the admin route only ({@code host.cors.routes}): on
+   * the MCP route it is refused exactly as an origin nobody registered, although {@code
+   * server.allowedOrigins}, which the MCP handler shares with the admin API, has to list it.
+   */
+  @Test
+  void corsRoutesKeepAConsoleOriginOffTheMcpRoute() throws Exception {
+    String console = "https://console.test";
+    String stranger = "https://attacker.test";
+    List<String> seen = Collections.synchronizedList(new ArrayList<>());
+    HttpServer backend = rest(seen);
+    Path cfg = config(backend.getAddress().getPort());
+    Map<String, Object> raw = new LinkedHashMap<>(Json.parseObject(Files.readString(cfg)));
+    Map<String, Object> host = new LinkedHashMap<>(JsonValues.asObject(raw.get("host")));
+    host.put(
+        "cors",
+        Map.of(
+            "allowedOrigins", List.of(console),
+            "allowedMethods", List.of("GET", "POST"),
+            "routes", List.of("admin")));
+    raw.put("host", host);
+    raw.put("server", Map.of("allowedOrigins", List.of(console)));
+    Files.writeString(cfg, Json.write(raw));
+    Gateway gw = GatewayFactory.build(cfg, BuildContext.defaults(dir).withEnv(ENV::get));
+    OwnServerSecuritySettings st =
+        OwnServerSecuritySettings.parse(gw.hostSection("host"), dir, ENV::get, Clock.systemUTC());
+    try (AegisServer server = new AegisServer(gw, st)) {
+      server.start();
+      int port = server.port();
+      HttpClient http = HttpClient.newHttpClient();
+      String approver = hs256(claims("bob", List.of("approvers")));
+      String analyst = hs256(claims("alice", List.of("analysts")));
+      URI mcp = URI.create("http://127.0.0.1:" + port + "/mcp");
+      URI whoami = URI.create("http://127.0.0.1:" + port + "/aegis/v1/whoami");
+      URI approvals = URI.create("http://127.0.0.1:" + port + "/aegis/v1/approvals");
+
+      // The admin route: the console's preflight and its calls work as before.
+      HttpResponse<String> adminPreflight = optionsFrom(http, approvals, console, "GET");
+      assertEquals(204, adminPreflight.statusCode(), adminPreflight.body());
+      assertEquals(
+          console, adminPreflight.headers().firstValue("Access-Control-Allow-Origin").orElse(null));
+      HttpResponse<String> me = getFrom(http, whoami, console, approver);
+      assertEquals(200, me.statusCode(), me.body());
+      assertEquals(console, me.headers().firstValue("Access-Control-Allow-Origin").orElse(null));
+      assertEquals("no-store", me.headers().firstValue("Cache-Control").orElse(null));
+      Map<String, Object> who = Json.parseObject(me.body());
+      assertEquals("bob", who.get("actor"));
+      assertEquals(false, who.get("delegated"));
+      assertEquals(true, who.get("approvesAllSources"));
+      assertEquals(List.of(), who.get("approvesSources"));
+      HttpResponse<String> queue = getFrom(http, approvals, console, approver);
+      assertEquals(200, queue.statusCode(), queue.body());
+      assertNotNull(Json.parseObject(queue.body()).get("serverTime"));
+      // whoami sits behind the same gate as every admin route.
+      assertEquals(401, getFrom(http, whoami, console, null).statusCode());
+      assertEquals(401, getFrom(http, whoami, null, "not-a-token").statusCode());
+      HttpResponse<String> strangerOnAdmin = getFrom(http, whoami, stranger, approver);
+      assertEquals(403, strangerOnAdmin.statusCode());
+      assertFalse(hasCorsHeader(strangerOnAdmin));
+
+      // The MCP route: the console's preflight is refused exactly as a stranger's.
+      HttpResponse<String> mcpPreflight = optionsFrom(http, mcp, console, "POST");
+      HttpResponse<String> strangerPreflight = optionsFrom(http, mcp, stranger, "POST");
+      assertEquals(403, mcpPreflight.statusCode(), mcpPreflight.body());
+      assertEquals(strangerPreflight.statusCode(), mcpPreflight.statusCode());
+      assertEquals(strangerPreflight.body(), mcpPreflight.body());
+      assertFalse(hasCorsHeader(mcpPreflight), mcpPreflight.headers().map().toString());
+
+      // And so is a cross-origin call that carries a valid credential: before authentication,
+      // before the handler, and without a header that would let the page read the answer.
+      Map<String, String> fromConsole = new LinkedHashMap<>(modernHeaders("flink_list_jobs"));
+      fromConsole.put("Origin", console);
+      HttpResponse<String> mcpCall =
+          post(
+              http,
+              port,
+              "/mcp",
+              analyst,
+              modernCall("flink_list_jobs", Map.of(), Map.of()),
+              fromConsole);
+      Map<String, String> fromStranger = new LinkedHashMap<>(modernHeaders("flink_list_jobs"));
+      fromStranger.put("Origin", stranger);
+      HttpResponse<String> strangerCall =
+          post(
+              http,
+              port,
+              "/mcp",
+              analyst,
+              modernCall("flink_list_jobs", Map.of(), Map.of()),
+              fromStranger);
+      assertEquals(403, mcpCall.statusCode(), mcpCall.body());
+      assertEquals("origin not allowed", Json.parseObject(mcpCall.body()).get("error"));
+      assertEquals(strangerCall.statusCode(), mcpCall.statusCode());
+      assertEquals(strangerCall.body(), mcpCall.body());
+      assertFalse(hasCorsHeader(mcpCall), mcpCall.headers().map().toString());
+      assertTrue(seen.isEmpty(), "the MCP handler and the backend were not reached: " + seen);
+
+      // A client that is not a browser page sends no Origin and is served as before.
+      HttpResponse<String> plain =
+          post(
+              http,
+              port,
+              "/mcp",
+              analyst,
+              modernCall("flink_list_jobs", Map.of(), Map.of()),
+              modernHeaders("flink_list_jobs"));
+      assertEquals(200, plain.statusCode(), plain.body());
+      assertEquals(1, seen.size());
+
+      // A path that belongs to neither route gets no CORS header once routes are named.
+      HttpResponse<String> health =
+          getFrom(http, URI.create("http://127.0.0.1:" + port + "/healthz"), console, null);
+      assertEquals(200, health.statusCode());
+      assertFalse(hasCorsHeader(health), health.headers().map().toString());
+    } finally {
+      backend.stop(0);
+    }
+
+    // A value outside the closed set stops startup and names the key.
+    Map<String, Object> bad = new LinkedHashMap<>(host);
+    bad.put("cors", Map.of("allowedOrigins", List.of(console), "routes", List.of("metrics")));
+    io.github.vaquarkhan.aegis.config.ConfigException e =
+        Assertions.assertThrows(
+            io.github.vaquarkhan.aegis.config.ConfigException.class,
+            () -> OwnServerSecuritySettings.parse(bad, dir, ENV::get, Clock.systemUTC()));
+    assertTrue(e.getMessage().startsWith("config.host.cors.routes "), e.getMessage());
+  }
+
   @Test
   void derbyLocalStateProviderIsDiscoveredByTheOwnServer() throws Exception {
     List<String> seen = Collections.synchronizedList(new ArrayList<>());

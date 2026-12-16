@@ -38,6 +38,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -75,6 +76,8 @@ import java.util.regex.Pattern;
  *     exposedHeaders: [Mcp-Session-Id]
  *     maxAgeSeconds: 600
  *     allowCredentials: false
+ *     # routes: [admin]                                     optional: mcp and/or admin; the origins are then
+ *     #                                                     browser origins on those routes only
  *   stdio: {actor: local-dev, groups: [analysts]}
  *   limits: {requestsPerMinute: 1200, authFailuresPerMinute: 20, lockoutSeconds: 300,   # per client address, pre-auth; off unless set
  *            trustedProxies: [10.0.0.0/8], maxTracked: 100000}   # X-Forwarded-For believed only from these
@@ -204,6 +207,11 @@ public record OwnServerSecuritySettings(
    * Explicit browser policy for the gateway's own MCP/admin listener. Origins are exact values, not
    * patterns: a browser credential must never be shared with an origin merely because it ends with
    * a familiar domain. An empty origin set disables CORS responses and preflight handling.
+   *
+   * @param routes the routes the policy applies to ({@code host.cors.routes}). Empty means the
+   *     policy is not scoped: it applies to every route, as it did before the key existed. When
+   *     routes are named, the allowed origins are browser origins on those routes only; on every
+   *     other route they are treated as any origin that is not allowed.
    */
   public record CorsPolicy(
       Set<String> allowedOrigins,
@@ -211,13 +219,50 @@ public record OwnServerSecuritySettings(
       Set<String> allowedHeaders,
       Set<String> exposedHeaders,
       long maxAgeSeconds,
-      boolean allowCredentials) {
+      boolean allowCredentials,
+      Set<OwnServerPerimeter.RouteGroup> routes) {
+
+    public CorsPolicy {
+      routes = routes == null ? Set.of() : Set.copyOf(routes);
+    }
+
+    /** A policy for every route: for hosts and tests written before {@code routes} existed. */
+    public CorsPolicy(
+        Set<String> allowedOrigins,
+        Set<String> allowedMethods,
+        Set<String> allowedHeaders,
+        Set<String> exposedHeaders,
+        long maxAgeSeconds,
+        boolean allowCredentials) {
+      this(
+          allowedOrigins,
+          allowedMethods,
+          allowedHeaders,
+          exposedHeaders,
+          maxAgeSeconds,
+          allowCredentials,
+          Set.of());
+    }
+
     public boolean enabled() {
       return !allowedOrigins.isEmpty();
     }
 
     public boolean allowsOrigin(String origin) {
       return origin != null && allowedOrigins.contains(origin);
+    }
+
+    /**
+     * True when the policy covers {@code route}. A request that belongs to no route group (health,
+     * readiness, discovery) is passed as null and is covered only by a policy that is not scoped.
+     */
+    public boolean appliesTo(OwnServerPerimeter.RouteGroup route) {
+      return routes.isEmpty() || (route != null && routes.contains(route));
+    }
+
+    /** True when {@code origin} is an allowed browser origin on {@code route}. */
+    public boolean allowsOrigin(OwnServerPerimeter.RouteGroup route, String origin) {
+      return appliesTo(route) && allowsOrigin(origin);
     }
   }
 
@@ -533,9 +578,35 @@ public record OwnServerSecuritySettings(
       corsHeaders =
           Set.of("authorization", "content-type", "mcp-protocol-version", "mcp-method", "mcp-name");
     }
+    // Optional: the routes the policy applies to. Without the key it applies to every route.
+    Set<OwnServerPerimeter.RouteGroup> corsRoutes =
+        EnumSet.noneOf(OwnServerPerimeter.RouteGroup.class);
+    if (cors.has("routes")) {
+      for (String route : cors.strings("routes")) {
+        switch (route) {
+          case "mcp" -> corsRoutes.add(OwnServerPerimeter.RouteGroup.MCP);
+          case "admin" -> corsRoutes.add(OwnServerPerimeter.RouteGroup.ADMIN);
+          default -> throw cors.error("routes", "must list mcp and/or admin; got '" + route + "'");
+        }
+      }
+      if (corsRoutes.isEmpty()) {
+        // An empty list would read as "no route" and mean "every route".
+        throw cors.error(
+            "routes", "must list mcp and/or admin; remove the key to cover every route");
+      }
+      if (corsOrigins.isEmpty()) {
+        throw cors.error("routes", "has no effect without allowedOrigins");
+      }
+    }
     CorsPolicy corsPolicy =
         new CorsPolicy(
-            corsOrigins, corsMethods, corsHeaders, corsExposed, corsMaxAge, corsCredentials);
+            corsOrigins,
+            corsMethods,
+            corsHeaders,
+            corsExposed,
+            corsMaxAge,
+            corsCredentials,
+            corsRoutes);
 
     ConfigNode stdio = root.child("stdio");
     CallerIdentity stdioId =
