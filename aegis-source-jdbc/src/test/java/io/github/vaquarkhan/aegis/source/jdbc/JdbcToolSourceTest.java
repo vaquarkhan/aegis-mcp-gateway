@@ -252,6 +252,8 @@ class JdbcToolSourceTest {
         "BIGINT", id.get("type"), "the type name comes from Derby, not from a test double");
     assertEquals(Boolean.FALSE, id.get("nullable"), "the real column is declared not null");
     assertEquals(List.of("ID"), b.get("primaryKey"), "Derby really does report the primary key");
+    assertEquals("APP", body(r).get("schema"));
+    assertEquals("ORDERS", body(r).get("table"));
   }
 
   // ------------------------------------------------------------------ bounds
@@ -446,5 +448,221 @@ class JdbcToolSourceTest {
         IllegalArgumentException.class,
         () -> new JdbcSettings("postgres://h/d", null, null, null, 10, 100, 5, false),
         "a url that is not a JDBC url must be refused at startup");
+  }
+
+  @Test
+  void exactSchemaAndTableEscapeLikeWildcards() throws Exception {
+    try (Connection c = DriverManager.getConnection(URL);
+        Statement st = c.createStatement()) {
+      st.executeUpdate("create schema \"ORDERS_1\"");
+      st.executeUpdate("create schema \"ORDERSX1\"");
+      st.executeUpdate("create table \"ORDERS_1\".\"A%B\" (exact_col int not null primary key)");
+      st.executeUpdate("create table \"ORDERS_1\".\"A123B\" (trap_col int not null primary key)");
+      st.executeUpdate(
+          "create table \"ORDERSX1\".\"A%B\" (other_schema_col int not null primary key)");
+    }
+
+    try {
+      JdbcToolSource src = source(READ_ONLY);
+
+      // Derby provides no searchStringEscape (""), so exact lookups with '_' or '%' must fail
+      // closed
+      // rather than silently expanding LIKE wildcards into ORDERSX1 or A123B.
+      ToolResult listRes = call(src, "jdbc_list_tables", Map.of("schema", "ORDERS_1"));
+      assertTrue(
+          listRes.isError(), "jdbc_list_tables must fail closed when driver lacks search escape");
+      assertTrue(
+          text(listRes).contains("search escape"),
+          () -> "expected fail-closed search-escape refusal, got: " + text(listRes));
+
+      ToolResult descSchemaRes =
+          call(src, "jdbc_describe_table", Map.of("schema", "ORDERS_1", "table", "A%B"));
+      assertTrue(
+          descSchemaRes.isError(),
+          "jdbc_describe_table with '_' schema must fail closed when driver lacks search escape");
+      assertTrue(
+          text(descSchemaRes).contains("search escape"),
+          () -> "expected fail-closed search-escape refusal, got: " + text(descSchemaRes));
+
+      ToolResult descTableRes =
+          call(src, "jdbc_describe_table", Map.of("schema", "ORDERSX1", "table", "A%B"));
+      assertTrue(
+          descTableRes.isError(),
+          "jdbc_describe_table with '%' table must fail closed when driver lacks search escape");
+      assertTrue(
+          text(descTableRes).contains("search escape"),
+          () -> "expected fail-closed search-escape refusal, got: " + text(descTableRes));
+    } finally {
+      try (Connection c = DriverManager.getConnection(URL);
+          Statement st = c.createStatement()) {
+        for (String ddl :
+            List.of(
+                "drop table \"ORDERS_1\".\"A%B\"",
+                "drop table \"ORDERS_1\".\"A123B\"",
+                "drop table \"ORDERSX1\".\"A%B\"",
+                "drop schema \"ORDERS_1\" restrict",
+                "drop schema \"ORDERSX1\" restrict")) {
+          try {
+            st.executeUpdate(ddl);
+          } catch (SQLException ignored) {
+          }
+        }
+      }
+    }
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void twoSchemasWithSameTableNameDoNotMixColumnsAndOmittedSchemaFailsClosed() throws Exception {
+    try (Connection c = DriverManager.getConnection(URL);
+        Statement st = c.createStatement()) {
+      st.executeUpdate("create schema billing");
+      st.executeUpdate("create schema analytics");
+      st.executeUpdate(
+          "create table billing.events (invoice_id int not null primary key, amount decimal(10,2))");
+      st.executeUpdate(
+          "create table analytics.events (session_id varchar(64) not null primary key, clicks int)");
+    }
+
+    try {
+      JdbcToolSource src = source(READ_ONLY);
+
+      ToolResult billingRes =
+          call(src, "jdbc_describe_table", Map.of("schema", "BILLING", "table", "EVENTS"));
+      assertFalse(billingRes.isError(), () -> text(billingRes));
+      List<Map<String, Object>> billingCols =
+          (List<Map<String, Object>>) body(billingRes).get("columns");
+      assertEquals(
+          List.of("INVOICE_ID", "AMOUNT"),
+          billingCols.stream().map(col -> col.get("name")).toList());
+
+      ToolResult analyticsRes =
+          call(src, "jdbc_describe_table", Map.of("schema", "ANALYTICS", "table", "EVENTS"));
+      assertFalse(analyticsRes.isError(), () -> text(analyticsRes));
+      List<Map<String, Object>> analyticsCols =
+          (List<Map<String, Object>>) body(analyticsRes).get("columns");
+      assertEquals(
+          List.of("SESSION_ID", "CLICKS"),
+          analyticsCols.stream().map(col -> col.get("name")).toList());
+
+      // Omitting schema when EVENTS exists in two schemas must fail closed (never merge columns)
+      ToolResult omittedSchemaRes = call(src, "jdbc_describe_table", Map.of("table", "EVENTS"));
+      assertTrue(
+          omittedSchemaRes.isError(),
+          "omitting schema when multiple schemas contain EVENTS must fail closed");
+    } finally {
+      try (Connection c = DriverManager.getConnection(URL);
+          Statement st = c.createStatement()) {
+        for (String ddl :
+            List.of(
+                "drop table billing.events",
+                "drop table analytics.events",
+                "drop schema billing restrict",
+                "drop schema analytics restrict")) {
+          try {
+            st.executeUpdate(ddl);
+          } catch (SQLException ignored) {
+          }
+        }
+      }
+    }
+  }
+
+  @Test
+  void describeSuccessBodyIncludesResolvedCatalogSchemaAndTable() throws Exception {
+    JdbcToolSource src = source(READ_ONLY);
+    ToolResult res = call(src, "jdbc_describe_table", Map.of("schema", "APP", "table", "ORDERS"));
+    assertFalse(res.isError(), () -> text(res));
+    Map<String, Object> b = body(res);
+    assertTrue(b.containsKey("catalog"), "describe body must include catalog key");
+    assertEquals("APP", b.get("schema"));
+    assertEquals("ORDERS", b.get("table"));
+  }
+
+  @Test
+  void maxMetadataRowsFailsClosedRatherThanReturningPartialScan() throws Exception {
+    try (Connection c = DriverManager.getConnection(URL);
+        Statement st = c.createStatement()) {
+      st.executeUpdate("create schema dense_meta");
+      for (int i = 1; i <= 6; i++) {
+        st.executeUpdate("create table dense_meta.tbl_" + i + " (id int not null primary key)");
+      }
+    }
+
+    try {
+      // Configure tight maxMetadataRows=3 (with maxRows=2) via JdbcToolSourceFactory
+      ToolSource tightSrc =
+          new JdbcToolSourceFactory()
+              .create(
+                  "sales",
+                  new ConfigNode(
+                      "source.settings", Map.of("url", URL, "maxRows", 2, "maxMetadataRows", 3)),
+                  BuildContext.defaults(Path.of(".")));
+
+      ToolResult res = call(tightSrc, "jdbc_list_tables", Map.of("schema", "DENSE_META"));
+      assertTrue(
+          res.isError(),
+          "jdbc_list_tables must fail closed when matching tables exceed maxMetadataRows");
+    } finally {
+      try (Connection c = DriverManager.getConnection(URL);
+          Statement st = c.createStatement()) {
+        for (int i = 1; i <= 6; i++) {
+          try {
+            st.executeUpdate("drop table dense_meta.tbl_" + i);
+          } catch (SQLException ignored) {
+          }
+        }
+        try {
+          st.executeUpdate("drop schema dense_meta restrict");
+        } catch (SQLException ignored) {
+        }
+      }
+    }
+  }
+
+  @Test
+  void primaryKeyColumnsExceedingMaxRowsRefusesRatherThanReturningPartialKey() throws Exception {
+    try (Connection c = DriverManager.getConnection(URL);
+        Statement st = c.createStatement()) {
+      st.executeUpdate(
+          """
+              create table composite_pk_orders (
+                tenant_id int not null,
+                account_id int not null,
+                entry_seq int not null,
+                amount decimal(12, 2),
+                primary key (tenant_id, account_id, entry_seq)
+              )
+              """);
+    }
+
+    try {
+      // maxRows = 2 < 3 primary-key columns; maxMetadataRows = 50 allows column scan to finish
+      // so the primary-key bound specifically triggers refusal
+      ToolSource tightPkSrc =
+          new JdbcToolSourceFactory()
+              .create(
+                  "sales",
+                  new ConfigNode(
+                      "source.settings", Map.of("url", URL, "maxRows", 2, "maxMetadataRows", 50)),
+                  BuildContext.defaults(Path.of(".")));
+
+      ToolResult res =
+          call(
+              tightPkSrc,
+              "jdbc_describe_table",
+              Map.of("schema", "APP", "table", "COMPOSITE_PK_ORDERS"));
+      assertTrue(
+          res.isError(),
+          "jdbc_describe_table must fail closed when primary-key rows exceed maxRows");
+    } finally {
+      try (Connection c = DriverManager.getConnection(URL);
+          Statement st = c.createStatement()) {
+        try {
+          st.executeUpdate("drop table composite_pk_orders");
+        } catch (SQLException ignored) {
+        }
+      }
+    }
   }
 }

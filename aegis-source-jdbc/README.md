@@ -40,9 +40,11 @@ the length of each value. Whether a call may run at all is decided by the engine
    | `driverClass` | none | Loaded with `Class.forName` at startup; a missing class fails startup. Without it, JDBC 4 discovery applies. |
    | `userEnv`, `passwordEnv` | none | Names of environment variables, looked up through `BuildContext.env()`. A named variable that is unset or empty fails startup. |
    | `maxRows` | `200` | 1 to 10000. |
+   |  `maxMetadataRows`   |`max(10000, maxRows + 1)`     |   Hard upper bound on metadata rows scanned during `jdbc_list_schemas`, `jdbc_list_tables`, and `jdbc_describe_table` column inspection. Minimum `maxRows + 1`, maximum `1000000`. Fails closed if exceeded rather than returning a partial list.   |
    | `maxCellChars` | `4096` | 16 to 1000000. |
    | `loginTimeoutSeconds` | `15` | 1 to 600; passed to `DriverManager.setLoginTimeout`. |
    | `allowWrites` | `false` | `true` also offers `jdbc_execute_statement`. |
+   
 
 3. **Tools.** `JdbcToolSource.discover()` returns six tools and adds `jdbc_execute_statement` only when
    `allowWrites` is true. Every input schema sets `additionalProperties: false`; names are limited to
@@ -141,6 +143,13 @@ MCP call -> engine controls -> allowed
 | `jdbc_run_query` | `JdbcToolSource` | One read-only statement in `sql`, checked by `SqlReadOnlyHook.firstProblem`. |
 | `jdbc_execute_statement` | `JdbcToolSource` | One statement in `sql` via `executeUpdate`; offered only with `allowWrites: true`. |
 
+### Metadata Scoping & Identifier Rules
+
+- **Exact `schema` / `table` vs. `namePattern`:** `catalog`, `schema`, and `table` are exact object filters. Any SQL `LIKE` wildcard characters (`%` or `_`) in `schema` or `table` are escaped with `DatabaseMetaData.getSearchStringEscape()`; if a wildcard is supplied and the driver returns no usable search escape character, the call fails closed rather than running an unescaped `LIKE` query. Only `namePattern` on `jdbc_list_tables` performs `LIKE` pattern matching.
+- **Null / empty filters:** Omitting or passing an empty `catalog` or `schema` (when permitted by the adopter's `inputSchema`) searches across visible catalogs/schemas and fails closed if `jdbc_describe_table` matches tables in more than one schema.
+- **Identifier normalization & fail-closed case checks:** Identifiers are normalized according to the driver's unquoted identifier casing (`storesUpperCaseIdentifiers` / `storesLowerCaseIdentifiers`) while preserving exact case when multiple distinct case-folded matches exist; ambiguous case collisions fail closed.
+- **Resolved identity & scan bounds:** `jdbc_describe_table` returns the resolved `catalog`, `schema`, and `table` alongside `columns` and `primaryKey`. Metadata scans fail closed at `maxMetadataRows`, and primary-key discovery fails closed if a table's primary-key rows exceed `maxRows`.
+- **Adopter schema requirements:** The shipped Hive and Calcite adopter configurations require `schema` on `jdbc_list_tables` and `jdbc_describe_table` (`required: [schema]` / `required: [schema, table]`) and bind `<prefix>:table:<schema>.<table>` resource identifiers.
 ## Failure behaviour
 
 - A `SQLException` whose SQLState starts with `08` or `57` becomes an `ExecutionException`

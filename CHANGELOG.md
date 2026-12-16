@@ -16,7 +16,11 @@
 # Changelog
 
 ## 2.0.0 (unreleased)
-
+- **JDBC metadata identity and exact scoping (#74):**
+  - `jdbc_list_tables` and `jdbc_describe_table` normalize catalog, schema, and table identifiers against `DatabaseMetaData` identifier rules, fail closed on ambiguous case matches or missing schemas when multiple schemas define the same table, and return resolved `catalog`, `schema`, and `table` fields on `jdbc_describe_table`.
+  - Exact `schema` and `table` filters escape SQL `LIKE` wildcards (`%` and `_`) using `DatabaseMetaData.getSearchStringEscape()`, failing closed when a wildcard character is present and the driver provides no usable escape character.
+  - Added `maxMetadataRows` (default `max(10000, maxRows + 1)`) so metadata scans fail closed rather than returning partial results, and primary-key lookups fail closed when primary-key rows exceed `maxRows`.
+  - Updated shipped Hive and Calcite adopter profiles (`hive.yaml`, `calcite.yaml`, and their `own-host` / `knox` copies) to require `schema` on `jdbc_list_tables` and `jdbc_describe_table` and bind `schema` + `table` resource pointers (`<prefix>:table:<schema>.<table>`).
 - Source NOTICE now contains project attribution only; trademark guidance is in the README.
   All four shaded bundles assemble binary-specific LICENSE/NOTICE files without resource collisions,
   retain upstream and nested legal texts, and verify their legal content and dependency inventory
