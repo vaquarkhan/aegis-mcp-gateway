@@ -23,7 +23,7 @@ code, no rebuild. You write one configuration file and pick a front door.
 | Your project has... | Use | Example |
 | --- | --- | --- |
 | an MCP server (HTTP or stdio) | `type: mcp` | `adopters/configurations/existing-mcp-server/existing-mcp-server.yaml` |
-| a REST API | `type: http` (declarative tools) | `adopters/configurations/flink/flink.yaml`, `adopters/configurations/spark/spark.yaml`, `adopters/configurations/iceberg/iceberg.yaml`, `adopters/configurations/kafka/kafka.yaml` (Kafka Connect), plus the REST entries in the **27 deployable adapter configurations and 123 tools** under `adopters/configurations/adapters/` |
+| a REST API | `type: http` (declarative tools) | `adopters/configurations/flink/flink.yaml`, `adopters/configurations/spark/spark.yaml`, `adopters/configurations/iceberg/iceberg.yaml`, `adopters/configurations/kafka/kafka.yaml` (Kafka Connect), plus the REST entries in the **28 deployable adapter configurations and 133 tools** under `adopters/configurations/adapters/` |
 | only a Java client library or a non-REST protocol | a `ToolSourceFactory` plugin | `adopters/configurations/kafka/kafka.yaml` with `type: kafka-admin`; the JDBC and ZooKeeper converter sources |
 
 ## Step 1a: govern an existing MCP server
@@ -68,7 +68,7 @@ To try it, copy the shipped profile, set the source URL, classify tools and reso
 ## Step 1b: check whether your engine already ships a config
 
 Aegis 0.1 had one Maven module per engine (`mcp-adapter-<engine>`). In 2.0, 24 usable 0.1
-surfaces plus the new Apache Burr (incubating) integration are **27 deployable adapter folders and 123 tools** under
+surfaces plus four 2.0 additions (Apache Burr (incubating), Apache AsterixDB, Apache SkyWalking and the issue-triage workload profile) are **28 deployable adapter folders and 133 tools** under
 [`adopters/configurations/adapters/`](https://github.com/vaquarkhan/aegis-mcp-gateway/tree/{{ site.github.source.branch }}/adopters/configurations/adapters). Each folder contains a
 same-named executable YAML profile and developer README. Most use
 `type: http`; Hive and Calcite use the JDBC converter, and ZooKeeper combines its real AdminServer HTTP
@@ -79,10 +79,12 @@ sources, not product configuration, because their former HTTP routes did not exi
 | --- | --- |
 | Messaging and streaming | ActiveMQ, Pulsar, Storm |
 | Storage and tables | Hadoop HDFS, HBase, Cassandra, CouchDB, Ignite, BookKeeper, Paimon |
-| Query and analytics | Hive, Impala, Calcite, Druid, Doris, Pinot, Solr, Superset |
+| Query and analytics | Hive, Impala, Calcite, Druid, Doris, Pinot, Solr, Superset, AsterixDB |
 | Pipelines and flow | Airflow, NiFi, Flume |
 | Governance and coordination | Atlas, Ranger, ZooKeeper |
 | Agent state and traces | Burr |
+| Observability | SkyWalking |
+| Responsible AI workloads | Issue triage (GitHub Issues API) |
 
 Each adopter directory contains its executable YAML profile and developer README:
 
@@ -91,8 +93,8 @@ java -jar aegis-gateway/target/aegis-gateway-2.0.0-SNAPSHOT-all.jar \
   --config adopters/configurations/adapters/airflow/airflow.yaml
 ```
 
-`AdapterConfigsTest` derives its inventory directly from the configurations: **27 deployable adapter
-configurations and 123 tools** are parsed, governed, and checked against the applicable source
+`AdapterConfigsTest` derives its inventory directly from the configurations: **28 deployable adapter
+configurations and 133 tools** are parsed, governed, and checked against the applicable source
 contract. Converter behaviour is additionally tested against real embedded Apache software (Derby for
 JDBC and ZooKeeper for the data-tree client). The current real-engine compatibility status for every
 adapter is the source of truth in [VALIDATION.md](VALIDATION.md). A configuration becomes
@@ -173,6 +175,42 @@ gate who reaches the route at all. Aegis then governs each tool call. The `host:
 ignored in Knox mode. Use JSON, or YAML if the Knox classpath has snakeyaml (Knox 3.0.0 ships 2.4).
 Details are in [KNOX-EXTENSION.md](KNOX-EXTENSION.md).
 
+## Step 5c: put the gateway behind a model gateway (a LiteLLM proxy like the one the LLMAO project runs)
+
+This is step 5a with one more piece in front. Agents keep one key for the model gateway, and the model
+gateway forwards their tool calls to Aegis as one registered MCP server.
+
+```yaml
+server:
+  correlationHeader: X-Request-Id        # the model gateway's request id, on every audit record
+host:
+  identity:
+    type: jwt
+    jwt:                                 # the token the model gateway signs for each MCP request
+      issuer: https://gateway.example.org
+      audience: aegis
+      jwksUri: https://gateway.example.org/.well-known/jwks.json
+      claimGroups:
+        - {claim: /act/sub, mapFile: teams.json}   # team id of the key -> "project:<name>"
+    secondary:
+      jwt:                               # people who approve sign in elsewhere
+        issuer: https://portal.example.org
+        audience: aegis-admin
+        jwksUri: https://portal.example.org/jwks
+approval:
+  promoteOnRetry: true                   # the agent repeats the same call once it is approved
+vrp:
+  previewOnHold: true                    # the gateway runs the dry run and shows it to the approvers
+```
+
+Where the model gateway cannot sign a token, it can authenticate as a named client and state the user
+in a header (`host.identity.assertion`). That user is believed, not verified. Both shapes, the LiteLLM
+registration and a conformance test are in
+[RESPONSIBLE-AI-INTEGRATION.md](RESPONSIBLE-AI-INTEGRATION.md), and a retained run of the whole flow
+is in [Responsible AI with Aegis](responsible-ai/responcible-ai-with-aegis.md). The flow was run once,
+on one machine, with `litellm[proxy]==1.105.0` on the own host. It has not been run behind Knox,
+with LLMAO's portal or with a token issued by the ASF.
+
 ## Step 6: operate
 
 - **Audit:** `java -jar aegis-gateway-...-all.jar --verify-audit audit/aegis.jsonl` verifies the hash chain.
@@ -192,6 +230,7 @@ Nothing in its code. It may want to:
 
 - give Aegis a service credential (for example a catalog token), referenced by `tokenEnv`;
 - allow the gateway's network address in its own firewall.
+
 ## Durable state without an external database
 
 The default `state.type: memory` is appropriate for development and one process that can lose pending

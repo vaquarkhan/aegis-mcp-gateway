@@ -21,6 +21,7 @@ import io.github.vaquarkhan.aegis.engine.control.InjectionScreen;
 import io.github.vaquarkhan.aegis.engine.control.OutputGuard;
 import io.github.vaquarkhan.aegis.engine.control.RateLimiter;
 import io.github.vaquarkhan.aegis.engine.control.ScopeRule;
+import io.github.vaquarkhan.aegis.engine.control.ValueBudget;
 import io.github.vaquarkhan.aegis.engine.model.ToolClass;
 import io.github.vaquarkhan.aegis.engine.spi.DecisionListener;
 import java.util.EnumSet;
@@ -55,6 +56,7 @@ public record GovernanceSettings(
     boolean vrpEnabled,
     List<ScopeRule> scopes,
     RateLimiter rateLimiter,
+    ValueBudget valueBudget,
     InjectionScreen argumentScreen,
     OutputGuard outputGuard,
     EgressGuard egressGuard,
@@ -62,6 +64,40 @@ public record GovernanceSettings(
     boolean advertiseControlArguments,
     boolean auditArguments,
     List<DecisionListener> listeners) {
+
+  /** Settings with listeners and without value budgets (compatibility constructor). */
+  public GovernanceSettings(
+      String gatewayName,
+      Set<String> writeGroups,
+      Set<String> destructiveGroups,
+      Set<ToolClass> approvalRequiredFor,
+      boolean vrpEnabled,
+      List<ScopeRule> scopes,
+      RateLimiter rateLimiter,
+      InjectionScreen argumentScreen,
+      OutputGuard outputGuard,
+      EgressGuard egressGuard,
+      List<HookBinding> hooks,
+      boolean advertiseControlArguments,
+      boolean auditArguments,
+      List<DecisionListener> listeners) {
+    this(
+        gatewayName,
+        writeGroups,
+        destructiveGroups,
+        approvalRequiredFor,
+        vrpEnabled,
+        scopes,
+        rateLimiter,
+        ValueBudget.DISABLED,
+        argumentScreen,
+        outputGuard,
+        egressGuard,
+        hooks,
+        advertiseControlArguments,
+        auditArguments,
+        listeners);
+  }
 
   /** Settings without decision listeners (metrics off). */
   public GovernanceSettings(
@@ -86,6 +122,7 @@ public record GovernanceSettings(
         vrpEnabled,
         scopes,
         rateLimiter,
+        ValueBudget.DISABLED,
         argumentScreen,
         outputGuard,
         egressGuard,
@@ -99,6 +136,8 @@ public record GovernanceSettings(
     listeners = listeners == null ? List.of() : List.copyOf(listeners);
     gatewayName = gatewayName == null || gatewayName.isBlank() ? "aegis" : gatewayName;
     writeGroups = writeGroups == null ? Set.of() : Set.copyOf(writeGroups);
+    rateLimiter = rateLimiter == null ? RateLimiter.DISABLED : rateLimiter;
+    valueBudget = valueBudget == null ? ValueBudget.DISABLED : valueBudget;
     destructiveGroups =
         destructiveGroups == null || destructiveGroups.isEmpty()
             ? writeGroups

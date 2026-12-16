@@ -24,12 +24,14 @@ outputs in each one are copied from a recorded run; the files they use are in
 
 | Tutorial | Engines | Front doors | IDE setup and prompts | Start here if you... |
 | --- | --- | --- | --- | --- |
-| [Platform MCP series (Parts 1–3)](tutorials/platform-mcp/README.md) | Kafka 3.9.1, Flink 1.20.1, Iceberg 1.10.1, Spark 4.0.1 behind one gateway | own host; Part 3 on AWS (Cognito) | Cursor, Kiro, VS Code, Claude Desktop, Gemini CLI | want one story across four engines, approvals, audit, and a cloud replay |
+| [Platform MCP series (Parts 1 to 3)](tutorials/platform-mcp/README.md) | Kafka 3.9.1, Flink 1.20.1, Iceberg 1.10.1, Spark 4.0.1 behind one gateway | own host; Part 3 on AWS (Cognito) | Cursor, Kiro, VS Code, Claude Desktop, Gemini CLI | want one story across four engines, approvals, audit, and a cloud replay |
 | [Spark and Iceberg from your IDE](TUTORIAL-SPARK-ICEBERG.md) | Spark 4.0.1 (Spark Connect) with Iceberg 1.10.1 tables on a REST catalog | own host and Knox 3.0.0 | VS Code, Kiro, Cursor, Claude Desktop, MCP Python SDK | want the complete developer path: tiny dataset, IDE agent, governed change, both flavors |
 | [Spark and Spark Connect](TUTORIAL-SPARK-AND-SPARK-CONNECT.md) | Spark 4.0.1: monitoring REST API and Spark Connect | own host | scripted client | run Spark jobs and SQL through an agent |
 | [Iceberg REST catalog](TUTORIAL-ICEBERG.md) | Iceberg 1.10.1 `RESTCatalogServer` | own host | scripted client | govern catalog operations: namespaces, properties, drops |
 | [Kafka and Kafka Connect](TUTORIAL-KAFKA-AND-KAFKA-CONNECT.md) | Kafka 3.9.1 KRaft broker and Connect worker | own host | scripted client | govern topics and connectors |
 | [Flink](TUTORIAL-FLINK.md) | Flink 1.20.1 | own host | scripted client | govern jobs, savepoints and cancellation |
+| [Responsible AI with Aegis: one agent, two runs](responsible-ai/responcible-ai-with-aegis.md) | Flink 1.20.1 behind a LiteLLM 1.105.0 proxy with LLMAO's hooks, and a model on Amazon Bedrock | own host behind a model gateway | a stock MCP agent ([run_story.py](responsible-ai/harness/run_story.py)) | already reach models through a model gateway and want the same agent without and with Aegis: protected jobs, two approvers, grants, one request id |
+| [Put Aegis behind a model gateway](TUTORIAL-RAI-MODEL-GATEWAY.md) | A LiteLLM 1.105.0 proxy in front of Aegis, with a small stand-in job service as the backend. No model and no cloud account are needed | own host behind a model gateway | plain HTTP requests in PowerShell and curl, and the MCP server entry for a client | want to do the model gateway setup yourself in one sitting: register Aegis, see an allowed call, a denial and a held call, approve it, and check the journal |
 | [Flink Docker quickstart](TUTORIAL-QUICKSTART-FLINK-AS-BACKEND.md) | Flink 1.20.1 JobManager in Docker | own host | curl / PowerShell | want the shortest path: Docker Flink plus the maintained tutorial config |
 | [Break-glass MCP servers](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/examples/break-glass-mcp-servers/README.md) | Spark 4.0.1, Kafka 3.9.1, Iceberg 1.10.1 and Flink 1.20.1, one independent server each | own host and stdio; Knox steps in each README | IDE settings in each README | want a signed server catalog and incident containment end to end |
 
@@ -86,7 +88,7 @@ IDEs themselves were not driven by a test.
 
 ## Projects without a tutorial
 
-Atlas, AsterixDB, Cassandra, Impala and Paimon have a configuration profile that passes the
+Atlas, AsterixDB, Cassandra, Impala, Paimon and the issue-triage workload profile have a configuration profile that passes the
 contract test, which proves route rendering and governance order, not that the product answers. None has
 a real run on record, so none has a tutorial.
 
@@ -96,11 +98,12 @@ configuration with no kept run:
 
 | Project | Configuration walkthrough |
 | --- | --- |
-| Apache Atlas | [adapters/atlas/README.md](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/main/adopters/configurations/adapters/atlas/README.md) |
-| Apache AsterixDB | [adapters/asterixdb/README.md](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/main/adopters/configurations/adapters/asterixdb/README.md) |
-| Apache Cassandra | [adapters/cassandra/README.md](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/main/adopters/configurations/adapters/cassandra/README.md) |
-| Apache Impala | [adapters/impala/README.md](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/main/adopters/configurations/adapters/impala/README.md) |
-| Apache Paimon | [adapters/paimon/README.md](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/main/adopters/configurations/adapters/paimon/README.md) |
+| Apache Atlas | [adapters/atlas/README.md](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/adopters/configurations/adapters/atlas/README.md) |
+| Apache AsterixDB | [adapters/asterixdb/README.md](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/adopters/configurations/adapters/asterixdb/README.md) |
+| Apache Cassandra | [adapters/cassandra/README.md](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/adopters/configurations/adapters/cassandra/README.md) |
+| Apache Impala | [adapters/impala/README.md](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/adopters/configurations/adapters/impala/README.md) |
+| Issue triage (GitHub Issues API) | [adapters/issue-triage/README.md](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/adopters/configurations/adapters/issue-triage/README.md) |
+| Apache Paimon | [adapters/paimon/README.md](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/adopters/configurations/adapters/paimon/README.md) |
 
 The status and blocker of each are in
 [examples/adopters/README.md](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/examples/adopters/README.md) and

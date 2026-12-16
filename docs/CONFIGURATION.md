@@ -65,6 +65,33 @@ The own host parses `host:` with the same lookup, so `host.identity.static.token
 | `maxRequestBytes` | 1 MiB | Inbound JSON bound |
 | `sessionIdleSeconds` / `maxSessions` | 1800 / 10000 | Legacy session limits |
 | `name` / `version` | gateway name / build | serverInfo |
+| `correlationHeader` | - | Name of the HTTP request header that carries the calling system's request id, for example `X-Request-Id`. Off unless set. See [Correlation id](#correlation-id) |
+
+
+### Correlation id
+
+A system in front of the gateway (a model gateway, a portal) usually has its own request id. Aegis
+records it so one id joins that system's record to the Aegis journal and span.
+
+- **Where it is read.** The single-valued HTTP header named in `server.correlationHeader` first,
+  when one is configured and it carries an accepted value. That header is set by the system in
+  front of the gateway, so the client cannot replace it: a value in
+  `params._meta["io.github.vaquarkhan.aegis/correlationId"]` is then ignored. Without a configured
+  header, or without an accepted value in it, the `_meta` value is used, on every transport.
+- **What is accepted.** 1 to 128 characters from `A-Z a-z 0-9 . _ : -`. Anything else, or a repeated
+  header, is ignored. When neither carries an accepted value, the request is served without a
+  correlation id.
+- **Where it goes.** Every audit record of the request (`correlationId`), including the approval
+  records of a request that call opened, the decision block returned to the client, and the span
+  attribute `aegis.correlation_id`. An approval record keeps the id of the call that opened the
+  request. A later call that reuses the request does not replace it.
+- **Trace id.** A valid W3C `traceparent` always decides the trace id. When the request has none and
+  the correlation id is a UUID or 32 hex characters, it is also used as the trace id (lower case, no
+  dashes). Any other correlation id leaves the trace id random.
+
+It is an identifier and no control reads it. Headers that carry credentials or protocol state
+(`Authorization`, `Cookie`, `traceparent`, the `Mcp-*` headers and similar) are refused as
+`correlationHeader`, because the value is written to the journal.
 
 ## `access`, `approval`, `vrp`
 
@@ -72,13 +99,49 @@ The own host parses `host:` with the same lookup, so `host.identity.static.token
 | --- | --- | --- |
 | `access.writeGroups` | `[]` | May call MUTATE (0.1 "write unlock"); others get `READONLY_CALLER` |
 | `access.destructiveGroups` | = writeGroups | May call DESTRUCTIVE |
-| `access.approverGroups` | `[]` | May decide approvals and accept quarantined tools |
+| `access.approverGroups` | `[]` | May decide approvals for every source and accept quarantined tools |
+| `access.approverGroupsBySource` | `{}` | Source id to a non-empty list of groups that may see and decide approval requests for that source only, in addition to `approverGroups`. Each id must be a declared source. See [Approvers for one source](#approvers-for-one-source) |
 | `access.auditVerifierGroups` | `[]` | May call the fixed-journal `GET /audit/verify` endpoint. This role is independent of approvers; an empty set disables verification for every caller. |
 | `approval.keyEnv` / `approval.keyFile` | - | HMAC key, at least 32 bytes. `keyEnv` wins when both are set. Without a key or approver groups, approval-required calls are denied |
 | `approval.requiredFor` | `[MUTATE, DESTRUCTIVE]` | Classes needing per-call approval. READ stops startup. An explicit empty list turns per-call approval off for every class, so use it only in tests |
 | `approval.requestTtlSeconds` / `tokenTtlSeconds` | 1800 / 600 | Lifetimes |
 | `approval.advertiseControlArguments` | `true` | Show `approvalToken` / `dryRun` / `dryRunReceipt` as optional properties on write tools |
+| `approval.promoteOnRetry` | `false` | When the same caller repeats the same call after its request was approved, use the stored approval token without the caller presenting it. See [Approval without carrying a token](#approval-without-carrying-a-token) |
+| `approval.notify.url` / `keyEnv` / `timeoutMs` | - / - / 2000 | Off unless `url` is set. Posts a signed event when a request opens and when it is decided. See [Telling the approvers](#telling-the-approvers) |
+| `approval.quorum` | `{}` | Tool class to the number of different approvers a request needs, for example `{DESTRUCTIVE: 2}`. 1 to 10; a class must be in `requiredFor`. See [Approver quorum](#approver-quorum) |
+| `approval.quorumBySource` | `{}` | Source id to the same class-to-number object. Wins over `approval.quorum` for that source. Each id must be a declared source |
+| `approval.grants.maxTtlSeconds` / `maxUses` / `classes` | 3600 / 10 / `[MUTATE]` | Off unless the `grants` section is present. Lets an approver answer a request with a time-boxed grant. Hard limits: 86400 seconds and 100 uses. See [Time-boxed grants](#time-boxed-grants) |
 | `vrp.enabled` / `vrp.ttlSeconds` | `true` / 900 | DESTRUCTIVE needs a dry-run receipt |
+| `vrp.previewOnHold` | `false` | The gateway runs the dry run of a held DESTRUCTIVE call itself, shows the preview to the approvers and keeps the receipt for the repeated call. See [Preview on hold](#preview-on-hold) |
+
+
+### Approvers for one source
+
+`access.approverGroups` names people who may decide any request. When each project should approve
+only its own actions, name the project's group per source instead:
+
+```yaml
+access:
+  writeGroups: ["project:flink", "project:kafka"]
+  approverGroups: []                       # nobody approves across projects
+  approverGroupsBySource:
+    flink: ["pmc:flink"]
+    kafka: ["pmc:kafka"]
+```
+
+- A member of `pmc:flink` sees and decides requests for the `flink` source. A request for `kafka`
+  answers that caller exactly like an unknown id (404), and its queue is refused (403).
+- A member of a group in `approverGroups` can still decide every source.
+- A source with no gateway-wide approver group and no entry here cannot be approved by anyone. Its
+  write calls are denied with `APPROVAL_REQUIRED` and the reason "approval is required but not
+  configured on this gateway", and no request is opened.
+- Separation of duties is unchanged: the requester cannot approve, even as a member of the source's
+  group, and a delegated identity cannot approve at all.
+- Accepting a quarantined tool or prompt (`/catalog`, `/prompts`) stays with `approverGroups`. A
+  source's approvers do not get it.
+- An unknown source id, or an empty group list, stops startup.
+
+The admin routes are listed in [APPROVALS-API.md](APPROVALS-API.md).
 
 Clients pass control values in `params._meta` under `io.github.vaquarkhan.aegis/approvalToken`,
 `.../dryRun` and `.../dryRunReceipt`. The 0.1 argument names are also accepted, but only when the
@@ -98,6 +161,157 @@ arguments (the same `output` redaction rules as tool results, capped at 8 KiB) a
 preview. That evidence is stored in the state store with the request until it expires, so treat the
 state store like the audit journal. Every decision is journaled as `APPROVAL_DECISION` before it takes
 effect; if the journal cannot record it, the decision is not made and the caller gets 503.
+
+### Approval without carrying a token
+
+Normally the requester collects the approval token with `GET /approvals/{id}` and presents it on
+the repeated call. A caller that reaches Aegis only through another gateway cannot do that: an agent
+behind a model gateway has no route to the admin API. For that case:
+
+```yaml
+approval:
+  keyEnv: AEGIS_APPROVAL_KEY
+  promoteOnRetry: true
+```
+
+- When a call arrives without a token and the same caller has an approved, unused request for
+  exactly this action, Aegis uses the stored token itself. The journal record of that call carries
+  `approvalPromoted: true` next to `approvedBy`.
+- Nothing else about the approval changes. The token is bound to that caller and that exact action,
+  it expires after `tokenTtlSeconds`, it works once, and it is spent only when every other control
+  has passed. A DESTRUCTIVE call still needs its dry-run receipt, and a call without one does not
+  spend the approval.
+- A stored token that no longer verifies (it expired, or the tool definition changed) is ignored and
+  the call opens a new request. A declined request is never promoted.
+- A presented token still works when this is on.
+
+Leave it off when requesters can reach the admin API. With it on, the first repeat of the approved
+call by that caller runs, whoever on the caller's side triggers it.
+
+### Preview on hold
+
+A DESTRUCTIVE call needs an approval and a dry-run receipt. Normally the client makes the dry run
+itself. A client that knows nothing about Aegis cannot, so the call could never complete. With
+
+```yaml
+approval:
+  promoteOnRetry: true
+  advertiseControlArguments: false
+vrp:
+  previewOnHold: true
+```
+
+the client's part is: call, be told the call is held, call again after the approval.
+
+- When a DESTRUCTIVE call is held and the client sent no receipt, the gateway runs the dry run for
+  it. The preview is a governed call of its own: every control runs, it is charged to the caller's
+  rate limit, and it is journaled as a dry run marked `previewOnHold: true`.
+- The redacted preview is shown to the approvers with the request. The receipt is kept with the
+  request and is never shown to anyone, the requester included.
+- A request that already has a usable preview keeps it: repeating a held call does not run another.
+- When the approved call is repeated, the gateway applies the kept receipt. The journal record of
+  that call carries `receiptOrigin: gateway`, so a reader knows the approvers saw the preview and
+  the requester did not have to.
+- A preview that fails is reported in the denial (`previewError`), the request opens without one,
+  and no approval can run the call: an approval given without a preview is set aside when the call
+  is repeated, and the call asks again. The same happens when the kept receipt has expired
+  (`vrp.ttlSeconds`). The gateway never runs a fresh preview that no approver saw and then executes.
+- A receipt the client presents itself still works, and wins.
+- Needs `vrp.enabled`. It changes nothing for MUTATE calls, which need no receipt.
+
+With promote on retry on, the text of the denial ends "repeat the same call once it is approved",
+which is what a model reading it should do.
+
+### Telling the approvers
+
+```yaml
+approval:
+  notify:
+    url: https://portal.example.org/aegis/approvals
+    keyEnv: AEGIS_NOTIFY_KEY          # shared HMAC key, at least 32 bytes
+    timeoutMs: 2000
+```
+
+Aegis posts one JSON event when a request opens (`APPROVAL_REQUESTED`) and one when it is approved,
+declined or answered with a grant (`APPROVAL_DECIDED`). A receiver turns it into a mail, a chat
+message or a row in a portal.
+
+| Header | Value |
+| --- | --- |
+| `X-Aegis-Event` | the event name |
+| `X-Aegis-Timestamp` | Unix seconds |
+| `X-Aegis-Signature` | `sha256=` and the hex HMAC-SHA256, with the shared key, of the timestamp, a dot and the body |
+
+- The event names the request: `deliveryId` (unique to the event), `approvalRequestId`, `source`,
+  `tool`, `toolClass`, `resources`, `requester`, `effectiveSubject`, `createdAt`, `expiresAt`,
+  `correlationId`, and for a decision `status`, `decidedBy`, `decidedAt` (and, for a grant,
+  `grantId` and `grantExpiresAt`). It never holds the argument map, a preview, a token or a receipt. A receiver that shows those reads them from the
+  admin API as the approver.
+- `resources` are values taken from the arguments of the call. They are sent as they are, without
+  redaction. A receiver quotes them when it shows them.
+- A decision still needs the approver's own authenticated call. Nothing can be approved by
+  answering a notification.
+- Delivery is best effort and off the request path: one background thread, two attempts, then the
+  event is given up. A slow or broken receiver never changes the outcome of a tool call or of a
+  decision. Results are counted in `aegis_approval_notifications_total{result="sent|failed|dropped"}`.
+- `url` must be https (http only for a loopback address) and must pass `egress`, like every other
+  destination. Otherwise startup stops.
+- A reference receiver that checks the signature and the age of the event, and hands on each
+  `deliveryId` once, is in `adopters/hooks/approval_notify_receiver.py`.
+
+### Approver quorum
+
+```yaml
+approval:
+  quorum: {DESTRUCTIVE: 2}             # every source
+  quorumBySource:
+    flink: {DESTRUCTIVE: 3}            # this source only
+```
+
+- A request for that class stays `PENDING` until that many different approvers have approved. Each
+  approval is journaled as `APPROVAL_DECISION` with `approvalCount` and `approvalsNeeded`.
+- One decline closes the request, whatever the quorum.
+- The same person cannot count twice. Names are compared as separation of duties compares them, so
+  `Bob` and `BOB` are one approver. A second attempt answers 409 and is journaled as refused.
+- The requester cannot approve, as without a quorum.
+- The list and read routes show `approvalsNeeded` and, while the request is pending, `approvers`.
+- The approved call is journaled with every approver, for example `approvedBy: fiona,gary`.
+- Group membership lives in your identity provider, so the gateway cannot count it. At startup it
+  logs a warning for each source with a quorum: make sure that many people, besides any requester,
+  are in the source's approver groups, or those calls can never be approved.
+
+### Time-boxed grants
+
+Per-call approval is right for one action. For an operator who repeats an action, it produces a
+queue that approvers stop reading. A grant lets an approver answer one request for several calls:
+
+```yaml
+approval:
+  grants:
+    maxTtlSeconds: 3600      # longest an approver may choose
+    maxUses: 10              # most uses an approver may choose
+    classes: [MUTATE]        # add DESTRUCTIVE only on purpose
+```
+
+The approver posts `{"ttlSeconds": 600, "maxUses": 3}` to `/approvals/{id}/grant`.
+
+- A grant covers the same caller, the same tool and exactly the resources the request named, at
+  the tool definition in force. Arguments other than the resources may differ between uses.
+- A call that names no resource cannot be granted: the grant would cover every use of the tool.
+- Each use is journaled on the call with `grantId`, `grantUse` and `approvedBy`. When the uses are
+  spent or the time is up, the next call opens a request as usual.
+- The end time and the number of uses are checked again in the step that takes a use. A call at or
+  after the end time is not covered, and neither is a call beyond the last use or after a
+  revocation, even when it was already in flight. Such a call opens a request as usual.
+- Any approver for the source can end a grant early with `/approvals/grants/{grantId}/revoke`.
+  The revocation is journaled as `GRANT_REVOKED` before it takes effect.
+- Every rule of a decision applies to a grant: an approver group for the source, no delegated
+  identity, and never the requester.
+- A request that needs a quorum cannot be answered with a grant.
+- A granted DESTRUCTIVE call still needs a dry-run receipt for each use, and preview on hold does not
+  apply to it because the call is not held. This is why DESTRUCTIVE is not a default class.
+- Startup stops when `maxTtlSeconds` is not between 1 and 86400, `maxUses` is not between 1 and
+  100, `classes` is empty, names `READ` or names an unknown class, or the section has an unknown key.
 
 ## `sources[]`
 
@@ -121,11 +335,74 @@ tool name, and inline for http tools):
 | Key | Meaning |
 | --- | --- |
 | `class` | `READ`, `MUTATE`, `DESTRUCTIVE` (required for http tools) |
-| `resources[]` | `{type, pointer}` or `{type, pointers: [...], join: "."}`, plus `required` (default true) |
+| `resources[]` | `{type, pointer}` or `{type, pointers: [...], join: "."}`, plus `required` (default true). A rule with one pointer can add `lookup: {tool, pointer, type}`, with an optional `argument`: see [Resource lookups](#resource-lookups) |
 | `dryRun` | `{mode: GATEWAY}` (default), `{mode: ARGUMENT, argument: validateOnly}`, `{mode: TOOL, previewTool: <tool>}` |
 | `allowedGroups` | Only these groups see or call the tool |
 | `actionScopes` | OAuth scopes the caller's verified token must carry to call the tool, for example `[reports:read]`. Matching is exact and case-sensitive (RFC 6749 section 3.3); every listed scope is required and none implies another. Checked at step 2 after schema validation, action formation, and resource extraction, but before resource-scope rules, policy, approval, credentials, or the backend; a missing scope is `SCOPE_DENIED` with `requiredActionScopes` and `missingActionScopes`. On the own host a JWT caller also gets HTTP 403 with `WWW-Authenticate: Bearer error="insufficient_scope", scope="<route scopes> <tool scopes>"`, so an MCP client can request a token that carries them (step-up); the body is still the JSON-RPC result. The required scopes are part of the approval and dry-run binding, so changing them voids earlier approvals for that tool. Only the own host's JWT identity establishes scopes: static tokens, SPIFFE, stdio and Knox identities carry none, so a tool with `actionScopes` is denied to them (fail-closed). Values must be RFC 6749 scope tokens: printable ASCII without space, `"` or `\`. These are per-tool requirements; `host.routes.mcpScopes` stays the separate route-level check |
 | `timeoutMs` | Overrides the source timeout |
+
+### Resource lookups
+
+A resource is read from the arguments of the call. Some backends name things by an id that does not
+last: a Flink job gets a new id every time it is submitted. A rule that names such an id protects
+nothing after the next submission. A lookup adds the stable name to the resources of the call:
+
+```yaml
+- name: flink_stop_job
+  class: DESTRUCTIVE
+  resources:
+    - type: "flink:job"
+      pointer: /jobId
+      lookup: {tool: flink_get_job, pointer: /name, type: "flink:job-name"}
+```
+
+A call for job `4134...` named `orders-enrichment` then has two resources, `flink:job:4134...` and
+`flink:job-name:orders-enrichment`, and policy can name the job:
+
+```yaml
+policy:
+  rules:
+    - {id: flink-operate, groups: ["project:flink"], classes: [MUTATE, DESTRUCTIVE],
+       resources: ["flink:job:*", "flink:job-name:*"]}
+    - {id: protected-job, effect: DENY, groups: ["*"], tools: [flink_stop_job],
+       resources: ["flink:job-name:clickstream-*"]}
+```
+
+- `tool` is another tool of the same source, listed in its `tools:` with class READ. It is run by
+  the gateway before policy is evaluated. `pointer` selects a string or an integer in its result.
+- The lookup tool is sent one argument and nothing else of the call: the value the rule's pointer
+  selects. It is sent under the name of the pointer's last segment (`jobId` above). When the lookup
+  tool takes the value under another name, add `argument`:
+  `lookup: {tool: flink_get_job, pointer: /name, type: "flink:job-name", argument: id}`.
+  Startup stops when the lookup tool's input schema is known and has no such property, or requires
+  another argument.
+- The looked-up value is never returned to the caller, in a result or in a denial. A scope denial
+  for it names the resource type only (`resource attribute flink:job-name is out of scope`). The
+  value is in the journal, in `resolvedResources`.
+- It fails closed. A lookup that cannot be made, an answer without the value, or a value that is not
+  a plain resource value (empty, longer than 512 characters, `..`, a wildcard or a control
+  character) denies the call with `SCOPE_DENIED`, and the backend's write endpoint is not reached.
+- The lookup runs only after exposure, the schema, the caller's action scopes and the scope of the
+  resources the call names itself have passed. The value is screened first, like any argument: a
+  match in `ENFORCE` mode denies with `PROMPT_INJECTION`, and a URL in it must pass `egress`. The
+  lookup is egress checked, uses the gateway's credential for the source, goes through the source's
+  circuit breaker and is charged to the caller's rate limit as one read.
+- Before the backend is contacted, a `LOOKUP_INTENT` record is written to the journal. It names the
+  caller, the tool, the lookup tool and the resources the call names. When the journal cannot
+  record it, the call is denied with `SCOPE_DENIED`, no credential is resolved and the backend is
+  not contacted.
+- The looked-up resource is part of what an approval and a receipt are bound to, is shown to
+  approvers, and is journaled both in `resources` and in `resolvedResources`.
+- An ALLOW rule with `resources` matches only when every resource of the call matches. Add the new
+  type to the rules that should still allow the call, as above. The same holds for `scopes`.
+- Nothing is cached between calls.
+- **Use an attribute that cannot change for a given id.** Policy decides on the name and the
+  backend acts on the id. If the name of an id could be changed between the decision and the
+  action, the two could disagree. A Flink job's name is fixed when the job is submitted.
+- The rule needs exactly one pointer, and the call must name one value there.
+- The offline policy test touches no backend, so a case supplies the value:
+  `"lookups": {"flink:job-name": "orders-enrichment"}`. Without it the case is denied like a failed
+  lookup.
 
 ### Per-caller credentials (RFC 8693 token exchange)
 
@@ -636,6 +913,9 @@ Before adapting the profile, obtain community agreement on action classes and re
 | `identity.type` | `jwt` | `jwt`, `static` or `spiffe`; there is no anonymous mode |
 | `identity.spiffe` | - | `trustDomain` plus `ids[]: {id, actor, groups}`. Needs `tls.clientAuth: require`; `clientCaFile` is the SPIFFE trust bundle. The verified leaf must be an X.509-SVID: not a CA, exactly one URI SAN, a `spiffe://<trustDomain>/<path>` ID with no port, user-info, query, fragment or empty, `.` or `..` segments, and, when key usage is present, `digitalSignature` without `keyCertSign`. An ID that is valid but not listed gets 401. The SVID is read once per request from the TLS session; this host does not fetch SVIDs from a SPIRE agent |
 | `identity.jwt` | see meaning | `issuer`, `audience` (both required), `algorithms` [RS256], `jwksUri`, `hmacSecretEnv`, `groupsClaim` groups, `subjectClaim` sub, `clockSkewSeconds` 60, `jwksTtlSeconds` 3600, `jwksRefreshCooldownSeconds` 30 |
+| `identity.jwt.claimGroups[]` | `[]` | Rules that turn a verified claim into groups: `{claim, prefix}` for a string or list-of-strings claim (each value `v` gives the group `prefix + v`), `{claim, whenTrue}` for a boolean claim, or `{claim, map}` (or `{claim, mapFile}`) for exact values. `claim` is a top-level name or a path such as `/act/sub`. See [Claims to groups](#claims-to-groups) |
+| `identity.secondary.jwt` | off | A second JWT issuer, configured with the same settings as `identity.jwt` and verified with its own signing keys, tried only when the primary identity does not accept the request. Not with `identity.type: spiffe`. See [A second issuer](#a-second-issuer) |
+| `identity.assertion` | off | Trusted-proxy identity assertion: `trustedActors` (required), `userHeader` (required), `groupsHeader`, `allowedGroups`, `defaultGroups`, `required` (true). See [Identity asserted by a trusted client](#identity-asserted-by-a-trusted-client) |
 | `identity.static.tokens[]` | - | `{tokenEnv or sha256, actor, groups}`. A token read from `tokenEnv` must be at least 16 characters; only its SHA-256 digest is kept |
 | `oauth.resource` / `authorizationServers` / `scopesSupported` / `documentation` | - | Off unless `resource` is set. Publishes RFC 9728 protected-resource metadata at `/.well-known/oauth-protected-resource` plus the resource path (unauthenticated by design, like `/healthz`), and adds `resource_metadata` to every 401 `WWW-Authenticate` challenge. `authorizationServers` and `documentation` must be https (http only for loopback), because clients open them. Setting any of the other `oauth` keys without `resource` stops startup, because nothing would be published |
 | `oauth.allowAudienceMismatch` | `false` | `oauth.resource` must equal `identity.jwt.audience`, because MCP requires audience-bound tokens. Set `true` only when your authorization server uses a different audience value on purpose |
@@ -646,3 +926,194 @@ Before adapting the profile, obtain community agreement on action classes and re
 | `cors.allowedOrigins` | `[]` | Exact browser origins. Empty disables CORS/preflight. Wildcards are refused. `server.allowedOrigins` remains the common MCP/admin origin admission check for all hosts. |
 | `cors.allowedMethods` / `allowedHeaders` | MCP defaults when CORS is enabled | Exact methods/header names allowed by preflight. |
 | `cors.exposedHeaders` / `maxAgeSeconds` / `allowCredentials` | `[]` / 600 / false | Response headers exposed to browser code, cached preflight lifetime (0 to 86400), and explicit credential sharing. Credentials need at least one exact origin. |
+| `cors.routes` | every route | Optional list of the routes the CORS policy applies to: `mcp`, `admin` or both. Without the key the policy applies to every route, as before. With it, the allowed origins are browser origins on the listed routes only. On a route that is not listed, a preflight and a request with an `Origin` header are refused as for an origin that is not allowed (403, no CORS header), and the health, readiness and metrics paths send no CORS header. Any other value, an empty list, or the key without `cors.allowedOrigins` stops startup. See [Cross-origin access for the admin API only](#cross-origin-access-for-the-admin-api-only) |
+
+### Cross-origin access for the admin API only
+
+An approver console is a web page. It calls the admin API from the approver's browser, so its
+origin has to be in `host.cors.allowedOrigins`. It never calls the MCP endpoint. Without
+`cors.routes` that origin is allowed on the MCP endpoint as well. Name the admin route to keep it
+off:
+
+```yaml
+server:
+  allowedOrigins: [https://approvals.example.org]
+host:
+  cors:
+    allowedOrigins: [https://approvals.example.org]
+    allowedMethods: [GET, POST]
+    allowedHeaders: [Authorization, Content-Type]
+    routes: [admin]
+```
+
+- The console origin must still be listed in `server.allowedOrigins`. The admin API checks every
+  `Origin` header against that list on every host, and startup stops when `host.cors.allowedOrigins`
+  holds an origin that `server.allowedOrigins` lacks.
+- `server.allowedOrigins` is one list for the MCP handler and the admin API. It cannot name an
+  origin for the admin API alone. On the gateway's own listener `cors.routes: [admin]` closes that
+  gap: with CORS enabled, the listener refuses any `Origin` on the MCP path before the request is
+  authenticated and before the MCP handler sees it.
+- What stays open: without `host.cors`, or behind Apache Knox, the MCP handler accepts a request
+  that carries an origin from `server.allowedOrigins`. The gateway sends no CORS header there, so a
+  page cannot read the answer and its preflight fails, and the request still needs a valid
+  credential. Behind Knox, cross-origin access is decided by Knox.
+- `host.adminListen` puts the admin API on its own address and port. It separates who can reach
+  the admin API on the network. It does not change the origin checks, so use it together with
+  `cors.routes`, not instead of it.
+
+### Claims to groups
+
+Some issuers describe a caller by facts, not by a group list. `identity.jwt.claimGroups` turns those
+facts into groups after the token has passed every other check.
+
+```yaml
+host:
+  identity:
+    type: jwt
+    jwt:
+      issuer: https://issuer.example.org
+      audience: https://aegis.example.org/mcp
+      jwksUri: https://issuer.example.org/jwks
+      subjectClaim: uid
+      claimGroups:
+        - {claim: projects, prefix: "project:"}    # ["flink", "kafka"] gives project:flink, project:kafka
+        - {claim: pmcs, prefix: "pmc:"}
+        - {claim: isMember, whenTrue: asf-members}  # only JSON true grants the group
+```
+
+| Rule | Claim type | Result |
+| --- | --- | --- |
+| `{claim, prefix}` | a string, or a list of strings | each value `v` gives the group `prefix + v`. A single string is one value and is never split |
+| `{claim, whenTrue}` | a boolean | `true` gives the named group, `false` gives nothing |
+| `{claim, map}` | a string | a value listed in `map` gives the group written next to it, any other value gives nothing |
+| `{claim, mapFile}` | a string | the same as `map`, with the object read from a JSON file at startup |
+
+- A value must be a plain name: 1 to 128 characters from `A-Z a-z 0-9 . _ -`. A token whose mapped
+  claim holds anything else (a space, a comma, a colon, a wildcard, a number) is refused with 401.
+  The same applies to a claim of the wrong type. An odd value never becomes a group.
+- An absent claim gives no group. Rules only add groups; the `groupsClaim` list is still read.
+- Each claim can appear in one rule. A rule needs exactly one of `prefix`, `whenTrue`, `map` and `mapFile`.
+- Keep prefixes distinct from the names your `groupsClaim` can hold, so a mapped group cannot be
+  produced by another claim.
+
+`claim` can name a nested value as a path of object keys: `/act/sub` is the `sub` inside `act`. Use
+`map` when the issuer names a team by an id that means nothing on its own. LiteLLM's `mcp_jwt_signer`
+puts its team id there:
+
+```yaml
+claimGroups:
+  - claim: /act/sub
+    map:
+      "e0664a8f-b969-447d-af13-d092679e8acc": "project:flink"
+      "d2f7c58a-8378-488e-a762-f730ce74c8ab": "project:kafka"
+```
+
+`mapFile` holds the same object in a file, so the map can be generated without touching the
+configuration:
+
+```yaml
+claimGroups:
+  - {claim: /act/sub, mapFile: teams.json}    # {"<team id>": "project:flink", ...}
+```
+
+- The path is relative to the configuration file. The file is read once, at startup; restart the
+  gateway after it changes.
+- It is validated like an inline map. A file that is missing, larger than 1 MiB, not a JSON object,
+  empty, or that holds an entry which is not a plain value-to-group pair stops startup with that
+  entry named.
+- `map` and `mapFile` on the same rule stop startup.
+- `adopters/integrations/litellm/team_map.py` builds the file from LiteLLM's team list.
+
+The fields an ASF sign-in returns (`uid`, `projects`, `pmcs`, `isMember`, `isChair`) are the
+worked example. The rules were exercised with locally signed tokens shaped like that sign-in
+result, not with a token issued by the ASF. Aegis is not an Apache project.
+
+### A second issuer
+
+Tool calls and people can arrive with tokens from different issuers: a model gateway signs for the
+calls it forwards, and a portal signs for the people who approve. `identity.secondary.jwt` adds the
+second one.
+
+```yaml
+host:
+  identity:
+    type: jwt
+    jwt:                                   # tool calls, signed by the model gateway
+      issuer: https://llmao.example.org
+      audience: aegis
+      jwksUri: https://llmao.example.org/.well-known/jwks.json
+    secondary:
+      jwt:                                 # people, signed by the portal
+        issuer: https://portal.example.org
+        audience: aegis-admin
+        jwksUri: https://portal.example.org/jwks
+        subjectClaim: uid
+        claimGroups:
+          - {claim: pmcs, prefix: "pmc:"}
+```
+
+- The secondary issuer is tried only when the primary identity does not accept the request. A request
+  neither accepts is unauthenticated (401).
+- Each block is a complete check of its own: issuer, audience, algorithms and key. A token is never
+  accepted by one block on the strength of the other, so give the two different audiences.
+- Both blocks take the same keys, including `claimGroups`, `requireJti` and `requireRevocation`.
+- It cannot be combined with `identity.type: spiffe`.
+- Separation of duties and one vote per approver recognise a person by name, after NFKC and case
+  folding, whichever issuer signed the token. Nothing links two different names. Make sure a person
+  carries the same name on both issuers (the value of each block's `subjectClaim`), or that person
+  can approve a request their own call opened. The gateway cannot check this and logs it as a
+  warning at startup.
+
+### Identity asserted by a trusted client
+
+One agent runtime or model gateway often serves many people with a single credential. Without more
+information every call looks like the same caller. `identity.assertion` lets a named, authenticated
+client say which user a request is for.
+
+```yaml
+host:
+  identity:
+    type: static                       # jwt and spiffe work the same way
+    static:
+      tokens:
+        - {tokenEnv: AGENT_RUNTIME_TOKEN, actor: agent-runtime, groups: []}
+    assertion:
+      trustedActors: [agent-runtime]   # only these authenticated clients may assert
+      userHeader: X-Aegis-User         # the user the request is for
+      groupsHeader: X-Aegis-Groups     # optional: comma-separated groups
+      allowedGroups: ["project:*", "pmc:*"]
+      defaultGroups: []                # groups every asserted user receives
+      required: true                   # a trusted client without a user is refused
+```
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `trustedActors` | required | Actor names of the clients that may assert. Exact match. The client must be a plain identity, not one that already acts for someone |
+| `userHeader` | required | Header with the user name: a letter or digit, then letters, digits and `. _ @ -`, at most 128 characters |
+| `groupsHeader` | - | Header with a comma-separated group list, at most 64 groups |
+| `allowedGroups` | `[]` | Required with `groupsHeader`. Each entry is an exact group name or a prefix ending in `*`. A bare `*` is refused |
+| `defaultGroups` | `[]` | Groups added to every asserted identity |
+| `required` | `true` | When `false`, a trusted client that sends no user is served as itself with its own groups |
+
+What the gateway does with it:
+
+- The client is authenticated first, by the configured identity type. Assertion never replaces
+  authentication, and a wrong token is still 401.
+- The request is then governed as a delegated identity. The audit record has `actor` (the client),
+  `effectiveSubject` (the asserted user), `actorChain` and `authMethod: asserted:<client method>`.
+- Policy, route groups, rate limits, sessions and approval requests use the asserted user and the
+  asserted groups. The client's own groups are not inherited.
+- An asserted identity can never approve a request, accept a quarantined definition, revoke a token
+  or release a retained result. Those need the person's own credential.
+- The client's token is never offered to RFC 8693 token exchange as the user's token.
+
+Requests that are refused with 403 `identity assertion refused` (the reason is logged, not returned):
+
+- an assertion header from a caller that is not in `trustedActors`;
+- a trusted client without a user while `required` is true;
+- a repeated assertion header, groups without a user, or a user equal to the client's own name;
+- a user or group that is not a plain name, a group outside `allowedGroups`, or more than 64 groups.
+
+What it does not do: it does not verify the user. The trusted client is believed, so a client that
+forwards a header its own caller set passes that trust on. Use a signed token for the user where
+the client can carry one.

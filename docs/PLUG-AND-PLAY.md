@@ -58,7 +58,7 @@ sequenceDiagram
 
 Config: [`adopters/configurations/spark/spark.yaml`](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/adopters/configurations/spark/spark.yaml). Point
 `baseUrl` at a History Server (`:18080`) or a running driver (`:4040`). The destructive
-`spark_kill_submission` uses the standalone master's REST submission server, which exists only in
+`spark_kill_submission` uses the REST submission server of the Spark standalone Master, which exists only in
 standalone cluster mode with `spark.master.rest.enabled=true`; leave that source out on YARN or Kubernetes.
 
 Validated against a real Spark 4.0 driver (`RealSparkTest`) and in the tutorial.
@@ -84,6 +84,12 @@ sequenceDiagram
     A->>G: same call + approvalToken + dryRunReceipt
     G->>S: sql(query)
 ```
+
+The diagram shows the default path. With `approval.promoteOnRetry` and `vrp.previewOnHold` the
+gateway runs the dry run itself and the client only repeats the same call after the approval.
+`approval.quorum` can require several approvers, and `approval.grants` can cover repeated calls of
+the classes it is configured for (`MUTATE` by default). All of these are off unless configured. See
+[Preview on hold](CONFIGURATION.md#preview-on-hold).
 
 Config: [`adopters/configurations/spark-connect/spark-connect.yaml`](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/adopters/configurations/spark-connect/spark-connect.yaml).
 Needs the `examples/aegis-spark-connect` jar (or the ready `aegis-gateway-spark-*-all.jar`).
@@ -169,10 +175,11 @@ host must be in `egress.allowHosts`. Profile and limits:
 | --- | --- | --- |
 | Own server | no Knox, or a dedicated MCP edge | `java -jar aegis-gateway-*-all.jar --config aegis.yaml` (add `examples/aegis-spark-connect` or use `examples/aegis-gateway-spark`) |
 | Inside Apache Knox 3.0 | Knox already fronts the cluster | five jars (or one bundle) in `ext/`, `AEGIS_MCP` service in a topology: [KNOX-EXTENSION.md](KNOX-EXTENSION.md) |
+| Own server behind a model gateway | agents already reach models through a LiteLLM proxy like the one the LLMAO project runs | register the own server in the model gateway as one MCP server; identity, request id and approvals are in [RESPONSIBLE-AI-INTEGRATION.md](RESPONSIBLE-AI-INTEGRATION.md) |
 | stdio | a desktop client launching a local gateway | `--stdio` with `host.stdio` identity (it carries no OAuth scopes, so tools with `actionScopes` are denied); the [break-glass MCP servers](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/examples/break-glass-mcp-servers/README.md) include a stdio IDE setup |
 | Container or Kubernetes | a cluster deployment of the own server | the repository `Dockerfile` and [`charts/aegis`](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/charts/aegis/README.md) (StatefulSet; the image is built in CI, not published) |
 
-Source definitions and the policy/governance core are portable across all four choices, but a complete
+Source definitions and the policy/governance core are portable across all of these choices, but a complete
 configuration is not necessarily interchangeable. Own-host and container deployments use `host`;
 Knox ignores `host` and requires extension/plugin jars; stdio uses `host.stdio` and establishes no
 verified OAuth scopes, so tools with `actionScopes` deny. Identity configuration, action-scope support,

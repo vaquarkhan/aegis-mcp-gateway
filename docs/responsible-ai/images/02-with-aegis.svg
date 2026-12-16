@@ -1,0 +1,135 @@
+<!--
+  Copyright 2026 Viquar Khan and the Aegis MCP Gateway contributors
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="800" viewBox="0 0 1400 800" role="img" aria-labelledby="title description">
+  <title id="title">The tool path with Aegis behind the LLMAO proxy</title>
+  <desc id="description">The agent and the LLMAO proxy are unchanged. The proxy signs a short-lived token for every MCP request it forwards for a key. Aegis verifies it, maps the team to a project, exposes only that project's tools, applies policy to the job by name, holds destructive calls for two test approvers in the Flink PMC group, journals the intent and only then calls Flink.</desc>
+  <defs>
+    <linearGradient id="header" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#061c32"/><stop offset="1" stop-color="#096a73"/></linearGradient>
+    <linearGradient id="gate" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#dff6f1"/><stop offset="1" stop-color="#f8fffd"/></linearGradient>
+    <filter id="shadow" x="-15%" y="-15%" width="130%" height="140%"><feDropShadow dx="0" dy="6" stdDeviation="7" flood-color="#09283b" flood-opacity=".14"/></filter>
+    <marker id="arrow" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" refX="10" refY="6" orient="auto"><path d="M0,1 L11,6 L0,11 Z" fill="#25778b"/></marker>
+    <style>
+      text { font-family: &quot;Segoe UI&quot;, Arial, sans-serif; }
+      .title { font-size: 32px; font-weight: 800; fill: #fff; }
+      .sub { font-size: 17px; fill: #d5f0ef; }
+      .eyebrow { font-size: 13px; font-weight: 800; letter-spacing: 1.4px; fill: #5b7080; }
+      .label { font-size: 19px; font-weight: 700; fill: #102c40; }
+      .body { font-size: 14px; fill: #496675; }
+      .small { font-size: 13px; font-weight: 600; fill: #4d6d7a; }
+      .num { font-size: 15px; font-weight: 800; fill: #fff; }
+      .flow { fill: none; stroke: #25778b; stroke-width: 3; marker-end: url(#arrow); }
+      .cardGood { font-size: 18px; font-weight: 800; fill: #176b61; }
+    </style>
+  </defs>
+  <rect width="1400" height="800" fill="#f5fafb"/>
+  <rect x="25" y="22" width="1350" height="100" rx="22" fill="url(#header)"/>
+  <text x="60" y="66" class="title">With Aegis: each tool call is decided for this person, this project, this job</text>
+  <text x="60" y="98" class="sub">Same agent, same key, same proxy, and the agent has no code for Aegis. Aegis is one MCP server in the proxy, in front of Flink.</text>
+
+  <g filter="url(#shadow)"><rect x="40" y="160" width="205" height="160" rx="18" fill="#fff" stroke="#9bc4cf"/></g>
+  <text x="62" y="196" class="label">Agent</text>
+  <text x="62" y="222" class="body">the same tool loop</text>
+  <text x="62" y="254" class="small">key of janedoe,</text>
+  <text x="62" y="275" class="small">project flink</text>
+
+  <g filter="url(#shadow)"><rect x="330" y="160" width="300" height="160" rx="18" fill="#fff" stroke="#9bc4cf"/></g>
+  <text x="352" y="196" class="label">LLMAO proxy</text>
+  <text x="352" y="222" class="body">keys, budget, prompt log as before</text>
+  <text x="352" y="254" class="small">signs a 300 second token per MCP</text>
+  <text x="352" y="275" class="small">request for a key: sub is the</text>
+  <text x="352" y="296" class="small">person, act.sub the project's team</text>
+
+  <g filter="url(#shadow)"><rect x="715" y="160" width="320" height="160" rx="18" fill="url(#gate)" stroke="#50a79a" stroke-width="2"/></g>
+  <text x="737" y="196" class="label">Aegis MCP gateway</text>
+  <text x="737" y="222" class="body">checks the token with the proxy's keys</text>
+  <text x="737" y="254" class="small">decides every call before Flink sees it</text>
+  <text x="737" y="275" class="small">answers a denial as a normal tool</text>
+  <text x="737" y="296" class="small">result, with the reason</text>
+
+  <g filter="url(#shadow)"><rect x="1120" y="160" width="240" height="160" rx="18" fill="#fff" stroke="#9bc4cf"/></g>
+  <text x="1142" y="196" class="label">Apache Flink 1.20.1</text>
+  <text x="1142" y="222" class="body">acts on allowed calls only</text>
+  <text x="1142" y="254" class="small">orders-enrichment: FINISHED</text>
+  <text x="1142" y="275" class="small">clickstream-sessionize:</text>
+  <text x="1142" y="296" class="small">still RUNNING</text>
+
+  <g filter="url(#shadow)"><rect x="385" y="388" width="190" height="66" rx="14" fill="#fff" stroke="#c6d6dc"/></g>
+  <text x="480" y="416" class="label" text-anchor="middle" style="font-size:16px">Amazon Bedrock</text>
+  <text x="480" y="438" class="small" text-anchor="middle">Claude Haiku 4.5</text>
+
+  <g filter="url(#shadow)"><rect x="715" y="388" width="240" height="84" rx="14" fill="#fff" stroke="#c6d6dc"/></g>
+  <text x="737" y="418" class="label" style="font-size:16px">Two test approvers</text>
+  <text x="737" y="440" class="small">told by a signed event,</text>
+  <text x="737" y="459" class="small">approve on the admin API</text>
+
+  <g filter="url(#shadow)"><rect x="1120" y="388" width="240" height="84" rx="14" fill="#fff" stroke="#c6d6dc"/></g>
+  <text x="1142" y="418" class="label" style="font-size:16px">Aegis journal</text>
+  <text x="1142" y="440" class="small">33 records in this run,</text>
+  <text x="1142" y="459" class="small">hash chain verified</text>
+
+  <path d="M245 240 H328" class="flow"/>
+  <path d="M480 320 V386" class="flow"/>
+  <path d="M630 240 H713" class="flow"/>
+  <path d="M1035 240 H1118" class="flow"/>
+  <path d="M835 388 V322" class="flow"/>
+  <path d="M1000 320 V430 H1118" class="flow"/>
+  <circle cx="287" cy="240" r="14" fill="#102c40"/><text x="287" y="245" class="num" text-anchor="middle">1</text>
+  <circle cx="480" cy="352" r="14" fill="#102c40"/><text x="480" y="357" class="num" text-anchor="middle">2</text>
+  <circle cx="672" cy="240" r="14" fill="#102c40"/><text x="672" y="245" class="num" text-anchor="middle">3</text>
+  <circle cx="835" cy="356" r="14" fill="#102c40"/><text x="835" y="361" class="num" text-anchor="middle">4</text>
+  <circle cx="1000" cy="372" r="14" fill="#102c40"/><text x="1000" y="377" class="num" text-anchor="middle">5</text>
+  <circle cx="1077" cy="240" r="14" fill="#102c40"/><text x="1077" y="245" class="num" text-anchor="middle">6</text>
+
+  <text x="40" y="528" class="eyebrow">WHAT AEGIS ANSWERS ON EVERY CALL, IN THIS ORDER</text>
+
+  <g filter="url(#shadow)"><rect x="40" y="544" width="248" height="150" rx="16" fill="#dff6f1" stroke="#50a79a"/></g>
+  <text x="60" y="580" class="cardGood">Who is it?</text>
+  <text x="60" y="610" class="body">The token is signed by the proxy</text>
+  <text x="60" y="632" class="body">and checked against its public</text>
+  <text x="60" y="654" class="body">keys. A forged credential</text>
+  <text x="60" y="676" class="body">got 401.</text>
+
+  <g filter="url(#shadow)"><rect x="308" y="544" width="248" height="150" rx="16" fill="#dff6f1" stroke="#50a79a"/></g>
+  <text x="328" y="580" class="cardGood">Which tools?</text>
+  <text x="328" y="610" class="body">The team maps to project:flink.</text>
+  <text x="328" y="632" class="body">The kafka project's key was</text>
+  <text x="328" y="654" class="body">offered no Flink tool and its</text>
+  <text x="328" y="676" class="body">call got NOT_EXPOSED.</text>
+
+  <g filter="url(#shadow)"><rect x="576" y="544" width="248" height="150" rx="16" fill="#dff6f1" stroke="#50a79a"/></g>
+  <text x="596" y="580" class="cardGood">Which job?</text>
+  <text x="596" y="610" class="body">A rule names the protected job.</text>
+  <text x="596" y="632" class="body">Stopping it got POLICY_DENIED,</text>
+  <text x="596" y="654" class="body">also after it came back with</text>
+  <text x="596" y="676" class="body">a new id.</text>
+
+  <g filter="url(#shadow)"><rect x="844" y="544" width="248" height="150" rx="16" fill="#dff6f1" stroke="#50a79a"/></g>
+  <text x="864" y="580" class="cardGood">Who agrees?</text>
+  <text x="864" y="610" class="body">A destructive call waits for two</text>
+  <text x="864" y="632" class="body">test approvers in the Flink PMC</text>
+  <text x="864" y="654" class="body">group, never the requester.</text>
+  <text x="864" y="676" class="body">The approval works once.</text>
+
+  <g filter="url(#shadow)"><rect x="1112" y="544" width="248" height="150" rx="16" fill="#dff6f1" stroke="#50a79a"/></g>
+  <text x="1132" y="580" class="cardGood">What is kept?</text>
+  <text x="1132" y="610" class="body">The intent is journaled before</text>
+  <text x="1132" y="632" class="body">Flink is called, with the request</text>
+  <text x="1132" y="654" class="body">id the LLMAO prompt log also</text>
+  <text x="1132" y="676" class="body">holds.</text>
+
+  <text x="700" y="740" style="font:14px 'Segoe UI',Arial;fill:#173a4b" text-anchor="middle"><tspan font-weight="800">1</tspan> task with the project key<tspan font-weight="800" dx="26">2</tspan> model call<tspan font-weight="800" dx="26">3</tspan> signed MCP request<tspan font-weight="800" dx="26">4</tspan> approval by two people<tspan font-weight="800" dx="26">5</tspan> journal first<tspan font-weight="800" dx="26">6</tspan> then the Flink call</text>
+  <text x="700" y="770" style="font:700 14px 'Segoe UI',Arial;fill:#176b61" text-anchor="middle">Aegis adds to the model gateway. LLMAO keeps keys, budgets, model access and the prompt log.</text>
+</svg>

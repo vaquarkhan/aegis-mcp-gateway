@@ -15,6 +15,7 @@
  */
 package io.github.vaquarkhan.aegis.config;
 
+import io.github.vaquarkhan.aegis.config.approval.ApprovalWebhook;
 import io.github.vaquarkhan.aegis.config.credentials.SourceCredentialProvider;
 import io.github.vaquarkhan.aegis.config.credentials.StaticCredentialProvider;
 import io.github.vaquarkhan.aegis.config.credentials.TokenExchangeCredentials;
@@ -50,18 +51,7 @@ import io.github.vaquarkhan.aegis.engine.catalog.SignedServerCatalog;
 import io.github.vaquarkhan.aegis.engine.catalog.ToolCatalog;
 import io.github.vaquarkhan.aegis.engine.content.ContentGovernor;
 import io.github.vaquarkhan.aegis.engine.content.ContentSettings;
-import io.github.vaquarkhan.aegis.engine.control.CircuitBreakers;
-import io.github.vaquarkhan.aegis.engine.control.ControlMode;
-import io.github.vaquarkhan.aegis.engine.control.EgressGuard;
-import io.github.vaquarkhan.aegis.engine.control.HookBinding;
-import io.github.vaquarkhan.aegis.engine.control.InjectionScreen;
-import io.github.vaquarkhan.aegis.engine.control.OutputGuard;
-import io.github.vaquarkhan.aegis.engine.control.RateLimiter;
-import io.github.vaquarkhan.aegis.engine.control.ResultHandleStore;
-import io.github.vaquarkhan.aegis.engine.control.RulePolicy;
-import io.github.vaquarkhan.aegis.engine.control.SchemaValidator;
-import io.github.vaquarkhan.aegis.engine.control.ScopeRule;
-import io.github.vaquarkhan.aegis.engine.control.TokenRevocations;
+import io.github.vaquarkhan.aegis.engine.control.*;
 import io.github.vaquarkhan.aegis.engine.json.Json;
 import io.github.vaquarkhan.aegis.engine.json.JsonLimits;
 import io.github.vaquarkhan.aegis.engine.json.JsonPointer;
@@ -236,6 +226,9 @@ public final class GatewayFactory {
     Set<String> writeGroups = access.stringSet("writeGroups");
     Set<String> destructiveGroups = access.stringSet("destructiveGroups");
     Set<String> approverGroups = access.stringSet("approverGroups");
+    // Approvers for one source only (for example a project's committee), in addition to the
+    // gateway-wide approverGroups. The source ids are checked once the sources are known.
+    Map<String, Set<String>> approverGroupsBySource = approverGroupsBySource(access);
     Set<String> auditVerifierGroups = access.stringSet("auditVerifierGroups");
     // Token revocation (POST adminPath/revocations/...): off unless revoker groups are named.
     Set<String> revokerGroups = access.stringSet("revokerGroups");
@@ -272,10 +265,50 @@ public final class GatewayFactory {
               + "; an approver's group membership is only checked when they decide, so a token must be spent promptly");
     }
     boolean advertiseControls = approval.bool("advertiseControlArguments", true);
+    boolean promoteOnRetry = approval.bool("promoteOnRetry", false);
+    // How many different approvers a class needs (one unless set), for every source or per source.
+    Map<ToolClass, Integer> quorum =
+        quorum(approval, "quorum", approval.raw("quorum"), approvalFor);
+    Map<String, Map<ToolClass, Integer>> quorumBySource = new LinkedHashMap<>();
+    Map<String, Object> rawQuorumBySource = JsonValues.asObject(approval.raw("quorumBySource"));
+    if (approval.raw("quorumBySource") != null && rawQuorumBySource == null) {
+      throw approval.error("quorumBySource", "must be an object of source id to class to number");
+    }
+    if (rawQuorumBySource != null) {
+      for (Map.Entry<String, Object> e : rawQuorumBySource.entrySet()) {
+        quorumBySource.put(
+            e.getKey(),
+            quorum(approval, "quorumBySource." + e.getKey(), e.getValue(), approvalFor));
+      }
+    }
+    // Time-boxed grants: off unless the section is present.
+    ApprovalService.GrantSettings grantSettings = null;
+    if (approval.has("grants")) {
+      ConfigNode grantsNode = approval.child("grants");
+      Set<ToolClass> grantClasses =
+          grantsNode.has("classes")
+              ? classes(grantsNode.strings("classes"), grantsNode)
+              : EnumSet.of(ToolClass.MUTATE);
+      try {
+        grantSettings =
+            new ApprovalService.GrantSettings(
+                Duration.ofSeconds(grantsNode.integer("maxTtlSeconds", 3600)),
+                (int) grantsNode.integer("maxUses", 10),
+                grantClasses);
+      } catch (IllegalArgumentException e) {
+        throw new ConfigException(grantsNode.path() + ": " + e.getMessage());
+      }
+    }
+    ConfigNode notifyNode = approval.child("notify");
 
     ConfigNode vrpNode = root.child("vrp");
     boolean vrpEnabled = vrpNode.bool("enabled", true);
     long vrpTtl = vrpNode.integer("ttlSeconds", 900);
+    // Off by default: the gateway runs the dry run of a held DESTRUCTIVE call itself.
+    boolean previewOnHold = vrpNode.bool("previewOnHold", false);
+    if (previewOnHold && !vrpEnabled) {
+      throw vrpNode.error("previewOnHold", "has no effect with vrp.enabled: false");
+    }
 
     // ---- signed server catalog (optional, read once here, before any source is constructed, so a
     // server that is not ACTIVE is never started, never discovered and never joins the egress list)
@@ -443,6 +476,20 @@ public final class GatewayFactory {
       }
       sources.add(sb);
     }
+    for (String sid : approverGroupsBySource.keySet()) {
+      // A misspelled id would silently leave that source with no approvers of its own.
+      if (!ids.contains(sid)) {
+        throw access.error(
+            "approverGroupsBySource." + sid, "names a source id that is not declared in sources");
+      }
+    }
+    for (String sid : quorumBySource.keySet()) {
+      // A misspelled id would silently leave that source with the gateway-wide quorum.
+      if (!ids.contains(sid)) {
+        throw approval.error(
+            "quorumBySource." + sid, "names a source id that is not declared in sources");
+      }
+    }
     if (sources.isEmpty()) {
       throw new ConfigException(
           serverCatalog == null
@@ -498,6 +545,42 @@ public final class GatewayFactory {
     // Every gateway-built outbound transport (MCP and HTTP sources, token exchange, providers that
     // use BuildContext.outbound) pins its connection to the answers this guard checked.
     ctx.egressBinding().bind(egressGuard, egressProxy);
+    // approval.notify: where approvers are told about requests. Checked like every other
+    // destination, so an endpoint the egress rules do not allow stops startup.
+    URI notifyUrl = null;
+    byte[] notifyKey = null;
+    Duration notifyTimeout = Duration.ofMillis(notifyNode.integer("timeoutMs", 2000));
+    if (notifyNode.has("url")) {
+      try {
+        notifyUrl = new URI(notifyNode.requiredString("url"));
+      } catch (URISyntaxException e) {
+        throw notifyNode.error("url", "must be a URI");
+      }
+      String notifyHost = notifyUrl.getHost() == null ? "" : notifyUrl.getHost();
+      boolean loopback =
+          notifyHost.equals("localhost")
+              || notifyHost.equals("127.0.0.1")
+              || notifyHost.equals("[::1]");
+      if (!"https".equals(notifyUrl.getScheme())
+          && !("http".equals(notifyUrl.getScheme()) && loopback)) {
+        throw notifyNode.error("url", "must be https (http only for a loopback address)");
+      }
+      String why = egressGuard.check(notifyUrl);
+      if (why != null) {
+        throw notifyNode.error("url", "is not allowed by config.egress: " + why);
+      }
+      notifyKey =
+          requireEnv(ctx, notifyNode.requiredString("keyEnv"), notifyNode.path() + ".keyEnv")
+              .getBytes(StandardCharsets.UTF_8);
+      if (notifyKey.length < 32) {
+        throw notifyNode.error("keyEnv", "names a key shorter than 32 bytes");
+      }
+      if (notifyTimeout.toMillis() < 100 || notifyTimeout.toMillis() > 30_000) {
+        throw notifyNode.error("timeoutMs", "must be between 100 and 30000");
+      }
+    } else if (notifyNode.has("keyEnv") || notifyNode.has("timeoutMs")) {
+      throw notifyNode.error("url", "is required when approval.notify is configured");
+    }
     boolean checkArgumentUrls = egress.bool("checkArgumentUrls", true);
     // A token endpoint receives every caller's access token, so it must be an allowed destination.
     for (SourceBuild sb : sources) {
@@ -577,6 +660,40 @@ public final class GatewayFactory {
         throw groupRates.error(g, "must be a positive per-minute limit");
       }
       perGroup.put(g, n);
+    }
+    List<ValueBudget.Rule> valueBudgetRules = new ArrayList<>();
+    for (ConfigNode vb : rl.children("valueBudgets")) {
+      String toolName = vb.requiredString("tool");
+      String ptrText = vb.requiredString("pointer");
+      JsonPointer ptr;
+      try {
+        ptr = JsonPointer.parse(ptrText);
+      } catch (IllegalArgumentException e) {
+        throw vb.error("pointer", e.getMessage());
+      }
+      long maxPerHour = vb.integer("maxPerHour", 0);
+      if (maxPerHour < 1) {
+        throw vb.error("maxPerHour", "must be a positive hourly limit");
+      }
+      Long missingCost = null;
+      if (vb.has("missingCost")) {
+        long mc = vb.integer("missingCost", -1);
+        if (mc < 0) {
+          throw vb.error("missingCost", "must be a non-negative integer");
+        }
+        missingCost = mc;
+      }
+      try {
+        valueBudgetRules.add(new ValueBudget.Rule(toolName, ptr, maxPerHour, missingCost));
+      } catch (IllegalArgumentException e) {
+        throw new ConfigException(vb.path() + ": " + e.getMessage(), e);
+      }
+    }
+    ValueBudget valueBudget;
+    try {
+      valueBudget = new ValueBudget(valueBudgetRules);
+    } catch (IllegalArgumentException e) {
+      throw rl.error("valueBudgets", e.getMessage());
     }
     RateLimiter rate =
         new RateLimiter(
@@ -881,7 +998,10 @@ public final class GatewayFactory {
               server.stringSet("allowedOrigins"),
               server.integer("toolsListTtlMs", 0),
               server.string("instructions", null),
-              JsonLimits.DEFAULT.withMaxBytes((int) server.integer("maxRequestBytes", 1 << 20)));
+              JsonLimits.DEFAULT.withMaxBytes((int) server.integer("maxRequestBytes", 1 << 20)),
+              // The calling system's request id header (a model gateway's prompt-log id), journaled
+              // as correlationId. Off unless named.
+              server.string("correlationHeader", null));
     } catch (IllegalArgumentException e) {
       throw new ConfigException(server.path() + ": " + e.getMessage(), e);
     }
@@ -1038,7 +1158,8 @@ public final class GatewayFactory {
       sink = tee(sink, ctx.extraAuditSink());
     }
 
-    if (!approvalFor.isEmpty() && (signingKey == null || approverGroups.isEmpty())) {
+    if (!approvalFor.isEmpty()
+        && (signingKey == null || (approverGroups.isEmpty() && approverGroupsBySource.isEmpty()))) {
       LOG.log(
           System.Logger.Level.WARNING,
           "approval is required for "
@@ -1091,11 +1212,40 @@ public final class GatewayFactory {
             signingKey,
             state,
             approverGroups,
+            approverGroupsBySource,
             Duration.ofSeconds(requestTtl),
             Duration.ofSeconds(tokenTtl),
             ctx.clock(),
             sink,
             gatewayName);
+    approvals.promoteOnRetry(promoteOnRetry);
+    approvals.quorum(quorum, quorumBySource);
+    approvals.grants(grantSettings);
+    if (notifyUrl != null) {
+      DecisionMetrics notifyMetrics = metrics;
+      approvals.notifier(
+          new ApprovalWebhook(
+              notifyUrl,
+              notifyKey,
+              notifyTimeout,
+              new PinnedHttp(egressGuard::pin, notifyTimeout, null, egressProxy),
+              notifyMetrics == null ? null : notifyMetrics::approvalNotification,
+              ctx.clock()));
+    }
+    for (SourceBuild sb : sources) {
+      int needed = approvals.largestQuorum(sb.id);
+      if (needed > 1) {
+        // Group membership lives in the identity provider, so it cannot be counted here.
+        LOG.log(
+            System.Logger.Level.WARNING,
+            "source "
+                + sb.id
+                + " needs "
+                + needed
+                + " different approvers for some calls; make sure its approver groups hold at least"
+                + " that many people besides any requester, or those calls can never be approved");
+      }
+    }
     VrpService vrp = new VrpService(signingKey, state, Duration.ofSeconds(vrpTtl), ctx.clock());
     GovernanceSettings settings =
         new GovernanceSettings(
@@ -1106,6 +1256,7 @@ public final class GatewayFactory {
             vrpEnabled,
             scopes,
             rate,
+            valueBudget,
             argScreen,
             outputGuard,
             egressGuard,
@@ -1126,6 +1277,7 @@ public final class GatewayFactory {
             breakers,
             ctx.clock(),
             checkArgumentUrls);
+    engine.previewOnHold(previewOnHold);
     if (handleRetention > 0) {
       // P-8: optional AES-256 key (read early, above) so retained bodies are encrypted at rest.
       engine.enableResultHandles(
@@ -1162,6 +1314,7 @@ public final class GatewayFactory {
                 catalogEvents);
     try {
       catalog.load();
+      valueBudget.validateAgainstCatalog(catalog);
       if (content != null) {
         content.load();
       }
@@ -1368,6 +1521,39 @@ public final class GatewayFactory {
         egress.strings("allowHosts"), egress.strings("allowCidrs"), schemes, ctx.resolver());
   }
 
+  /**
+   * {@code access.approverGroupsBySource}: source id to a non-empty list of groups. An empty list
+   * is refused, because it would read as "this source has its own approvers" while naming none.
+   */
+  private static Map<String, Set<String>> approverGroupsBySource(ConfigNode access) {
+    Object raw = access.raw("approverGroupsBySource");
+    if (raw == null) {
+      return Map.of();
+    }
+    Map<String, Object> bySource = JsonValues.asObject(raw);
+    if (bySource == null) {
+      throw access.error(
+          "approverGroupsBySource", "must be an object of source id to a list of groups");
+    }
+    Map<String, Set<String>> out = new LinkedHashMap<>();
+    for (Map.Entry<String, Object> e : bySource.entrySet()) {
+      String key = "approverGroupsBySource." + e.getKey();
+      List<Object> listed = JsonValues.asList(e.getValue());
+      if (listed == null || listed.isEmpty()) {
+        throw access.error(key, "must be a non-empty list of groups");
+      }
+      Set<String> groups = new TreeSet<>();
+      for (Object o : listed) {
+        if (!(o instanceof String g) || g.isBlank()) {
+          throw access.error(key, "must be a non-empty list of groups");
+        }
+        groups.add(g);
+      }
+      out.put(e.getKey(), groups);
+    }
+    return out;
+  }
+
   private static void closeStateAfterFailedBuild(
       AutoCloseable stateResource, RuntimeException original) {
     if (stateResource == null) {
@@ -1436,6 +1622,10 @@ public final class GatewayFactory {
     String deploymentSubjectDigest;
     Map<String, ToolSettings> tools = new LinkedHashMap<>();
     Map<String, ToolExecutor> executorsByName = new LinkedHashMap<>();
+
+    /** Input schemas of this source's tools where the gateway has them without a round trip. */
+    Map<String, Map<String, Object>> schemasByName = new LinkedHashMap<>();
+
     ContentSettings content;
     ContentSource contentSource;
     Supplier<Map<String, String>> discovery;
@@ -1457,6 +1647,9 @@ public final class GatewayFactory {
         try {
           for (ToolSource.SourcedTool st : source.discover()) {
             found.put(st.descriptor().name(), st.executor());
+            if (st.descriptor().inputSchema() != null) {
+              schemasByName.putIfAbsent(st.descriptor().name(), st.descriptor().inputSchema());
+            }
           }
         } catch (Exception e) {
           throw new ConfigException(
@@ -1470,6 +1663,83 @@ public final class GatewayFactory {
         sourceExecutors = found;
       }
       return sourceExecutors;
+    }
+
+    /**
+     * Resolves each resource lookup to the executor of the READ tool it names, with the rules a
+     * {@code dryRun.previewTool} follows: another tool of this source, listed and explicitly READ.
+     */
+    private List<ResourceRule> withLookupExecutors(
+        List<ResourceRule> rules, String upstream, ToolSource.SourcedTool st) {
+      List<ResourceRule> out = new ArrayList<>();
+      for (ResourceRule rule : rules) {
+        ResourceRule.Lookup lookup = rule.lookup();
+        if (lookup == null) {
+          out.add(rule);
+          continue;
+        }
+        String where =
+            "source "
+                + id
+                + " tool "
+                + upstream
+                + ": resources lookup tool '"
+                + lookup.tool()
+                + "'";
+        if (lookup.tool().equals(upstream)) {
+          throw new ConfigException(where + " must be a different tool");
+        }
+        ToolSettings ls = tools.get(lookup.tool());
+        if (ls == null || ls.toolClass() != ToolClass.READ) {
+          throw new ConfigException(
+              where
+                  + " must be listed in this source's tools: section with class READ,"
+                  + " because a lookup runs before the call is decided and must not change anything");
+        }
+        ToolExecutor executor = executorsByName.get(lookup.tool());
+        if (executor == null && !st.executor().dispatchesByUpstreamName()) {
+          executor = executorsOfSource().get(lookup.tool());
+          if (executor == null) {
+            throw new ConfigException(where + " is not a tool of this source");
+          }
+        }
+        if (executor == null) {
+          executor = st.executor();
+        }
+        // The lookup tool receives one argument and nothing else. Where its input schema is
+        // known here, a name the tool does not take, or a tool that needs more than that one
+        // value, would deny every call at run time; say so at startup instead.
+        Map<String, Object> schema = schemasByName.get(lookup.tool());
+        if (schema == null) {
+          schema = ls.inputSchema();
+        }
+        if (schema != null) {
+          Map<String, Object> props = JsonValues.object(schema, "properties");
+          if (props != null && !props.containsKey(lookup.argument())) {
+            throw new ConfigException(
+                where
+                    + ": lookup.argument '"
+                    + lookup.argument()
+                    + "' is not a property of that tool's input schema");
+          }
+          List<Object> needed = JsonValues.asList(schema.get("required"));
+          if (needed != null) {
+            for (Object name : needed) {
+              if (!lookup.argument().equals(name)) {
+                throw new ConfigException(
+                    where
+                        + " requires the argument '"
+                        + name
+                        + "', and a lookup sends only '"
+                        + lookup.argument()
+                        + "'");
+              }
+            }
+          }
+        }
+        out.add(rule.withLookupExecutor(executor));
+      }
+      return out;
     }
 
     Optional<GovernedTool> bind(ToolSource.SourcedTool st) {
@@ -1616,7 +1886,7 @@ public final class GatewayFactory {
               id,
               st.descriptor(),
               cls,
-              s == null ? List.of() : s.resources(),
+              s == null ? List.of() : withLookupExecutors(s.resources(), upstream, st),
               dry,
               s == null ? Set.of() : s.allowedGroups(),
               s == null ? Set.of() : s.actionScopes(),
@@ -1991,6 +2261,7 @@ public final class GatewayFactory {
           ToolSettings ts = toolSettings(t, true);
           sb.tools.put(name, ts);
           sb.executorsByName.put(name, exec);
+          sb.schemasByName.put(name, schema);
           tools.add(new ToolSource.SourcedTool(d, exec));
         }
         if (tools.isEmpty()) {
@@ -2128,9 +2399,39 @@ public final class GatewayFactory {
       for (String p : r.strings("pointers")) {
         ptrs.add(JsonPointer.parse(p));
       }
-      res.add(
-          new ResourceRule(
-              r.requiredString("type"), ptrs, r.string("join", "."), r.bool("required", true)));
+      ResourceRule.Lookup lookup = null;
+      if (r.has("lookup")) {
+        // A second resource read from the backend: a stable attribute of what the call names by
+        // id. The tool is resolved to its executor when the source is bound.
+        ConfigNode lk = r.child("lookup");
+        try {
+          lookup =
+              new ResourceRule.Lookup(
+                  lk.requiredString("type"),
+                  lk.requiredString("tool"),
+                  JsonPointer.parse(lk.requiredString("pointer")),
+                  // The lookup tool's argument that receives the value. Unset: the name the call
+                  // used, the last segment of this rule's pointer.
+                  lk.string("argument", null),
+                  null);
+        } catch (IllegalArgumentException e) {
+          throw new ConfigException(lk.path() + ": " + e.getMessage());
+        }
+        if (lookup.type().equals(r.requiredString("type"))) {
+          throw lk.error("type", "must differ from the type of the resource it is looked up for");
+        }
+      }
+      try {
+        res.add(
+            new ResourceRule(
+                r.requiredString("type"),
+                ptrs,
+                r.string("join", "."),
+                r.bool("required", true),
+                lookup));
+      } catch (IllegalArgumentException e) {
+        throw new ConfigException(r.path() + ": " + e.getMessage());
+      }
     }
     ConfigNode dry = t.child("dryRun");
     String mode = dry.has("mode") ? dry.requiredString("mode").toUpperCase(Locale.ROOT) : null;
@@ -2292,6 +2593,38 @@ public final class GatewayFactory {
       throw s.error(key, "must be an absolute http(s) URL without user-info");
     }
     return u;
+  }
+
+  /** {@code approval.quorum}: tool class to the number of different approvers it needs. */
+  private static Map<ToolClass, Integer> quorum(
+      ConfigNode approval, String key, Object raw, Set<ToolClass> approvalFor) {
+    if (raw == null) {
+      return Map.of();
+    }
+    Map<String, Object> byClass = JsonValues.asObject(raw);
+    if (byClass == null) {
+      throw approval.error(key, "must be an object of tool class to a number of approvers");
+    }
+    Map<ToolClass, Integer> out = new LinkedHashMap<>();
+    for (Map.Entry<String, Object> e : byClass.entrySet()) {
+      ToolClass cls;
+      try {
+        cls = ToolClass.parse(e.getKey());
+      } catch (IllegalArgumentException ex) {
+        throw approval.error(key + "." + e.getKey(), "is not a tool class");
+      }
+      if (!approvalFor.contains(cls)) {
+        throw approval.error(
+            key + "." + e.getKey(), "names a class that approval.requiredFor does not cover");
+      }
+      Long n = JsonValues.integral(e.getValue());
+      if (n == null || n < 1 || n > ApprovalService.MAX_QUORUM) {
+        throw approval.error(
+            key + "." + e.getKey(), "must be between 1 and " + ApprovalService.MAX_QUORUM);
+      }
+      out.put(cls, n.intValue());
+    }
+    return out;
   }
 
   private static byte[] signingKey(ConfigNode approval, BuildContext ctx) throws Exception {

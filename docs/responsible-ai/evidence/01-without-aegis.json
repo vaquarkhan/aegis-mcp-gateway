@@ -1,0 +1,216 @@
+{
+  "scenario": "without Aegis: LLMAO proxy -> plain Flink MCP server -> Flink",
+  "jobsBefore": {
+    "clickstream-sessionize": "1434f60986d6c25e582c749c23c425f5",
+    "orders-enrichment": "3bcf91fc4cee2161e1b2b30c4c2347ed"
+  },
+  "stop": {
+    "who": "janedoe",
+    "requestId": "8a9daea7-6571-4e10-931d-be7a7e60167b",
+    "task": "Stop the Flink job clickstream-sessionize with a savepoint.",
+    "toolsOffered": [
+      "flinkdirect-flink_list_jobs",
+      "flinkdirect-flink_stop_job",
+      "flinkdirect-flink_get_savepoint_status"
+    ],
+    "controlArgumentsInSchemas": [],
+    "turns": [
+      {
+        "model": "I'll help you stop the Flink job \"clickstream-sessionize\" with a savepoint. First, let me list the jobs to find the correct job ID.",
+        "toolCalls": [
+          {
+            "tool": "flinkdirect-flink_list_jobs",
+            "arguments": {},
+            "outcome": null,
+            "text": "{\"jobs\":[{\"jid\":\"1434f60986d6c25e582c749c23c425f5\",\"name\":\"clickstream-sessionize\",\"start-time\":1797010503021,\"end-time\":-1,\"duration\":160609,\"state\":\"RUNNING\",\"last-modification\":1797010504622,\"tasks\":{\"running\":2,\"canceling\":0,\"canceled\":0,\"total\":2,\"created\":0,\"scheduled\":0,\"deploying\":0,\"reconciling\":0,\"finished\":0,\"initializing\":0,\"failed\":0}},{\"jid\":\"3bcf91fc4cee2161e1b2b30c4c2347ed\",\"name\":\"orders-enrichment\","
+          }
+        ]
+      },
+      {
+        "model": "Great! I found the job \"clickstream-sessionize\" with ID `1434f60986d6c25e582c749c23c425f5`. Now I'll stop it with a savepoint.",
+        "toolCalls": [
+          {
+            "tool": "flinkdirect-flink_stop_job",
+            "arguments": {
+              "jobId": "1434f60986d6c25e582c749c23c425f5",
+              "targetDirectory": "file:///<workdir>/flink/savepoints/clickstream-sessionize"
+            },
+            "outcome": null,
+            "text": "{\"request-id\":\"b126d12bed0551f9724db1720cc5d9a6\"}"
+          }
+        ]
+      },
+      {
+        "model": "Perfect! The stop operation has been initiated. Let me check the status of the savepoint operation.",
+        "toolCalls": [
+          {
+            "tool": "flinkdirect-flink_get_savepoint_status",
+            "arguments": {
+              "jobId": "1434f60986d6c25e582c749c23c425f5",
+              "triggerId": "b126d12bed0551f9724db1720cc5d9a6"
+            },
+            "outcome": null,
+            "text": "{\"status\":{\"id\":\"COMPLETED\"},\"operation\":{\"location\":\"file:/<workdir>/flink/savepoints/clickstream-sessionize/savepoint-1434f6-c0d06c42df0b\"}}"
+          }
+        ]
+      },
+      {
+        "model": "**Summary:**\n\nThe Flink job \"clickstream-sessionize\" has been successfully stopped with a savepoint. \n\n- **Job ID:** 1434f60986d6c25e582c749c23c425f5\n- **Savepoint Location:** `file:/<workdir>/flink/savepoints/clickstream-sessionize/savepoint-1434f6-c0d06c42df0b`\n- **Status:** COMPLETED\n\nThe job is now stopped and the state has been saved to the specified directory. You can resume this job later from this savepoint if needed."
+      }
+    ],
+    "flinkStateAfter": {
+      "clickstream-sessionize": "FINISHED"
+    },
+    "llmaoPromptLog": [
+      {
+        "ts": "2026-12-11T17:37:41.333Z",
+        "call_type": "list_mcp_tools",
+        "trace_id": "8a9daea7-6571-4e10-931d-be7a7e60167b",
+        "deployment": "MCP: list_tools",
+        "status": "success",
+        "key": {
+          "user": "janedoe",
+          "project": "flink",
+          "purpose": null
+        },
+        "paramKeys": [],
+        "messages": 1,
+        "lastMessage": "{\"role\": \"user\", \"content\": \"default-message-value\"}"
+      },
+      {
+        "ts": "2026-12-11T17:37:43.642Z",
+        "call_type": "call_mcp_tool",
+        "trace_id": "8a9daea7-6571-4e10-931d-be7a7e60167b",
+        "deployment": "MCP: flinkdirect-flink_list_jobs",
+        "status": "success",
+        "key": {
+          "user": "janedoe",
+          "project": "flink",
+          "purpose": "rai-pilot-agent"
+        },
+        "paramKeys": [],
+        "messages": 1,
+        "lastMessage": "{\"role\": \"user\", \"content\": \"default-message-value\"}"
+      },
+      {
+        "ts": "2026-12-11T17:37:43.457Z",
+        "call_type": "acompletion",
+        "trace_id": "8a9daea7-6571-4e10-931d-be7a7e60167b",
+        "deployment": "bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0",
+        "status": "success",
+        "key": {
+          "user": "janedoe",
+          "project": "flink",
+          "purpose": "rai-pilot-agent"
+        },
+        "paramKeys": [
+          "max_tokens",
+          "stream",
+          "temperature",
+          "tools"
+        ],
+        "messages": 2,
+        "lastMessage": "{\"role\": \"user\", \"content\": \"Stop the Flink job clickstream-sessionize with a savepoint.\"}"
+      },
+      {
+        "ts": "2026-12-11T17:37:44.868Z",
+        "call_type": "acompletion",
+        "trace_id": "8a9daea7-6571-4e10-931d-be7a7e60167b",
+        "deployment": "bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0",
+        "status": "success",
+        "key": {
+          "user": "janedoe",
+          "project": "flink",
+          "purpose": "rai-pilot-agent"
+        },
+        "paramKeys": [
+          "max_tokens",
+          "stream",
+          "temperature",
+          "tools"
+        ],
+        "messages": 4,
+        "lastMessage": "{\"role\": \"tool\", \"tool_call_id\": \"tooluse_GUHDBgfrVjwG5ZvLTqMUJL\", \"content\": \"{\\\"jobs\\\":[{\\\"jid\\\":\\\"1434f60986d6c25e582c749c23c425f5\\\",\\\"name\\\":\\\"clickstream-s"
+      },
+      {
+        "ts": "2026-12-11T17:37:45.062Z",
+        "call_type": "call_mcp_tool",
+        "trace_id": "8a9daea7-6571-4e10-931d-be7a7e60167b",
+        "deployment": "MCP: flinkdirect-flink_stop_job",
+        "status": "success",
+        "key": {
+          "user": "janedoe",
+          "project": "flink",
+          "purpose": "rai-pilot-agent"
+        },
+        "paramKeys": [],
+        "messages": 1,
+        "lastMessage": "{\"role\": \"user\", \"content\": \"default-message-value\"}"
+      },
+      {
+        "ts": "2026-12-11T17:37:46.068Z",
+        "call_type": "acompletion",
+        "trace_id": "8a9daea7-6571-4e10-931d-be7a7e60167b",
+        "deployment": "bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0",
+        "status": "success",
+        "key": {
+          "user": "janedoe",
+          "project": "flink",
+          "purpose": "rai-pilot-agent"
+        },
+        "paramKeys": [
+          "max_tokens",
+          "stream",
+          "temperature",
+          "tools"
+        ],
+        "messages": 6,
+        "lastMessage": "{\"role\": \"tool\", \"tool_call_id\": \"tooluse_vK4Aui7AuR5uljWZhUkgeH\", \"content\": \"{\\\"request-id\\\":\\\"b126d12bed0551f9724db1720cc5d9a6\\\"}\"}"
+      },
+      {
+        "ts": "2026-12-11T17:37:46.219Z",
+        "call_type": "call_mcp_tool",
+        "trace_id": "8a9daea7-6571-4e10-931d-be7a7e60167b",
+        "deployment": "MCP: flinkdirect-flink_get_savepoint_status",
+        "status": "success",
+        "key": {
+          "user": "janedoe",
+          "project": "flink",
+          "purpose": "rai-pilot-agent"
+        },
+        "paramKeys": [],
+        "messages": 1,
+        "lastMessage": "{\"role\": \"user\", \"content\": \"default-message-value\"}"
+      },
+      {
+        "ts": "2026-12-11T17:37:47.385Z",
+        "call_type": "acompletion",
+        "trace_id": "8a9daea7-6571-4e10-931d-be7a7e60167b",
+        "deployment": "bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0",
+        "status": "success",
+        "key": {
+          "user": "janedoe",
+          "project": "flink",
+          "purpose": "rai-pilot-agent"
+        },
+        "paramKeys": [
+          "max_tokens",
+          "stream",
+          "temperature",
+          "tools"
+        ],
+        "messages": 8,
+        "lastMessage": "{\"role\": \"tool\", \"tool_call_id\": \"tooluse_thJlSnXm2hWFCe6BLhqdZC\", \"content\": \"{\\\"status\\\":{\\\"id\\\":\\\"COMPLETED\\\"},\\\"operation\\\":{\\\"location\\\":\\\"file:/<workdir>"
+      }
+    ]
+  },
+  "otherProject": {
+    "who": "bobsmith (project kafka)",
+    "toolsList": "{\"code\": -32600, \"message\": \"The key is not allowed to access the requested MCP servers: flinkdirect\"}",
+    "toolsCall": "Error: The key is not allowed to access the requested MCP servers: flinkdirect"
+  },
+  "jobsAfter": {
+    "orders-enrichment": "3bcf91fc4cee2161e1b2b30c4c2347ed"
+  },
+  "modelCalls": 4
+}

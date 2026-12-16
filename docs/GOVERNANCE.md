@@ -53,20 +53,20 @@ Every enforcement control below is configuration, applies to every backend in th
 
 | Question an operator asks | Control | Where |
 | --- | --- | --- |
-| Who is calling, on whose behalf? | Host identity (JWT/JWKS, Knox Subject), effective subject, delegation chain, issuer | ARCHITECTURE.md section 3 |
+| Who is calling, on whose behalf? | Host identity (JWT/JWKS with an optional second issuer, static token, SPIFFE, Knox Subject, or, where `host.identity.assertion` is configured, a user asserted by a trusted client, which is believed and not verified), effective subject, delegation chain, issuer | ARCHITECTURE.md section 3 |
 | What may they even see? | Per-group exposure of tools, resources and prompts; write tools hidden from readers | `access`, `allowedGroups` |
 | What does each tool do? | Operator classification READ / MUTATE / DESTRUCTIVE; unclassified means DESTRUCTIVE; upstream hints only raise | `tools.<name>.class` |
 | On which data? | Typed resources extracted from arguments by JSON pointer (`spark:table:sales.orders`), never widened to `*` | `resources`, `scopes` |
 | Is it allowed? | Rules with deny-overrides and default deny, composable with OPA | `policy` |
 | Does the token carry the right grant? | Per-tool OAuth scopes the verified own-host JWT must carry, checked before policy | `tools.<name>.actionScopes` |
-| Should a human agree first? | Per-call approval bound to the exact action, single use, separation of duties | `approval`, admin API |
-| What would it do? | Dry run (gateway, backend-native validate, or a preview tool) with a signed receipt required before a destructive run | `vrp`, `dryRun` |
+| Should a human agree first? | Per-call approval bound to the exact action, single use, separation of duties. Off unless configured: a quorum of approvers (`approval.quorum`), per-source approver groups, a time-boxed grant for a repeated action (`approval.grants`), use of the stored approval on a repeated call (`approval.promoteOnRetry`) and best-effort approver notification (`approval.notify`). See [SECURITY.md](SECURITY.md#what-aegis-does-not-promise) | `approval`, `access.approverGroupsBySource`, admin API |
+| What would it do? | Dry run (gateway, backend-native validate, or a preview tool) with a signed receipt required before a destructive run. With `vrp.previewOnHold` (off unless configured) the gateway runs the dry run of a held call, and the receipt attests that the approvers were shown a preview, not that the requester ran one | `vrp`, `dryRun` |
 | Where may it reach? | Egress allow list over every destination and DNS answer; metadata ranges blocked | `egress` |
 | How much? | Per-caller and per-tool rates, weighted hourly budgets, per-backend circuit breakers | `rateLimits`, `breaker` |
 | Can the tool surface change under us? | Pinned tool and prompt definitions; changes and poisoned text quarantined until accepted; optionally a signed register of which servers may start | `catalog`, `serverCatalog` |
 | Can we stop one server fast in an incident? | Signed break-glass order that quarantines or revokes named servers for up to 24 hours, applied at restart | `serverCatalog.breakGlass` |
 | What reaches the model? | Output bounds, secret redaction, content screening, binary refused unless allowed | `output`, `screening` |
-| What happened, provably? | Intent journaled before execution; hash-chained, verifiable offline; W3C trace ids | `audit`, `--verify-audit` |
+| What happened, provably? | Intent journaled before execution; hash-chained, verifiable offline; W3C trace ids | `audit`, `--verify-audit`, `--evidence <requestId>` |
 | Is it working? | Prometheus decision metrics by tool, source and outcome | `metrics` |
 
 Governance state never lives in an MCP session, so the same controls hold for the stateful 2025

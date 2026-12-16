@@ -270,6 +270,8 @@ Each entry has five parts:
     single-use, so it cannot be replayed on another gateway sharing the key or after the tool changed.
   - It is verified at its step and consumed atomically at commit.
   - It is evaluated after the automated controls, so approvers only see calls that would pass.
+  - Optional and off unless configured: approvers per source (F44) and a grant that covers several
+    calls (F53).
 - **Design:** `engine.approval.ApprovalService`, `SignedTokens`, `mcp.admin.AdminApi`.
 - **Tests:** `GovernanceEngineTest.mutateNeedsApprovalBoundToCallerToolAndExactArgumentsAndIsSingleUse`,
   `...separationOfDutiesHoldsAcrossDelegationAndDelegatedCallersCannotApprove`, `...newApprovalRequestsPerCallerAreBounded`,
@@ -391,7 +393,7 @@ Each entry has five parts:
 - **Design:** `config.http.HttpToolExecutor`, `HttpToolSpec`.
 - **Tests:** `GatewayFactoryTest.httpTemplatesAreInjectionSafe`,
   `GatewayFactoryTest.pathTypedPlaceholderAcceptsDepthButNotTraversal`, `ExampleConfigsTest` (Flink,
-  Spark, Iceberg, Kafka Connect), `AdapterConfigsTest` (**27 deployable adapter configurations and 123 tools**),
+  Spark, Iceberg, Kafka Connect), `AdapterConfigsTest` (**28 deployable adapter configurations and 133 tools**),
   `RealFlinkTest`, `RealIcebergRestCatalogTest`, `RealKafkaTest`, `RealSparkTest`.
 
 ## F22a. The 0.1 Java adapter modules become configuration
@@ -399,8 +401,8 @@ Each entry has five parts:
 - **Issue:** 0.1 shipped one Maven module per engine: 33 modules, each with a Java class that built
   URLs by string concatenation, its own `tools.yaml`, its own test and its own release surface. Every
   new engine meant new code to review, and every adapter was a place a governance mistake could hide.
-- **Solution:** Twenty-four usable 0.1 adapter surfaces plus the new Apache Burr (incubating) integration are now **25
-  deployable adapter configurations and 123 tools** under `adopters/configurations/adapters/`. REST surfaces use
+- **Solution:** Twenty-four usable 0.1 adapter surfaces plus four 2.0 additions (Apache Burr (incubating), Apache AsterixDB, Apache SkyWalking and the issue-triage workload profile) are now **28
+  deployable adapter configurations and 133 tools** under `adopters/configurations/adapters/`. REST surfaces use
   declarative `http` tools. Hive and Calcite use the JDBC converter. ZooKeeper uses its client-protocol converter for znodes and HTTP for AdminServer commands. Arrow, Beam, Hudi, Kudu, and Ozone are planned typed sources for a later release. The shared governance engine remains the sole policy owner: arguments are
   schema-validated; named objects become typed resources; writes need approval; destructive calls need a
   dry-run receipt.
@@ -418,8 +420,9 @@ Each entry has five parts:
     ZooKeeper sources demonstrate the typed converter seam.
 - **Design:** `adopters/configurations/adapters/*/*.yaml`, `aegis-source-jdbc` and
   `aegis-source-zookeeper`.
-- **Tests:** `AdapterConfigsTest` loads all **27 deployable adapter configurations and 123 tools** and exercises
-  their governance flow. `DocumentationClaimsTest` binds the published inventory to those files.
+- **Tests:** `AdapterConfigsTest` loads all **28 deployable adapter configurations and 133 tools** and exercises
+  their governance flow; `IssueTriageProfileTest` drives the issue-triage profile, which has its own
+  roles. `DocumentationClaimsTest` binds the published inventory to those files.
   `JdbcToolSourceTest` and `ZooKeeperToolSourceTest` exercise converter behavior against actual Apache
   software. `ZooKeeperAdminCommandsTest` checks command names against ZooKeeper's own registry.
 - **Evidence rule:** Contract tests prove Aegis renders and governs the configured request. A real target
@@ -676,11 +679,347 @@ Each entry has five parts:
   declarative `type: http` sources, moves audit and state to a temporary directory, removes tracing
   and source credentials, then evaluates each case (caller, tool, arguments) through the same exposure,
   schema, resource, scope and built-in rule-policy steps as a live call. It refuses a remote OPA PDP,
-  MCP and plugin sources before they could contact a backend. It prints each case with
+  MCP and plugin sources before they could contact a backend. A case for a tool with a resource
+  lookup supplies the looked-up value (`lookups`). It prints each case with
   the deny code, `APPROVAL_REQUIRED` or `ALLOWED`, and exits 0 when every case matches its `expect`,
   1 when one does not, 2 on a usage error. Nothing is executed, journaled or approved.
 - **Design:** `gateway.PolicyTestCommand`, `GovernanceEngine.explain` (shares `preflight` with `call`).
 - **Tests:** `PolicyTestCommandTest`, `GovernanceEngineTest.explainGivesTheDecisionACallMeetsWithoutJournalingStateOrBackend`.
+
+
+## F42. Claims to groups
+
+- **Issue:** some issuers describe a caller by facts, not by a group list. An ASF sign-in result
+  carries `uid`, `projects`, `pmcs`, `isMember` and `isChair`, and nothing mapped those to an Aegis
+  caller and groups.
+- **Solution:** `host.identity.jwt.claimGroups` adds groups from verified claims. A `prefix` rule maps
+  a string or list claim (`projects: [flink]` gives `project:flink`); a `whenTrue` rule maps a boolean
+  claim. Values must be plain names, and a mapped claim of the wrong type or with an odd value refuses
+  the token, so nothing unexpected becomes a group. `subjectClaim: uid` makes the uid the caller. A
+  `map` rule gives a group for an exact value and nothing for any other, for issuers that name a team
+  by an opaque id, and `claim` can be a path such as `/act/sub` for a nested value.
+- **Design:** `JwtVerifier.ClaimGroupRule`, `JwtVerifier.Settings.claimGroups`,
+  `OwnServerSecuritySettings.claimGroups`.
+- **Tests:** `AsfIdentityBridgeTest` (a locally signed token shaped like the documented ASF sign-in
+  result resolves to the committer, project and committee groups; a user outside a project gets no group for it; wrong shapes refuse the token; a
+  nested team id is mapped exactly and an unknown id grants nothing; the documented configuration is
+  parsed and applied at the perimeter).
+- **Limit:** own host with `identity.type: jwt` only. Aegis verifies a token; it does not call the ASF
+  OAuth service, which returns a JSON result and not a signed token. The issuer in front (for example
+  the model gateway) has to put those facts into a token Aegis can verify. In Knox, map groups in the
+  topology's identity-assertion provider. The ASF fields are an example of such facts. The rules were
+  exercised with locally signed tokens shaped like the ASF sign-in result, not with a token issued by
+  the ASF. Aegis is not an Apache project.
+
+
+## F43. Identity asserted by a trusted client
+
+- **Issue:** an agent runtime or model gateway that serves many people with one credential makes
+  every call look like the same caller, so per-caller policy and separation of duties collapse.
+- **Solution:** `host.identity.assertion` lets a named, authenticated client state the user and groups
+  of a request in headers. The result is always a delegated identity: the client stays the actor and
+  the only entry in the actor chain, the asserted user is the subject. Policy, route groups, rate
+  limits, sessions and approval requests follow the asserted user. Groups must match the operator's
+  `allowedGroups`, the client's own groups are not inherited, and an assertion from anyone else is
+  refused, not ignored. Because the identity is delegated, it can never approve, accept a quarantined
+  definition, revoke a token or release a result, and the client's token is never used for token
+  exchange.
+- **Design:** `security.identity.IdentityAssertion`, `OwnServerPerimeter.admit`,
+  `OwnServerSecuritySettings.assertion`.
+- **Tests:** `IdentityAssertionTest` (a trusted client asserts a delegated identity with only allowed
+  groups; an assertion from anyone else is refused, not ignored; two callers through one client are
+  distinct), `ResponsibleAiIntegrationTest` (two committers through one client token get different
+  decisions over real HTTP; the requester cannot approve through the client or directly; an asserted
+  committee member cannot approve).
+- **Limit:** the trusted client is believed; the user is not verified. Prefer a signed token for the
+  user (`identity.type: jwt`) where the client can carry one. Own host only.
+
+
+
+## F44. Approvers for one source, and a project's approval queue
+
+- **Issue:** approver groups were gateway-wide, so any approver could decide any project's request,
+  and a portal could not ask for one project's pending approvals.
+- **Solution:** `access.approverGroupsBySource` names the groups that may see and decide requests for
+  one source. `GET /approvals/source/{source}` lists that source's pending requests for its approvers,
+  oldest first, with the exact action, the requester and the redacted evidence. Another source's
+  request answers like an unknown id. A source that nobody can approve for denies its write calls
+  instead of opening a request. Listings read up to 5,000 request records and return at most 500
+  pending ones, with `truncated: true` when more exist.
+- **Design:** `ApprovalService.mayDecide/configuredFor/pending`, `AdminApi`, `GatewayFactory`
+  (`access.approverGroupsBySource`, source ids checked at startup).
+- **Tests:** `SourceApproversTest`, `PortalApprovalsApiTest`, `ResponsibleAiIntegrationTest`.
+- **Limit:** the scope is the source id. Tool and prompt acceptance stay with the gateway-wide
+  `approverGroups`. There is still no UI: [APPROVALS-API.md](APPROVALS-API.md) is the contract a portal
+  calls.
+
+## F45. Correlation id from the calling system
+
+- **Issue:** a model gateway writes its own record per request, and nothing joined that record to the
+  Aegis journal and span.
+- **Solution:** a request id from the header named in `server.correlationHeader`, or from `_meta`
+  (`io.github.vaquarkhan.aegis/correlationId`), is written to every audit record of the request
+  (`correlationId`), returned in the decision block and exported as the span attribute
+  `aegis.correlation_id`. A valid value in the configured header wins, so a client cannot replace
+  the id the system in front of the gateway set; `_meta` is used when no header is configured or
+  the header carries no valid value. A UUID or 32-hex id is also used as the trace id when the
+  request has no valid `traceparent`; a W3C trace context always wins. Only a short plain token is
+  accepted, and a bad or repeated value is ignored without affecting the call.
+- **Design:** `model.CorrelationId`, `TraceContext.from(meta, header, correlationId)`,
+  `McpServerHandler.correlationId` (header first), `DecisionListener.Event.correlationId`,
+  `OtlpSpanExporter`.
+- **Tests:** `CorrelationIdTest`, `CorrelationHeaderTest` (including
+  `theConfiguredHeaderWinsOverMetaAndMetaIsUsedWithoutAValidHeaderValue`),
+  `OtlpSpanExporterTest.theCallingSystemsRequestIdIsASpanAttributeOnlyWhenOneWasSupplied`,
+  `ResponsibleAiIntegrationTest` (the same id on the journal records and on the exported span).
+- **Limit:** an identifier only; no control reads it. Without a configured header the id is the
+  client's own `_meta` value. An approver's own HTTP call has no request id; approval records carry
+  the id of the call that opened the request (F48).
+
+## F46. A second token issuer
+
+- **Issue:** behind a model gateway, tool calls arrive with tokens the gateway signs, and the people
+  who approve arrive with tokens from a portal. The own host accepted one JWT issuer, so one of the
+  two had to fall back to static tokens.
+- **Solution:** `host.identity.secondary.jwt` adds a second issuer, configured with the same
+  settings as `identity.jwt` and verified with its own signing keys. It is tried only when the
+  primary identity does not accept the request. Each block checks its own issuer, audience,
+  algorithms and key, so a token is never accepted by one on the strength of the other. Revocation
+  binding and the complete-control checks cover both verifiers. At startup the gateway logs a
+  warning that a person must carry the same name on both issuers.
+- **Design:** `security.identity.IdentityChain`, `OwnServerSecuritySettings` (`secondary.jwt`,
+  `startupWarnings`), `AegisServer` (iterates `IdentityChain.jwtVerifiers`, logs the warnings).
+- **Tests:** `AsfIdentityBridgeTest.aSecondIssuerIsTriedOnlyWhenTheFirstRefusesAndNeitherAcceptsTheOthersTokens`,
+  `AsfIdentityBridgeTest.aSecondIssuerComesWithAStartupWarningThatAPersonNeedsOneNameOnBothIssuers`,
+  `GatewayHostTest.aSecondIssuerIsAnnouncedAtStartupWithTheOperatorsDutyAboutNames`.
+  Run end to end in [responsible-ai/responcible-ai-with-aegis.md](responsible-ai/responcible-ai-with-aegis.md).
+- **Limit:** one secondary issuer, JWT only, own host only, and not with `identity.type: spiffe`.
+  Names are not linked across issuers. Separation of duties and one vote per approver compare
+  names (NFKC and case folded), so a person named differently on the two issuers is not recognised
+  as the requester. Giving each person one name is the operator's duty.
+
+## F47. Approval promoted on retry
+
+- **Issue:** the approval token is shown only to the requester on the admin API. An agent that
+  reaches Aegis through a model gateway has no route to the admin API, so an approved call could not
+  be completed without giving the agent the gateway's own credential.
+- **Solution:** with `approval.promoteOnRetry: true`, a call that arrives without a token uses the
+  stored token of the same caller's approved request for exactly that action. The token keeps every
+  property it had: bound to the caller and the action, time limited, single use, and spent only when
+  every other control has passed. The journal marks the call with `approvalPromoted: true`. An
+  approved request whose token expired unused no longer blocks a new request for the same call.
+- **Design:** `ApprovalService.promoteOnRetry/approvedToken/tokenExpired`, `GovernanceEngine` step 4,
+  `GatewayFactory` (`approval.promoteOnRetry`, default false).
+- **Tests:** `PromoteOnRetryTest` (promoted once; off by default and a presented token still works; an
+  expired approval is not promoted and can be requested again; a declined request is never promoted;
+  a destructive call still needs its dry-run receipt and the approval is not spent without it). Run
+  end to end in [responsible-ai/responcible-ai-with-aegis.md](responsible-ai/responcible-ai-with-aegis.md).
+- **Limit:** opt in. With it on, the first repeat of the approved call by that caller runs, whoever
+  on the caller's side triggers it. Leave it off when requesters can reach the admin API.
+
+## F48. The request id of the call on approval records
+
+- **Issue:** approval decision records carried no request id, and the record of a held call did not
+  name the request it opened. Joining a call to its approval meant matching argument digests.
+- **Solution:** the request id and trace id of the call that opens a request are stored with it,
+  written on every `APPROVAL_DECISION` and `APPROVAL_REFUSED` record as `correlationId` and
+  `traceId`, and returned by the approval routes. The `DECISION` record of a held call, and the
+  record of a dry run that adds a preview, carry `approvalRequestId`. A request reused by a later
+  call keeps the ids of the call that opened it.
+- **Design:** `ApprovalService.RequestContext`, `ApprovalService.request(..., context)`,
+  `GovernanceEngine.requestContext`.
+- **Tests:** `ApprovalRequestIdTest` (the call that opened the request, a later reuse, the approval
+  records and the list and read views; a dry run names the request; a request stored without those
+  fields still loads, decides and verifies).
+- **Limit:** requests stored before this change have no id to show. No control reads the id. An
+  approver's own HTTP call is not given a request id of its own.
+
+## F49. Approver notification
+
+- **Issue:** an approver learned of a request only by polling the queue, and a request expires
+  (30 minutes by default). Nothing told the people who had to decide.
+- **Solution:** `approval.notify` posts a small signed JSON event when a request opens and when it
+  is decided. The event names the request, has a `deliveryId` of its own, and holds no argument
+  map, preview, token or receipt. Resource values are sent as they are.
+  Delivery is off the request path, tried twice and then given up, so a broken receiver never
+  changes a call or a decision. The destination passes the egress rules at startup. Results are
+  counted in `aegis_approval_notifications_total`.
+- **Design:** `spi.ApprovalNotifier`, `ApprovalService.notifier`, `config.approval.ApprovalWebhook`,
+  `DecisionMetrics.approvalNotification`. Reference receiver:
+  `adopters/hooks/approval_notify_receiver.py`.
+- **Tests:** `ApprovalWebhookTest`, `ApprovalNotifyTest` (events and their content),
+  `ApprovalNotifyConfigTest` (signature, startup validation, a down receiver),
+  `test_approval_notify_receiver.py`.
+- **Limit:** best effort: an event can be lost, and the queue stays the source of truth. One
+  endpoint, one sending thread. Nothing can be decided from a notification. A receiver has to
+  refuse a `deliveryId` it has seen; the reference receiver does.
+
+## F50. Preview on hold
+
+- **Issue:** a DESTRUCTIVE call needs a dry-run receipt, so a client had to know Aegis: call, dry
+  run, keep the receipt, wait, call with the receipt. A stock MCP client could not complete such a
+  call, and a model shown the dry-run switch used it on its own.
+- **Solution:** with `vrp.previewOnHold: true` the gateway runs the dry run of a held DESTRUCTIVE
+  call itself, as a governed call charged to the caller, shows the preview to the approvers and
+  keeps the receipt with the request. The repeated call uses the kept receipt
+  (`receiptOrigin: gateway`). An approval given without a usable preview is set aside when the call
+  is repeated; the gateway never runs a preview nobody saw and then executes. The kept receipt is
+  used only with the approval of the request that holds it, and the receipt of a declined request
+  is not reused: the next request gets a preview of its own. With promote on retry
+  the denial text ends "repeat the same call once it is approved".
+- **Design:** `GovernanceEngine.previewOnHold/previewForHold`,
+  `ApprovalService.attachReceipt/storedReceipt/approvedReceipt/abandon`, `CallOutcome`
+  (`repeatToComplete`).
+- **Tests:** `PreviewOnHoldTest` (stock client completes; off by default; an approval without a
+  preview cannot run the call; a new preview after a decline; an earlier request's token cannot use
+  a later request's preview), `ApprovalRaceTest` (a receipt written while a decision is made; a
+  requester write after the decision; a decision as the request expires), `PreviewOnHoldConfigTest`
+  (startup refuse without receipts, stock path through GatewayFactory, switch off unchanged).
+- **Limit:** the receipt now attests that the approvers saw a preview, not that the requester ran
+  one; the journal says which. A preview costs one governed call per open request, charged to the
+  caller. A preview or receipt write can still race a decision; both fail closed. Closing that
+  fully needs a compare-and-set in the state store.
+
+## F51. Resource lookups
+
+- **Issue:** a resource was only what the call named. A Flink job id changes on every submission,
+  so a rule naming an id stopped protecting the job after the next one.
+- **Solution:** a resource rule can add `lookup: {tool, pointer, type}`, with an optional
+  `argument`: a READ tool of the same source, run by the gateway before policy, whose result yields
+  a second typed resource such as `flink:job-name:orders-enrichment`. The lookup tool is sent only
+  the value the rule's pointer selects, never the caller's other arguments. That value is screened
+  and URL checked first, and a `LOOKUP_INTENT` record is journaled before the backend is
+  contacted. The lookup fails closed with `SCOPE_DENIED`, is egress checked, breaker guarded and
+  rate charged, is bound into approvals and receipts, and is journaled in `resolvedResources`. A
+  denial never carries the looked-up value. The offline policy test takes the value from the case
+  (`lookups`).
+- **Design:** `ResourceRule.Lookup` (`argument`), `GovernanceEngine.resolveLookups/runLookup`
+  (`LOOKUP_INTENT`), `GovernanceEngine.explain(caller, call, lookedUp)`, `GatewayFactory`
+  (`resources[].lookup`, `lookup.argument`).
+- **Tests:** `ResourceLookupTest` (only the selected value is sent; screened and URL checked first;
+  journaled first, and a journal failure stops the read; a scope denial names the type and not the
+  value), `ResourceLookupConfigTest` (protected by name across a resubmission; a failed lookup
+  denies and the write endpoint is never reached; offline explanation; `lookup.argument`; startup
+  validation), `PolicyTestCommandTest.aLookupCaseUsesTheSuppliedValueAndTouchesNoBackend`.
+- **Limit:** the lookup is still a backend read with the source credential before policy, and a
+  denial still tells the caller whether the attribute is in scope or allowed. The attribute must
+  not change for a given id, or the decision and the action could disagree. One value per call,
+  and one argument for the lookup tool. Nothing is cached. The shipped Flink profile does not turn
+  it on, because ALLOW rules have to list the new resource type first.
+
+## F52. Evidence bundle for one request id
+
+- **Issue:** "show me what happened for this request" was answered by a hand-written script over the
+  journal.
+- **Solution:** `--evidence <requestId> --audit <file> [--checkpoints <file>]` writes one JSON
+  document: every journal record of the request, the approval records linked to it, what was
+  verified about the journal with its head hash, optional records of another JSON-lines log
+  matched on a named field (copied unchanged and marked external), and a digest. The journal is
+  read once, so the bundle holds only records that were verified. `journal.verified` says which
+  check was made: `chain`, or `chain+checkpoints` when the exported heads were checked as well. A
+  journal or a checkpoint file that does not verify, or cannot be read, produces a report and no
+  bundle (exit 1). An unknown request id exits 3.
+- **Design:** `gateway.EvidenceCommand`, `AuditChainVerifier.verify(file, visitor)`,
+  `AuditCheckpointVerifier.verify(journal, checkpoints, key, visitor)`.
+- **Tests:** `EvidenceCommandTest` (which check was made; a journal cut short; a record as large as
+  the journal accepts; records appended while the command runs; the bundle holds the call and
+  approval records and the same head as `--verify-audit`; an unknown id; an edited journal),
+  `AuditCheckpointTest.aVisitorSeesEachRecordOnceAsItIsVerifiedAndNothingAfterABreak`.
+- **Limit:** offline and read-only. Without `--checkpoints` a journal that was cut short or
+  regenerated is not detected, and the bundle says that only the chain was checked. The external
+  log is not verified or interpreted.
+
+## F53. Time-boxed approval grants
+
+- **Issue:** every write call needed its own approval, so a repeated action filled the queue and
+  approvers stopped reading it.
+- **Solution:** with `approval.grants`, an approver can answer a request with a grant: the same
+  caller, the same tool, exactly the resources the request named, for a limited time and number of
+  uses. Each use is journaled (`grantId`, `grantUse`), any approver for the source can revoke it
+  (`GRANT_REVOKED`), and separation of duties applies as for a decision. Taking a use checks the
+  grant again in the same step: a call at or after the end time, beyond the last use or after a
+  revocation gets no use, also when it was in flight, and opens an approval request as usual.
+- **Design:** `ApprovalService.grant/grantFor/useGrant/revokeGrant/grantsInForce`,
+  `ApprovalService.GrantSettings`, `GovernanceEngine` step 4 and commit
+  (`holdForApproval`), `AdminApi` (grant routes), `GatewayFactory` (`approval.grants`). A use is one
+  put-if-absent of a marker that outlives the grant, followed by a second read of the grant.
+- **Tests:** `ApprovalGrantTest` (including a use that would land after the end time, a use at the
+  end instant, a use after a revocation, and concurrent callers), `ApprovalGrantsConfigTest`,
+  `AdminApiGrantTest` (the grant, list and revoke routes).
+- **Limit:** MUTATE only unless configured. No resource patterns and no grant for a call that names
+  no resource. Not available where a quorum applies. A granted DESTRUCTIVE call still needs a
+  receipt per use.
+
+## F54. Approver quorum
+
+- **Issue:** one approver decided any request, including calls that cannot be undone.
+- **Solution:** `approval.quorum` and `approval.quorumBySource` set how many different approvers a
+  class needs. A request stays pending until then; each approval is journaled with the count; one
+  decline closes it; the same person, however the name is spelled, counts once. A vote counts only
+  after the journal holds it.
+- **Design:** `ApprovalService.quorum/decide` (one vote marker per approver, written after the vote
+  is journaled and counted from the state store so that two approvers at the same moment cannot
+  lose a vote), `GatewayFactory`.
+- **Tests:** `ApprovalQuorumTest`, `ApprovalRaceTest` (a vote the journal could not record; a
+  decision as the request expires), `SeparationOfDutiesTest.namesThatDifferOnlyByCaseFoldingAreOnePerson`,
+  `ApprovalQuorumConfigTest`.
+- **Limit:** the gateway cannot count the members of a group, so a quorum larger than the group is
+  reported as a startup warning and not refused.
+
+## F55. Team map from a file
+
+- **Issue:** the map from a model gateway's team id to a project group was written inline, so every
+  new project meant editing the configuration.
+- **Solution:** `claimGroups[].mapFile` reads the same object from a file at startup, validated
+  entry by entry. `adopters/integrations/litellm/team_map.py` builds it from LiteLLM's team list.
+  The script sends the admin key over https or to a loopback address only, follows no redirect,
+  and stops without writing when two teams share an alias.
+- **Design:** `OwnServerSecuritySettings.claimGroupMapFile`.
+- **Tests:** `AsfIdentityBridgeTest.aTeamMapReadFromAFileBehavesLikeAnInlineMap`.
+- **Limit:** read at startup only; restart after the file changes.
+
+F48 to F55 were run end to end with a stock client in [responsible-ai/responcible-ai-with-aegis.md](responsible-ai/responcible-ai-with-aegis.md).
+
+## F56. What an approver's screen needs from the approvals API
+
+- **Issue:** a screen built on the approvals API had to guess. It could not name the signed-in
+  person or tell an approver from a caller who can never decide, it offered the grant form blind
+  and read the limits out of a 400, and its countdown trusted the clock of the browser.
+- **Solution:** three additions, and no change to an existing field. `GET /whoami` answers the
+  caller's own `actor`, `effectiveSubject`, `delegated`, `approvesAllSources` and
+  `approvesSources`. A pending request read by a caller who could decide it carries `grantable`:
+  `allowed` with `maxTtlSeconds` and `maxUses`, or `allowed: false` with the `reason` the grant
+  route would give. The list answers and the answer of `GET /approvals/{id}` carry `serverTime`.
+- **Design:** `AdminApi` (`whoAmI`, `serverTime`, `pendingResponse`, `grantsResponse`),
+  `ApprovalService.approvesEverySource/sourcesApprovedBy`, `ApprovalService.view` with the reader
+  (`couldDecide`, `grantable`, `grantRefusal`). The grant route and the view take their refusal
+  texts from the same constants. The contract is in [APPROVALS-API.md](APPROVALS-API.md).
+- **Tests:** `ApprovalRequestViewTest`, `ConsoleSupportApiTest`.
+- **Limit:** `whoami` reports group membership and delegation only; separation of duties depends
+  on the request and is checked by the decision routes. `grantable` describes the request when it
+  was read, and the grant route decides. Nobody but a caller who could decide the request is told
+  the grant limits. `serverTime` is not on the answers of the decision routes.
+
+## F57. Cross-origin access for one route
+
+- **Issue:** `host.cors.allowedOrigins` applied to every route. Allowing the origin of an approver
+  console for the admin API allowed it on the MCP endpoint too, which a console never calls.
+- **Solution:** `host.cors.routes` lists the routes the CORS policy applies to, `mcp`, `admin` or
+  both. Without the key nothing changes. With `routes: [admin]`, a preflight or a request with an
+  `Origin` header for the MCP path is refused exactly as for an origin that is not allowed, before
+  authentication, and paths outside the listed routes send no CORS header. An unknown value, an
+  empty list, or the key without `allowedOrigins` stops startup with `config.host.cors.routes`.
+- **Design:** `OwnServerSecuritySettings.CorsPolicy.routes/appliesTo/allowsOrigin`,
+  `OwnServerPerimeter.preflight/responseCorsHeaders` (with the route), `AegisServer.route/routeOf`.
+- **Tests:** `OwnServerPerimeterTest.corsRoutesLimitTheAllowedOriginToTheListedRoutes`,
+  `OwnServerPerimeterTest.withoutCorsRoutesThePolicyCoversEveryRouteAsBefore`,
+  `OwnServerSecuritySettingsTest.corsRoutesAreAClosedSetAndABadValueStopsStartupWithTheKeyPath`,
+  `GatewayHostTest.corsRoutesKeepAConsoleOriginOffTheMcpRoute`.
+- **Limit:** the own host only. `server.allowedOrigins` stays one list for the MCP handler and the
+  admin API, and the console origin must be in it. Without `host.cors`, and behind Knox, the MCP
+  handler therefore still accepts that origin, without any CORS header from the gateway. One list
+  of origins serves all listed routes; there is no list per route. See
+  [CONFIGURATION.md](CONFIGURATION.md#cross-origin-access-for-the-admin-api-only).
 
 ## Deviations from 0.1 conventions (for maintainer review)
 

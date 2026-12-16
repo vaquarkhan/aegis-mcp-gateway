@@ -55,7 +55,7 @@ An Aegis deployment should apply these principles together. No single control is
 | Semantic decision | A decision is made for a named MCP operation, its arguments, and typed resources. | Tool descriptors, schemas, typed-resource extraction, policy, and action binding. |
 | Least privilege | Access starts denied and expands only through explicit policy and narrow backend credentials. | Default deny, deny-overrides, groups, scopes, resource rules, and source credentials. |
 | Bounded delegation | An agent may act only with explicit, limited authority associated with an authenticated principal. | Host identity, effective subject, delegation chain, route groups, OAuth route scopes, and per-tool action scopes. |
-| Human control | Consequential changes require independent human review before backend execution. | Per-call approval and destructive-operation preview receipts. |
+| Human control | Consequential changes require independent human review before backend execution. | Per-call approval and destructive-operation preview receipts. Off unless configured: a time-boxed grant (`approval.grants`), a quorum of approvers (`approval.quorum`), use of the stored approval on a repeated call (`approval.promoteOnRetry`) and a preview the gateway runs for a held call (`vrp.previewOnHold`). |
 | Trusted capability surface | A changed or unreviewed tool definition cannot silently change the available authority. | Catalog pinning, quarantine, source trust state, explicit acceptance, a signed server catalog, and time-bounded break-glass containment. |
 | Safe data flow | Untrusted content cannot expand authority; sensitive content is bounded and protected. | Schema validation, resource validation, screening, output bounds, redaction, and egress policy. |
 | Fail closed | An unavailable, ambiguous, or invalid control prevents execution. | Fixed governance order, hook failure denial, audit intent before execution, and strict configuration. |
@@ -98,7 +98,9 @@ metadata, audiences, route groups, and scopes at the perimeter, then apply tool 
 policy inside the governance engine.
 
 Do not forward the caller's credential to a backend as a substitute for semantic authorization.
-Aegis resolves the backend credential only after it allows and journals the action. The backend
+Aegis resolves the backend credential only after it allows and journals the action. The one
+exception, off unless configured, is the READ that `resources[].lookup` runs with the source
+credential before policy; see [SECURITY.md](SECURITY.md#what-aegis-does-not-promise). The backend
 credential must still be least privilege for the source it serves.
 
 ### 3.3 Semantic authorization and resource scope
@@ -123,7 +125,7 @@ Aegis provides the following baseline:
 | Action class | Minimum Aegis control |
 | --- | --- |
 | `READ` | Standard identity, exposure, schema, typed-resource, policy, egress, screening, and audit decision path. |
-| `MUTATE` | The `READ` controls plus independent, single-use, per-call approval bound to the exact action. |
+| `MUTATE` | The `READ` controls plus independent, single-use, per-call approval bound to the exact action. Three settings, each off unless configured, change this: a time-boxed grant (`approval.grants`: same caller, tool, exact resources and definition), a quorum of approvers (`approval.quorum`), and use of the stored approval on a repeated call (`approval.promoteOnRetry`). See [SECURITY.md](SECURITY.md#what-aegis-does-not-promise). |
 | `DESTRUCTIVE` | The `MUTATE` controls plus a fresh preview or dry-run receipt bound to the same action. |
 
 Approval and receipt binding must include the caller, tool, source, class, typed resources,
@@ -172,6 +174,9 @@ A remote hook is a separate data recipient. By default, Aegis sends it identity,
 typed resources, and an argument digest, not raw arguments or results. An operator must explicitly
 opt in before such content leaves the gateway.
 
+The `approval.notify` receiver (off unless configured) is another data recipient: each event
+carries the requester and the resource names, and no arguments.
+
 ### 3.7 Audit, evidence, and operational response
 
 For every governed call, record enough information to explain the decision without indiscriminately
@@ -180,7 +185,8 @@ delegation context, tool, source, action class, typed resources, argument digest
 approval/receipt references, tool-definition digest, outcome, timestamp, and trace identifier.
 
 Aegis writes an `ALLOW_INTENT` event before resolving the backend credential or calling the
-backend. If that audit intent cannot be recorded, the call does not execute. Its local hash chain
+backend for the call (the one exception, off unless configured, is the READ that
+`resources[].lookup` runs earlier, before policy). If that audit intent cannot be recorded, the call does not execute. Its local hash chain
 and offline verifier support detection of local-history tampering, but do not replace retention,
 access control, monitoring, alerting, or external audit anchoring. Those remain deployment
 responsibilities.
@@ -230,7 +236,7 @@ and [adoption guide](ADOPTION-GUIDE.md) explain the configuration and validation
 | --- | --- | --- |
 | Perimeter | Host identity, route groups/scopes, request bounds, CORS configuration. | IdP lifecycle, credential issuance, TLS termination, network topology, and recovery. |
 | Action governance | Tool class, typed resources, policy, approval, receipt binding, catalog integrity, and decision audit. | Accurate classification, resource taxonomy, approver roles, policy review, and source admission. |
-| Backend safety | Blocks a request before execution and resolves credentials only after governance succeeds. | Least-privilege backend roles, native authorization, transaction safety, sandboxing, and rollback. |
+| Backend safety | Blocks a request before execution and resolves credentials only after governance succeeds, except for the READ that `resources[].lookup` runs before policy (off unless configured). | Least-privilege backend roles, native authorization, transaction safety, sandboxing, and rollback. |
 | Data protection | Schema limits, egress enforcement, screening, content bounds, and recognized-secret redaction. | Data classification, retention, privacy review, key management, DLP, model-provider terms, and downstream handling. |
 | Evidence | Intent-first local hash chain, structured decision records, and offline verification. | Secure storage, retention, off-host anchoring, access review, alerting, incident response, and legal obligations. |
 

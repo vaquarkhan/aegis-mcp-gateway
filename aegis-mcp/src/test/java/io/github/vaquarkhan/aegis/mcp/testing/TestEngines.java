@@ -83,6 +83,19 @@ public final class TestEngines {
   public static Built build(
       List<ToolSource> sources, Map<String, ToolClass> classes, AuditSink journal)
       throws Exception {
+    return build(sources, classes, journal, Map.of());
+  }
+
+  /**
+   * @param approverGroupsBySource source id to the groups that may approve for that source only, in
+   *     addition to the gateway-wide {@code approvers} group
+   */
+  public static Built build(
+      List<ToolSource> sources,
+      Map<String, ToolClass> classes,
+      AuditSink journal,
+      Map<String, Set<String>> approverGroupsBySource)
+      throws Exception {
     Clock clock = Clock.systemUTC();
     InMemoryStateStore state = new InMemoryStateStore();
     InMemoryAuditSink audit = new InMemoryAuditSink();
@@ -114,6 +127,7 @@ public final class TestEngines {
             key,
             state,
             Set.of("approvers"),
+            approverGroupsBySource,
             Duration.ofMinutes(30),
             Duration.ofMinutes(10),
             clock,

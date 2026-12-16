@@ -51,6 +51,7 @@ public final class DecisionMetrics implements DecisionListener {
   private final Map<List<String>, LongAdder> decisions = new ConcurrentHashMap<>();
   private final Map<List<String>, LongAdder> backendCalls = new ConcurrentHashMap<>();
   private final Map<String, Histogram> durations = new ConcurrentHashMap<>();
+  private final Map<String, LongAdder> approvalNotifications = new ConcurrentHashMap<>();
 
   private static final class Histogram {
     final LongAdder[] buckets = new LongAdder[BUCKETS.size()];
@@ -162,7 +163,36 @@ public final class DecisionMetrics implements DecisionListener {
           .append(count)
           .append('\n');
     }
+    if (!approvalNotifications.isEmpty()) {
+      // Present only once a notification was attempted, so a gateway without approval.notify
+      // exposes exactly the metrics it always did.
+      sb.append(
+          "# HELP aegis_approval_notifications_total Approval notifications by result (sent, failed, dropped).\n");
+      sb.append("# TYPE aegis_approval_notifications_total counter\n");
+      for (Map.Entry<String, LongAdder> en : new TreeMap<>(approvalNotifications).entrySet()) {
+        sb.append("aegis_approval_notifications_total{result=\"")
+            .append(esc(en.getKey()))
+            .append("\"} ")
+            .append(en.getValue().sum())
+            .append('\n');
+      }
+    }
     return sb.toString();
+  }
+
+  /**
+   * Counts one approval notification.
+   *
+   * @param result {@code sent}, {@code failed} or {@code dropped}
+   */
+  public void approvalNotification(String result) {
+    approvalNotifications.computeIfAbsent(result, k -> new LongAdder()).increment();
+  }
+
+  /** Count of approval notifications with one result (for tests and health checks). */
+  public long approvalNotifications(String result) {
+    LongAdder n = approvalNotifications.get(result);
+    return n == null ? 0 : n.sum();
   }
 
   private static <V> TreeMap<List<String>, V> sorted(Map<List<String>, V> m) {

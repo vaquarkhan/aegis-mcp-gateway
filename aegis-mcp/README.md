@@ -65,7 +65,11 @@ host -> McpServerHandler.handleHttp(req, caller)  |  StdioConnection.handleLine(
    unset). It must be one JSON object with `jsonrpc: "2.0"`, a string `method` (client responses
    are refused, since the gateway sends no server-to-client requests), a string or integer id, and
    object `params`. A message without `id` is a notification. Over HTTP, a single `traceparent`
-   header is copied into `_meta.traceparent` when `_meta` lacks one. On stdio the same checks
+   header is copied into `_meta.traceparent` when `_meta` lacks one. When
+   `server.correlationHeader` is set, the handler also binds that header's request id, or
+   `_meta` when the header carries none, so the journal and the span can join the calling
+   system's record. A bad or repeated value is ignored and the call is still served.
+   On stdio the same checks
    produce error lines, and an invalid notification gets no reply.
 3. Protocol revision. A request is modern when `params._meta` contains
    `io.modelcontextprotocol/protocolVersion`.
@@ -137,7 +141,7 @@ Packages are relative to `io.github.vaquarkhan.aegis.mcp`.
 | --- | --- |
 | `server.McpServerHandler` | One handler for both eras and both transports; `handleHttp` and `stdio` |
 | `server.McpServerHandler.StdioConnection` | Per-process stdio state; one line in, one line out |
-| `server.ServerOptions` | Server name and version, enabled revisions, sessions, origins, TTL, instructions, JSON limits |
+| `server.ServerOptions` | Server name and version, enabled revisions, sessions, origins, TTL, instructions, JSON limits, correlation header |
 | `server.SessionRegistry` | Caller-bound 2025 sessions with idle TTL and a global cap; a caller's 33rd session evicts that caller's least recently used one |
 | `protocol.JsonRpc` | JSON-RPC builders and error codes (`-32700` to `-32603`, `-32001`, `-32010`, `-32020` to `-32022`) |
 | `protocol.McpVersions` | Revision constants, `_meta` keys and header names |
@@ -159,8 +163,9 @@ and an authenticated caller (401). Unknown routes get 404.
 
 | Method | Path | Who may call it | What it does |
 | --- | --- | --- | --- |
-| GET | `/approvals` | Approver groups | Lists pending approval requests |
-| GET | `/approvals/{id}` | The requester or an approver | Returns one request; only the requester sees the token once approved |
+| GET | `/approvals` | Approver groups, gateway-wide or of any source | Lists the pending requests the caller may decide, oldest first, at most 500 (`truncated: true` when more exist) |
+| GET | `/approvals/source/{source}` | Approvers of that source | Lists that source's pending requests; 403 for an approver of another source only |
+| GET | `/approvals/{id}` | The requester or an approver for that source | Returns one request; only the requester sees the token once approved |
 | POST | `/approvals/{id}/approve` | Approver groups, non-delegated, not a requester | Approves; journaled before it takes effect; 409 if decided, 410 if expired |
 | POST | `/approvals/{id}/deny` | Same as approve | Denies the request |
 | GET | `/audit/verify` | Audit verifier groups | 200 `verified: true`, 409 `verified: false`, 503 when unavailable; 404 without a verifier |

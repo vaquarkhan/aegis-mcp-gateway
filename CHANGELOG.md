@@ -21,6 +21,110 @@
   - Exact `schema` and `table` filters escape SQL `LIKE` wildcards (`%` and `_`) using `DatabaseMetaData.getSearchStringEscape()`, failing closed when a wildcard character is present and the driver provides no usable escape character.
   - Added `maxMetadataRows` (default `max(10000, maxRows + 1)`) so metadata scans fail closed rather than returning partial results, and primary-key lookups fail closed when primary-key rows exceed `maxRows`.
   - Updated shipped Hive and Calcite adopter profiles (`hive.yaml`, `calcite.yaml`, and their `own-host` / `knox` copies) to require `schema` on `jdbc_list_tables` and `jdbc_describe_table` and bind `schema` + `table` resource pointers (`<prefix>:table:<schema>.<table>`).
+
+- `host.cors.routes` (`mcp`, `admin` or both; for example `[admin]`) limits the CORS policy to the
+  listed routes, so the origin of an approver console is not allowed on the MCP endpoint of the
+  gateway's own listener. Without the key nothing changes. An unknown value, an empty list, or the
+  key without `allowedOrigins` stops startup. It does not change `server.allowedOrigins`, which
+  stays one list for the MCP handler and the admin API, and it does not apply behind Apache Knox.
+  See `docs/CONFIGURATION.md`.
+- Approvals API additions for an approver's screen, all additive. `GET /whoami` answers the
+  caller's own name, whether the identity is delegated, and the sources it approves. A pending
+  request read by a caller who could decide it carries `grantable`: the limits a grant may have, or
+  the reason the grant route would refuse. The list answers and the read of one request carry
+  `serverTime`. An existing field keeps its meaning. See `docs/APPROVALS-API.md`.
+- `claimGroups[].mapFile` (#149) reads the map from a claim value to a group from a JSON file at
+  startup, validated like an inline `map`. A missing file, a file that is not a JSON object, an empty
+  one or a bad entry stops startup with the entry named, and so does `map` together with `mapFile`
+  on one rule. `adopters/integrations/litellm/team_map.py` builds the file from LiteLLM's team list;
+  it sends the admin key only to an https or loopback address, follows no redirect, and writes
+  nothing when two teams share an alias.
+- Aegis can be registered as one MCP server in LiteLLM proxy 1.105.0 (#138). The recipe, the two
+  configuration files and a conformance test for list and call are in
+  `adopters/integrations/litellm/`. The test is bound to that LiteLLM version. See
+  `docs/RESPONSIBLE-AI-INTEGRATION.md`.
+- Aegis behind a model gateway, run end to end once (2026-12-11), on one machine, with a local
+  LiteLLM 1.105.0 proxy started from LLMAO's code with LLMAO's hooks, a model on Amazon Bedrock and
+  a local Apache Flink 1.20.1 MiniCluster, with test names as requester and approvers. It was not
+  run behind Knox, with LLMAO's portal or with a token issued by the ASF. The write-up and its
+  evidence are in `docs/responsible-ai/`.
+
+- A stdio MCP child that exits after a timeout no longer fails the next call on the replacement
+  child. The reader of the stopped process ignores that exit once the client has started a new one.
+- A second JWT issuer (`host.identity.secondary.jwt`, #163) is tried only when the primary identity
+  refuses the request. Each issuer keeps its own issuer, audience, algorithms and key. Startup logs
+  a warning that a person must carry the same name on both issuers.
+- `approval.promoteOnRetry` (off by default, #163) lets the same caller complete an approved call by
+  repeating it, without collecting the token from the admin API. The journal marks such a call with
+  `approvalPromoted`. An approved request whose token expired unused no longer blocks a new request
+  for the same call.
+- Approval records carry the request id and trace id of the call that opened the request (#144).
+  The approval routes return those ids. A held call's journal record, and a dry run that opens a
+  request, name the request with `approvalRequestId`. A request reused by a later call keeps the
+  ids of the call that opened it. Requests stored before this change still load and still verify.
+- `approval.notify` (off unless `url` is set, #145) posts a signed event when a request opens and
+  when it is decided. The event names the request and holds no argument map, preview, token or
+  receipt. Delivery is best effort and never changes a call or a decision. Results are counted in
+  `aegis_approval_notifications_total`.
+- `vrp.previewOnHold` (off by default, #146) lets a client that sends no control value complete a
+  DESTRUCTIVE call: the gateway runs the dry run when the call is held, shows the preview to the
+  approvers, and keeps the receipt for the repeated call (`receiptOrigin: gateway`). Startup fails
+  if the switch is on and `vrp.enabled` is false. With the switch off, a DESTRUCTIVE call still
+  needs the client's own receipt. MUTATE is unchanged.
+- `resources[].lookup` (#147) adds a second typed resource read from a READ tool of the same
+  source, so policy can name a Flink job by name after its id changes. The lookup is off unless
+  configured. It sends only the selected value, journals `LOOKUP_INTENT` before the backend is
+  contacted, fails closed with `SCOPE_DENIED`, and binds the looked-up resource into approvals,
+  receipts and `resolvedResources`. A scope denial after a lookup names the resource type, not the
+  value. The offline policy test takes the value from the case (`lookups`).
+- `--evidence <requestId>` (#148) verifies a journal and writes everything it holds about one
+  request as one JSON document: the call records, the approval records linked to them, the head
+  hash, optional records of another JSON-lines log, and a digest. The journal is read once.
+  `journal.verified` is `chain`, or `chain+checkpoints` when `--checkpoints` is given. A journal
+  or checkpoint file that does not verify writes no bundle. An unknown request id exits 3.
+- `approval.quorum` and `approval.quorumBySource` (#151) set how many different approvers a class
+  needs. A request stays pending until then. Each approval is journaled as `APPROVAL_DECISION` with
+  `approvalCount` and `approvalsNeeded`. One decline closes the request. The same person, however
+  the name is spelled, counts once. A vote counts only after the journal holds it. Startup warns
+  when a source has a quorum, because group membership cannot be counted. With no quorum configured,
+  one approver still decides.
+- `approval.grants` (off unless the section is present, #150) lets an approver answer a request
+  with a time-boxed grant: `POST /approvals/{id}/grant` with `ttlSeconds` and `maxUses`. A grant
+  covers the same caller, the same tool and exactly the resources the request named; the other
+  arguments may differ between uses. It is limited by `maxTtlSeconds` (default 3600, at most 86400),
+  `maxUses` (default 10, at most 100) and `classes` (default `MUTATE`; never `READ`). A call that
+  names no resource, and a request that needs a quorum, cannot be granted. Each use is journaled
+  with `grantId`, `grantUse` and `approvedBy`. Taking a use checks the grant again: a call at or
+  after the end time, beyond the last use or after a revocation gets no use and opens an approval
+  request as usual. `GET /approvals/grants`, `GET /approvals/grants/source/{source}` and
+  `POST /approvals/grants/{grantId}/revoke` list and end grants; a revocation is journaled as
+  `GRANT_REVOKED` before it takes effect. New request status: `GRANTED`.
+
+- Claim-to-group rules map verified JWT claims to Aegis groups
+  (`host.identity.jwt.claimGroups`, #137). A `prefix` rule maps a string or list claim, a
+  `whenTrue` rule maps a boolean claim, and a `map` rule maps an exact value. The claim can be a
+  nested path such as `/act/sub`. The rules were exercised with locally signed tokens shaped like
+  an ASF sign-in result, not with a token issued by the ASF.
+
+- A named, authenticated client can state which user a call is for
+  (`host.identity.assertion`, #139). The result is always a delegated identity, so it
+  can never approve. The trusted client is believed; the user is not verified.
+
+- A request id from the calling system is journaled as `correlationId`, exported on the
+  span, and used as the trace id when it is a UUID and no `traceparent` was sent
+  (`server.correlationHeader`, #140). A valid configured header wins over a client's
+  `_meta` correlation id.
+
+- Approver groups can be set per source, and `GET /approvals/source/{source}` lists one
+  project's pending requests (`access.approverGroupsBySource`, #142). Pending lists are
+  oldest first, capped at 500 and no longer hidden behind decided requests. The routes a
+  portal calls are in `docs/APPROVALS-API.md`.
+
+- An issue-triage workload profile for the GitHub Issues API ships as contract-tested
+  configuration (#141). Ten tools: five reads, four approved writes, and one comment delete
+  that also needs a dry-run receipt. `IssueTriageProfileTest` drives every tool. A real
+  two-door run against GitHub is not in this tree.
+
 - Source NOTICE now contains project attribution only; trademark guidance is in the README.
   All four shaded bundles assemble binary-specific LICENSE/NOTICE files without resource collisions,
   retain upstream and nested legal texts, and verify their legal content and dependency inventory
@@ -34,7 +138,9 @@
   OAP image with H2 storage, governs the three GraphQL reads through the own host and Knox, and
   asserts structured GraphQL data lists and the retained audit chains; the OAP has no reporting
   agents, so the run proves schema and variable compatibility, not non-empty telemetry mapping.
-  The keep gate refuses to keep a run whose audit journals fail `--verify-audit`.
+  The keep gate refuses to keep a run whose audit journals fail `--verify-audit`. The catalog
+  wording is now 29 retained runs: 28 adopter profiles plus the Spark and Iceberg tutorial scenario.
+  The 28 in the older entries below is the count before this run.
 - Hello World reports ready only after both the gateway and the inventory service answer, and the Bash
   launcher no longer needs `seq`. Generated Knox tutorials stop the demo LDAP process their shell started,
   and Kiro setup explains how to Base64-encode the local Knox demo credentials.

@@ -1,0 +1,38 @@
+<!--
+  Copyright 2026 Viquar Khan and the Aegis MCP Gateway contributors
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+-->
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex">
+  <title>Approver console self-test: running</title>
+  <link rel="stylesheet" href="../console.css">
+  <script src="../demo.js" defer></script>
+  <script src="../console.js" defer></script>
+  <script src="selftest.js" defer></script>
+</head>
+<body>
+  <main>
+    <h1>Approver console self-test</h1>
+    <p>This page loads console.js in a real browser against a stand-in for the gateway. It renders every view with hostile text in the data and writes the result below. Serve it with serve.py, so that it runs under the same Content-Security-Policy as the console.</p>
+    <p id="selftest-result">SELFTEST RUNNING</p>
+    <ol id="selftest-log"></ol>
+  </main>
+  <div id="selftest-stage"></div>
+</body>
+</html>

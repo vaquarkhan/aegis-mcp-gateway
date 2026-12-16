@@ -23,6 +23,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import io.github.vaquarkhan.aegis.config.BuildContext;
 import io.github.vaquarkhan.aegis.config.ConfigNode;
 import io.github.vaquarkhan.aegis.engine.catalog.SignedSerial;
+import io.github.vaquarkhan.aegis.engine.control.ValueBudget;
+import io.github.vaquarkhan.aegis.engine.json.JsonPointer;
+import io.github.vaquarkhan.aegis.engine.model.Action;
+import io.github.vaquarkhan.aegis.engine.model.CallerIdentity;
+import io.github.vaquarkhan.aegis.engine.model.ToolClass;
 import io.github.vaquarkhan.aegis.engine.spi.StateStore;
 import java.io.IOException;
 import java.nio.file.Path;
@@ -33,7 +38,9 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -226,5 +233,46 @@ class PostgresStateStoreIT {
   private PostgresStateStore open() throws Exception {
     return new PostgresStateStore(
         url, user, password, namespace, 10, Clock.fixed(NOW, ZoneOffset.UTC));
+  }
+
+  @Test
+  void tryAcquirePreventsLongOverflowAtMaxValueBoundaries() throws Exception {
+    Instant now = Instant.parse("2026-06-01T10:00:00Z");
+    Duration hour = Duration.ofHours(1);
+
+    try (PostgresStateStore store = open()) {
+      // 1. Exact Long.MAX_VALUE admission, followed by cost=1 denial (capacity - used == 0)
+      assertTrue(store.tryAcquire("k1", Long.MAX_VALUE, Long.MAX_VALUE, hour, now));
+      assertFalse(store.tryAcquire("k1", 1L, Long.MAX_VALUE, hour, now));
+      // Zero-cost probe still succeeds when used == capacity
+      assertTrue(store.tryAcquire("k1", 0L, Long.MAX_VALUE, hour, now));
+
+      // 2. Addition-wrap boundary: used = 10, cost = Long.MAX_VALUE (used + cost wraps negative!)
+      assertTrue(store.tryAcquire("k2", 10L, Long.MAX_VALUE, hour, now));
+      assertFalse(store.tryAcquire("k2", Long.MAX_VALUE, Long.MAX_VALUE, hour, now));
+      // Remaining capacity is Long.MAX_VALUE - 10; exact remaining succeeds, +1 fails
+      assertTrue(store.tryAcquire("k2", Long.MAX_VALUE - 10L, Long.MAX_VALUE, hour, now));
+      assertFalse(store.tryAcquire("k2", 1L, Long.MAX_VALUE, hour, now));
+    }
+  }
+
+  @Test
+  void twoPostgresReplicasShareOneValueBudgetTotal() throws Exception {
+    try (PostgresStateStore replicaA = open();
+        PostgresStateStore replicaB = open()) {
+      ValueBudget budget =
+          new ValueBudget(
+              List.of(
+                  new ValueBudget.Rule(
+                      "drop_partitions", JsonPointer.parse("/partitions"), 10, null)));
+      CallerIdentity caller = CallerIdentity.of("alice", Set.of(), "https://idp.example", "bearer");
+      Action action =
+          new Action("drop_partitions", ToolClass.MUTATE, "src", List.of(), "sha256:aa", List.of());
+
+      assertTrue(budget.charge(replicaA, caller, action, Map.of("partitions", 6), NOW).allowed());
+      assertFalse(budget.charge(replicaB, caller, action, Map.of("partitions", 5), NOW).allowed());
+      assertTrue(budget.charge(replicaB, caller, action, Map.of("partitions", 4), NOW).allowed());
+      assertFalse(budget.charge(replicaA, caller, action, Map.of("partitions", 1), NOW).allowed());
+    }
   }
 }

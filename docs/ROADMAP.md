@@ -41,7 +41,7 @@ Shipped capabilities are not repeated here; they live in [FEATURES.md](FEATURES.
 | Live OpenTelemetry Collector run | Trace export confirmed against a real collector | OTLP span exporter |
 | Sender-constrained tokens | DPoP or mTLS-bound access tokens on the own host | JWT identity, mutual TLS |
 | SPIRE integration | Workload API client, JWT-SVIDs and trust-bundle rotation without restart | SPIFFE X.509-SVID identity |
-| Trusted-proxy identity assertion | Caller identity accepted from a configured, authenticated proxy | identity resolver |
+| Signed identity assertion | A trusted client's assertion carried as a signed token per request, so the asserted user is verified and not only believed | trusted-client identity assertion (F43) |
 | Dynamic secrets | Leased Vault credentials, rotation without restart, HashiCorp Vault namespaces | `secrets.source: vault` |
 | Kafka Admin client security | SASL and SSL client properties with secrets referenced by name (`clientPropertiesEnv`) | `kafka-admin` source |
 | Verifiable dry-run receipts | Signed or Merkle receipts in addition to HMAC receipts | dry-run receipts |
@@ -63,7 +63,7 @@ Shipped capabilities are not repeated here; they live in [FEATURES.md](FEATURES.
 | Item | What it adds | Builds on |
 | --- | --- | --- |
 | MCP Tasks extension | Governed long-running tool calls, following the specification as it settles | `tools/call`, MRTR |
-| SSE resumability | Resumed Streamable HTTP responses after a dropped connection | Streamable HTTP transport |
+| SSE resumability | Resumed Streamable HTTP responses after a dropped connection. [MCP-CONFORMANCE.md](MCP-CONFORMANCE.md) records it as not implemented because the 2026-07-28 revision removes it, so this item concerns 2025-era clients only | Streamable HTTP transport |
 | `x-mcp-header` (SEP-2243) | Header-carried request metadata | MCP request routing |
 | `resources/subscribe` | Governed resource subscriptions, with their own design for server-initiated traffic | typed resources |
 | Client ID metadata documents (CIMD) | Client identity metadata for OAuth clients | OAuth protected-resource metadata |
@@ -109,7 +109,7 @@ a regenerated tutorial, and the catalog row marked **passed**
 
 ## Next: release-candidate evidence
 
-The validation report records the runs already completed. This pass repeats them on the release candidate and finishes the distribution work around them. Atlas, Cassandra, Impala, and Paimon are the only profiles still waiting on a product process; they are on the [future roadmap](#future-roadmap-remaining-target-verification). Arrow Flight, Beam JobService, Hudi, Kudu, and Ozone are under [Later: sources and engine operations](#later-sources-and-engine-operations).
+The validation report records the runs already completed. This pass repeats them on the release candidate and finishes the distribution work around them. Atlas, AsterixDB, Cassandra, Impala, and Paimon are the only profiles still waiting on a product process; they are on the [future roadmap](#future-roadmap-remaining-target-verification). Arrow Flight, Beam JobService, Hudi, Kudu, and Ozone are under [Later: sources and engine operations](#later-sources-and-engine-operations).
 
 | Item | What it adds |
 | --- | --- |

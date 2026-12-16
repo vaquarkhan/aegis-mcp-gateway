@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Copyright 2026 Viquar Khan and the Aegis MCP Gateway contributors
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="670" viewBox="0 0 1400 670" role="img" aria-labelledby="title description">
+  <title id="title">What the model gateway tutorial builds</title>
+  <desc id="description">Three processes on one machine, each listening on 127.0.0.1. The reader plays the MCP client of an agent and sends tools/list and tools/call requests with PowerShell or curl to a LiteLLM proxy on port 4000. The proxy has Aegis registered as one MCP server and forwards each request to the Aegis own host on port 18079 with one bearer token and four headers copied from the client. Aegis decides each call: it allows it, denies it with a deny code, or holds it for an approval. Only an allowed call reaches the job service on port 18081, a stand-in backend with two jobs. Beside that path, an approver calls the Aegis admin API directly with her own token and does not go through the proxy, and Aegis writes every decision to a hash-chained audit journal that is checked offline.</desc>
+  <defs>
+    <linearGradient id="head" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#061e35"/><stop offset="1" stop-color="#08726f"/></linearGradient>
+    <linearGradient id="core" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e1f6f1"/><stop offset="1" stop-color="#f8fffd"/></linearGradient>
+    <filter id="shadow" x="-15%" y="-15%" width="130%" height="140%"><feDropShadow dx="0" dy="6" stdDeviation="7" flood-color="#122c3a" flood-opacity=".14"/></filter>
+    <marker id="arrow" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto"><path d="M0,1 L11,6 L0,11 Z" fill="#27768a"/></marker>
+    <style>
+      text { font-family: "Segoe UI", Arial, sans-serif; }
+      .title { font-size: 33px; font-weight: 800; fill: #fff; }
+      .sub { font-size: 17px; fill: #d6f1ee; }
+      .eyebrow { font-size: 13px; font-weight: 800; letter-spacing: 1.4px; }
+      .label { font-size: 16px; font-weight: 750; fill: #123246; }
+      .body { font-size: 13px; fill: #496976; }
+      .tiny { font-size: 12px; font-weight: 700; fill: #52717b; }
+      .line { fill: none; stroke: #27768a; stroke-width: 3; marker-end: url(#arrow); }
+    </style>
+  </defs>
+
+  <rect width="1400" height="670" fill="#f5fafb"/>
+  <rect x="25" y="22" width="1350" height="104" rx="22" fill="url(#head)"/>
+  <text x="65" y="68" class="title">What you build: three processes on one machine</text>
+  <text x="65" y="100" class="sub">Every listener is on 127.0.0.1. You play the agent's MCP client. No model is called.</text>
+
+  <!-- Arrows sit behind the cards. -->
+  <path d="M290 246 H390" class="line"/>
+  <path d="M660 246 H760" class="line"/>
+  <path d="M1050 246 H1150" class="line"/>
+  <path d="M330 500 H840 V316" class="line"/>
+  <path d="M980 316 V440" class="line"/>
+
+  <!-- The request path -->
+  <text x="40" y="164" class="eyebrow" fill="#9a5d00">THE REQUEST PATH: A MODEL GATEWAY IN FRONT OF THE AEGIS OWN HOST</text>
+  <g filter="url(#shadow)">
+    <rect x="40" y="176" width="250" height="140" rx="16" fill="#fff" stroke="#5da2bb" stroke-width="2"/>
+    <rect x="390" y="176" width="270" height="140" rx="16" fill="#fffaf0" stroke="#d3a244" stroke-width="2"/>
+    <rect x="760" y="176" width="290" height="140" rx="16" fill="url(#core)" stroke="#48a392" stroke-width="2"/>
+    <rect x="1150" y="176" width="210" height="140" rx="16" fill="#fff" stroke="#5da2bb" stroke-width="2"/>
+  </g>
+  <text x="62" y="210" class="label">You, as the MCP client</text>
+  <text x="62" y="236" class="body">PowerShell or curl sends</text>
+  <text x="62" y="256" class="body">tools/list and tools/call</text>
+  <text x="62" y="290" class="tiny">LiteLLM key, user, request id</text>
+
+  <text x="336" y="214" class="tiny" text-anchor="middle">POST /mcp</text>
+
+  <text x="412" y="210" class="label">LiteLLM proxy, port 4000</text>
+  <text x="412" y="236" class="body">the model gateway: models,</text>
+  <text x="412" y="256" class="body">keys and budgets</text>
+  <text x="412" y="290" class="tiny">Aegis is one MCP server here</text>
+
+  <text x="706" y="214" class="tiny" text-anchor="middle">POST /mcp</text>
+
+  <text x="782" y="210" class="label">Aegis own host, port 18079</text>
+  <text x="782" y="236" class="body">decides each tool call: allow,</text>
+  <text x="782" y="256" class="body">deny with a code, or hold</text>
+  <text x="782" y="290" class="tiny">aegis-tutorial.yaml</text>
+
+  <text x="1096" y="214" class="tiny" text-anchor="middle">if allowed</text>
+
+  <text x="1172" y="210" class="label">Job service, 18081</text>
+  <text x="1172" y="236" class="body">a stand-in backend</text>
+  <text x="1172" y="256" class="body">with two jobs</text>
+  <text x="1172" y="290" class="tiny">job_service.py</text>
+
+  <!-- Beside the path -->
+  <text x="40" y="428" class="eyebrow" fill="#0a7593">BESIDE THE PATH</text>
+  <g filter="url(#shadow)">
+    <rect x="40" y="440" width="290" height="120" rx="16" fill="#fff" stroke="#5da2bb" stroke-width="2"/>
+    <rect x="900" y="440" width="460" height="120" rx="16" fill="#fff" stroke="#9ed0c4" stroke-width="2"/>
+  </g>
+  <text x="62" y="474" class="label">Approver (fiona)</text>
+  <text x="62" y="500" class="body">a person with her own token lists</text>
+  <text x="62" y="520" class="body">the queue and approves</text>
+  <text x="62" y="544" class="tiny">not through the proxy</text>
+
+  <text x="350" y="488" class="tiny">Aegis admin API: /aegis/v1/approvals</text>
+
+  <text x="922" y="474" class="label">Audit journal: audit.jsonl</text>
+  <text x="922" y="500" class="body">hash chained: every decision, who it was for, the request id</text>
+  <text x="922" y="520" class="body">and who approved</text>
+  <text x="922" y="544" class="tiny">checked offline with --verify-audit and --evidence</text>
+
+  <text x="700" y="608" style="font-size:15px;font-weight:750;fill:#176b61" text-anchor="middle">The proxy holds one bearer token for Aegis and forwards four client headers: x-aegis-user, x-aegis-groups, x-request-id, traceparent.</text>
+  <text x="700" y="636" class="tiny" text-anchor="middle">Run for this tutorial on one machine with LiteLLM 1.105.0 and Aegis 2.0.0-SNAPSHOT. The user and the approver are test names.</text>
+</svg>

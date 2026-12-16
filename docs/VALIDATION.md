@@ -27,6 +27,8 @@ The local runs in this report and in [adopter status](evidence/ADOPTER-REAL-ENGI
 | JDK | 17.0.17 or 21.0.11 (Microsoft build) | the Maven build, the tests and the gateway jar |
 | JDK | 21.0.11 to 21.0.12 | Keycloak only ([token-exchange evidence](evidence/TOKEN-EXCHANGE-KEYCLOAK.md)) |
 | Maven | 3.9.11 | the build |
+| LiteLLM | 1.105.0, started with LLMAO's hooks | the 2026-12-11 model gateway run, own host only |
+| Amazon Bedrock | hosted model | the 2026-12-11 model gateway run |
 | Python | 3.13 | Python clients, Python engines and tools |
 | Node.js | 24.14.0 | the stdio MCP filesystem server |
 | Apache Knox | 3.0.0 | the Knox front door |
@@ -111,6 +113,35 @@ built with the library API (`SignedServerCatalog`, `SignedCatalogManifest`), not
 on the own host by `ServerCatalogFlowTest`. Spark Connect and Spark with Iceberg (module
 `aegis-validation-spark-connect`) were not run with a catalog.
 
+### Model gateway, Amazon Bedrock and Flink run (2026-12-11, local working tree)
+
+One stock MCP agent was run twice against a local Apache Flink 1.20.1 MiniCluster through a LiteLLM
+1.105.0 proxy started with LLMAO's hooks and project keys, with a model on Amazon Bedrock: once with
+a plain MCP server on the tool path, and once with Aegis 2.0.0-SNAPSHOT built from the working tree.
+The write-up is [Responsible AI with Aegis](responsible-ai/responcible-ai-with-aegis.md), and the
+transcripts, the journal and the configuration are kept beside it under `docs/responsible-ai/`.
+
+| Check | Result | Evidence |
+| --- | --- | --- |
+| Without Aegis, "stop clickstream-sessionize" | the job was stopped on the first request, Flink state `FINISHED` | [01-without-aegis.json](responsible-ai/evidence/01-without-aegis.json) |
+| Protected job, by name (resource lookup) | `POLICY_DENIED` by rule `protected-job`; denied again after the job was resubmitted under a new id, with the configuration unchanged | [02-with-aegis.json](responsible-ai/evidence/02-with-aegis.json) |
+| Separation of duties and approver groups | the requester got 403, a member of another project's committee got 403 | same file |
+| Quorum of two | first approval 200 `PENDING` 1 of 2, the same approver again 409, second approver 200 `APPROVED` | same file |
+| Preview on hold and promote on retry | the stock agent completed the stop by repeating the same call; a replay opened a new request | same file |
+| Time-boxed grant | 300 seconds and 2 uses: two savepoints ran, the third call and a call on another job were held | same file |
+| Another project's key, and a forged credential | no tools offered and `NOT_EXPOSED`; 401 | same file |
+| Approver notification | 7 signed events accepted by the reference receiver | [notifications.jsonl](responsible-ai/evidence/notifications.jsonl) |
+| Journal | `--verify-audit`: `OK records=33` | [aegis-audit.jsonl](responsible-ai/evidence/aegis-audit.jsonl) |
+| Evidence bundle | `--evidence` for the approved stop: 17 records, with a digest | [evidence-bundle.json](responsible-ai/evidence/evidence-bundle.json) |
+
+This is a working-tree run on one machine, not a candidate-bound artifact. The requester and the
+approvers were test names played by a script. It did not use LLMAO's
+portal, a real ASF-issued token or the Knox host, and it measured neither load nor latency. The
+deterministic tests for the same features are `PromoteOnRetryTest`, `PreviewOnHoldTest`,
+`ApprovalQuorumTest`, `ApprovalQuorumConfigTest`, `ApprovalGrantTest`, `ApprovalGrantsConfigTest`,
+`SourceApproversTest`, `ResourceLookupTest`, `ResourceLookupConfigTest`, `CorrelationIdTest`,
+`CorrelationHeaderTest`, `ApprovalWebhookTest`, `ApprovalNotifyConfigTest`, `EvidenceCommandTest`,
+`AsfIdentityBridgeTest` and `IdentityAssertionTest`.
 ### Dated opt-in real-engine profile (2026-10-05)
 
 The real-engine examples are intentionally not part of the default build. On 2026-10-05 the catalog marked
@@ -138,7 +169,9 @@ authoritative for whether each run remains current after later code or configura
 candidate still needs its own run.
 
 The other **6** shipped profiles (Atlas, Cassandra, Impala, Paimon, AsterixDB, SkyWalking) are config/contract
-supported as configuration; the service prerequisite for each is recorded in the same adopter index and on
+supported as configuration. The issue-triage workload profile (GitHub Issues API) is contract-tested only
+by `IssueTriageProfileTest`; a real two-door run needs a GitHub token with issues scope on a test
+repository. The service prerequisite for each is recorded in the same adopter index and on
 [ROADMAP.md](ROADMAP.md).
 
 ## Inventory contract
@@ -149,8 +182,8 @@ executable:
 | Claim | Current value | How it is checked |
 | --- | ---: | --- |
 | Shared reference configurations | **7 executable reference profiles** plus a separate teaching template | one executable YAML and developer README in each `adopters/configurations/<profile>/` directory; `DocumentationClaimsTest` rejects flat root YAML and missing catalog links |
-| Adapter configurations | **27 deployable adapter configurations** | one executable YAML in each `adopters/configurations/adapters/<adopter>/` directory |
-| Adapter tools | **123 tools** | summed from the same parsed YAML |
+| Adapter configurations | **28 deployable adapter configurations** | one executable YAML in each `adopters/configurations/adapters/<adopter>/` directory |
+| Adapter tools | **133 tools** | summed from the same parsed YAML |
 | 0.1 frozen inventory | 156 tools, 33 engines | checked against the shipped 2.0 configuration |
 | Implemented 0.1 successor surface | 152 tools | exact frozen verdict accounting |
 | New Kafka Admin capabilities | 2 tools | real AdminClient cluster and configuration reads |
@@ -158,7 +191,7 @@ executable:
 | Planned later | 5 engines | Arrow, Beam, Hudi, Kudu, and Ozone are typed sources for a later release |
 | Less-guarded implemented 0.1 tools | 0 | class-order assertion |
 
-The 27 deployable adapter configurations and 123 tools are governed in the current default build. Their external
+The 28 deployable adapter configurations and 133 tools are governed in the current default build. Their external
 compatibility state is below and in the claims matrix.
 
 ## Test boundaries: real software versus deterministic fixtures
@@ -168,7 +201,7 @@ No production configuration selects a test-double backend. Non-production fixtur
 | Fixture | Scope | What it proves | What it cannot prove |
 | --- | --- | --- | --- |
 | `TestMcpServer`, `TestStdioMcpServer` | test sources, published only in the Maven test jar | protocol negotiation, sessions, pagination, SSE, bounds, content governance and failure handling independent of the production handler | interoperability with every external MCP implementation |
-| `RestRouteContractHarness` | `examples/aegis-examples/src/test` | configured method/path/body rendering and governance order for the 27 shipped configurations | that a target product/version serves the route; a real-target run remains required |
+| `RestRouteContractHarness` | `examples/aegis-examples/src/test` | configured method/path/body rendering and governance order for the 28 shipped configurations | that a target product/version serves the route; a real-target run remains required |
 | local HTTP endpoints in OPA, JWKS, hook and OTLP tests | module test sources | exact request/response, timeout and fail-closed behavior | compatibility with a named external product unless a separate real-target row says so |
 
 Two in-memory classes are production code but are not backend simulations. `InMemoryStateStore` is the real,

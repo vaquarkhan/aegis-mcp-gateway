@@ -17,8 +17,11 @@ package io.github.vaquarkhan.aegis.security.perimeter;
 
 import io.github.vaquarkhan.aegis.config.ConfigException;
 import io.github.vaquarkhan.aegis.config.ConfigNode;
+import io.github.vaquarkhan.aegis.engine.json.Json;
 import io.github.vaquarkhan.aegis.engine.model.CallerIdentity;
 import io.github.vaquarkhan.aegis.engine.model.Digests;
+import io.github.vaquarkhan.aegis.security.identity.IdentityAssertion;
+import io.github.vaquarkhan.aegis.security.identity.IdentityChain;
 import io.github.vaquarkhan.aegis.security.identity.IdentityResolver;
 import io.github.vaquarkhan.aegis.security.identity.JwtVerifier;
 import io.github.vaquarkhan.aegis.security.identity.SpiffeIdentity;
@@ -35,6 +38,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -57,7 +61,10 @@ import java.util.regex.Pattern;
  *     type: jwt
  *     jwt: {issuer: https://idp.example.com, audience: aegis, algorithms: [RS256],
  *           jwksUri: https://idp.example.com/jwks, groupsClaim: groups,
- *           requireJti: true, requireRevocation: true}   # token ids + gateway-side revocation (POST adminPath/revocations/...)
+ *           requireJti: true, requireRevocation: true,   # token ids + gateway-side revocation (POST adminPath/revocations/...)
+ *           claimGroups: [{claim: projects, prefix: "project:"}, {claim: isMember, whenTrue: members}]}  # claims to groups
+ *     # assertion: {trustedActors: [agent-runtime], userHeader: X-Aegis-User, groupsHeader: X-Aegis-Groups,
+ *     #             allowedGroups: ["project:*"], defaultGroups: [], required: true}  # trusted-proxy identity assertion
  *   routes: {mcpGroups: [mcp-users], adminGroups: [mcp-admins]} # empty groups means any authenticated caller
  *   #       (admin routes then rely on their own per-route checks: approver, requester, verifier groups)
  *   #       mcpScopes / adminScopes: [..]  optional OAuth scopes the token must carry (jwt only); a valid
@@ -69,6 +76,8 @@ import java.util.regex.Pattern;
  *     exposedHeaders: [Mcp-Session-Id]
  *     maxAgeSeconds: 600
  *     allowCredentials: false
+ *     # routes: [admin]                                     optional: mcp and/or admin; the origins are then
+ *     #                                                     browser origins on those routes only
  *   stdio: {actor: local-dev, groups: [analysts]}
  *   limits: {requestsPerMinute: 1200, authFailuresPerMinute: 20, lockoutSeconds: 300,   # per client address, pre-auth; off unless set
  *            trustedProxies: [10.0.0.0/8], maxTracked: 100000}   # X-Forwarded-For believed only from these
@@ -104,11 +113,64 @@ public record OwnServerSecuritySettings(
     Path clientCaFile,
     ClientAddressLimiter.Settings limits,
     String adminHost,
-    int adminPort) {
+    int adminPort,
+    IdentityAssertion assertion) {
 
   public OwnServerSecuritySettings {
     requiredScopes = requiredScopes == null ? Map.of() : Map.copyOf(requiredScopes);
     limits = limits == null ? ClientAddressLimiter.Settings.DEFAULT : limits;
+  }
+
+  /** Without trusted-proxy identity assertion: for hosts and tests written before it existed. */
+  public OwnServerSecuritySettings(
+      String host,
+      int port,
+      String mcpPath,
+      String adminPath,
+      int threads,
+      Path keystore,
+      char[] keystorePassword,
+      String keystoreType,
+      IdentityResolver identity,
+      CallerIdentity stdioIdentity,
+      int maxRequestBytes,
+      String metricsPath,
+      Set<String> metricsGroups,
+      Set<String> mcpGroups,
+      Set<String> adminGroups,
+      CorsPolicy cors,
+      ProtectedResourceMetadata oauth,
+      Map<OwnServerPerimeter.RouteGroup, Set<String>> requiredScopes,
+      boolean requireClientCert,
+      Path clientCaFile,
+      ClientAddressLimiter.Settings limits,
+      String adminHost,
+      int adminPort) {
+    this(
+        host,
+        port,
+        mcpPath,
+        adminPath,
+        threads,
+        keystore,
+        keystorePassword,
+        keystoreType,
+        identity,
+        stdioIdentity,
+        maxRequestBytes,
+        metricsPath,
+        metricsGroups,
+        mcpGroups,
+        adminGroups,
+        cors,
+        oauth,
+        requiredScopes,
+        requireClientCert,
+        clientCaFile,
+        limits,
+        adminHost,
+        adminPort,
+        null);
   }
 
   /**
@@ -117,6 +179,23 @@ public record OwnServerSecuritySettings(
    */
   public boolean separateAdminListener() {
     return adminPort >= 0;
+  }
+
+  /** What {@link #startupWarnings} says when {@code host.identity.secondary.jwt} is configured. */
+  public static final String SECOND_ISSUER_WARNING =
+      "host.identity.secondary.jwt is configured: separation of duties and one vote per approver"
+          + " recognise a person by name only (NFKC and case folded), whichever issuer signed"
+          + " the token. A person must carry the same name on both issuers (the value of each"
+          + " block's subjectClaim), or that person can approve a request their own call opened."
+          + " Aegis cannot check this; it is the operator's duty.";
+
+  /**
+   * Notices about this configuration that the host logs once, at WARNING, when it starts. They
+   * describe a duty the operator has that the gateway cannot check; they do not stop startup.
+   */
+  public List<String> startupWarnings() {
+    // An identity chain exists only for host.identity.secondary.jwt.
+    return identity instanceof IdentityChain ? List.of(SECOND_ISSUER_WARNING) : List.of();
   }
 
   /** OAuth scopes a token must carry to reach {@code route}; empty means no scope requirement. */
@@ -128,6 +207,11 @@ public record OwnServerSecuritySettings(
    * Explicit browser policy for the gateway's own MCP/admin listener. Origins are exact values, not
    * patterns: a browser credential must never be shared with an origin merely because it ends with
    * a familiar domain. An empty origin set disables CORS responses and preflight handling.
+   *
+   * @param routes the routes the policy applies to ({@code host.cors.routes}). Empty means the
+   *     policy is not scoped: it applies to every route, as it did before the key existed. When
+   *     routes are named, the allowed origins are browser origins on those routes only; on every
+   *     other route they are treated as any origin that is not allowed.
    */
   public record CorsPolicy(
       Set<String> allowedOrigins,
@@ -135,13 +219,50 @@ public record OwnServerSecuritySettings(
       Set<String> allowedHeaders,
       Set<String> exposedHeaders,
       long maxAgeSeconds,
-      boolean allowCredentials) {
+      boolean allowCredentials,
+      Set<OwnServerPerimeter.RouteGroup> routes) {
+
+    public CorsPolicy {
+      routes = routes == null ? Set.of() : Set.copyOf(routes);
+    }
+
+    /** A policy for every route: for hosts and tests written before {@code routes} existed. */
+    public CorsPolicy(
+        Set<String> allowedOrigins,
+        Set<String> allowedMethods,
+        Set<String> allowedHeaders,
+        Set<String> exposedHeaders,
+        long maxAgeSeconds,
+        boolean allowCredentials) {
+      this(
+          allowedOrigins,
+          allowedMethods,
+          allowedHeaders,
+          exposedHeaders,
+          maxAgeSeconds,
+          allowCredentials,
+          Set.of());
+    }
+
     public boolean enabled() {
       return !allowedOrigins.isEmpty();
     }
 
     public boolean allowsOrigin(String origin) {
       return origin != null && allowedOrigins.contains(origin);
+    }
+
+    /**
+     * True when the policy covers {@code route}. A request that belongs to no route group (health,
+     * readiness, discovery) is passed as null and is covered only by a policy that is not scoped.
+     */
+    public boolean appliesTo(OwnServerPerimeter.RouteGroup route) {
+      return routes.isEmpty() || (route != null && routes.contains(route));
+    }
+
+    /** True when {@code origin} is an allowed browser origin on {@code route}. */
+    public boolean allowsOrigin(OwnServerPerimeter.RouteGroup route, String origin) {
+      return appliesTo(route) && allowsOrigin(origin);
     }
   }
 
@@ -273,43 +394,8 @@ public record OwnServerSecuritySettings(
     String jwtAudience = null;
     if ("jwt".equals(type)) {
       ConfigNode j = id.child("jwt");
-      String secretEnv = j.string("hmacSecretEnv", null);
-      byte[] secret = null;
-      if (secretEnv != null) {
-        String v = env.apply(secretEnv);
-        if (v == null) {
-          throw new ConfigException(
-              "config.host.identity.jwt.hmacSecretEnv names " + secretEnv + " which is not set");
-        }
-        secret = v.getBytes(StandardCharsets.UTF_8);
-      }
-      String jwks = j.string("jwksUri", null);
-      List<String> algs = j.strings("algorithms");
       jwtAudience = j.string("audience", null);
-      try {
-        resolver =
-            new JwtVerifier(
-                new JwtVerifier.Settings(
-                    j.requiredString("issuer"),
-                    j.requiredString("audience"),
-                    Set.copyOf(algs.isEmpty() ? List.of("RS256") : algs),
-                    secret,
-                    jwks == null ? null : URI.create(jwks),
-                    j.string("groupsClaim", "groups"),
-                    j.string("subjectClaim", "sub"),
-                    j.integer("clockSkewSeconds", 60),
-                    j.integer("jwksTtlSeconds", 3600),
-                    j.integer("jwksRefreshCooldownSeconds", 30)),
-                clock,
-                // requireJti: refuse tokens without a token id. requireRevocation: refuse every
-                // token
-                // until the gateway's shared revocation list is bound (AegisServer binds it at
-                // start).
-                new JwtVerifier.TokenIdPolicy(
-                    j.bool("requireJti", false), j.bool("requireRevocation", false)));
-      } catch (IllegalArgumentException e) {
-        throw new ConfigException("config.host.identity.jwt: " + e.getMessage());
-      }
+      resolver = jwtVerifier(j, baseDir, env, clock);
       id.child("static");
     } else if ("static".equals(type)) {
       List<StaticTokenIdentity.Entry> entries = new ArrayList<>();
@@ -374,6 +460,48 @@ public record OwnServerSecuritySettings(
     } else {
       throw new ConfigException(
           "config.host.identity.type must be jwt, static or spiffe (anonymous access is not supported)");
+    }
+
+    // A second JWT issuer, tried only when the primary identity does not accept the request. It
+    // exists for deployments where tool calls arrive with tokens from one issuer (a model gateway
+    // signing for its users) and people reach the admin API with tokens from another (a portal).
+    // Each verifier checks its own issuer, audience and key, so a token is never accepted by one
+    // on the strength of the other.
+    ConfigNode secondary = id.child("secondary");
+    if (secondary.has("jwt")) {
+      if ("spiffe".equals(type)) {
+        throw secondary.error("jwt", "cannot be combined with identity.type spiffe");
+      }
+      resolver =
+          new IdentityChain(
+              List.of(resolver, jwtVerifier(secondary.child("jwt"), baseDir, env, clock)));
+    }
+
+    // Trusted-proxy identity assertion: off unless a client is named. It applies after whichever
+    // identity type above authenticated the client, so it never replaces authentication.
+    IdentityAssertion assertion = null;
+    ConfigNode assertNode = id.child("assertion");
+    if (assertNode.has("trustedActors") || assertNode.has("userHeader")) {
+      try {
+        assertion =
+            new IdentityAssertion(
+                new IdentityAssertion.Settings(
+                    assertNode.stringSet("trustedActors"),
+                    assertNode.string("userHeader", null),
+                    assertNode.string("groupsHeader", null),
+                    assertNode.strings("allowedGroups"),
+                    assertNode.stringSet("defaultGroups"),
+                    assertNode.bool("required", true)));
+      } catch (IllegalArgumentException e) {
+        throw new ConfigException("config.host.identity.assertion: " + e.getMessage());
+      }
+    } else {
+      // Nothing is asserted without a client and a header, so any other key would be inert.
+      for (String k : List.of("groupsHeader", "allowedGroups", "defaultGroups", "required")) {
+        if (assertNode.has(k)) {
+          throw assertNode.error(k, "has no effect without trustedActors and userHeader");
+        }
+      }
     }
 
     ConfigNode oauthNode = root.child("oauth");
@@ -450,9 +578,35 @@ public record OwnServerSecuritySettings(
       corsHeaders =
           Set.of("authorization", "content-type", "mcp-protocol-version", "mcp-method", "mcp-name");
     }
+    // Optional: the routes the policy applies to. Without the key it applies to every route.
+    Set<OwnServerPerimeter.RouteGroup> corsRoutes =
+        EnumSet.noneOf(OwnServerPerimeter.RouteGroup.class);
+    if (cors.has("routes")) {
+      for (String route : cors.strings("routes")) {
+        switch (route) {
+          case "mcp" -> corsRoutes.add(OwnServerPerimeter.RouteGroup.MCP);
+          case "admin" -> corsRoutes.add(OwnServerPerimeter.RouteGroup.ADMIN);
+          default -> throw cors.error("routes", "must list mcp and/or admin; got '" + route + "'");
+        }
+      }
+      if (corsRoutes.isEmpty()) {
+        // An empty list would read as "no route" and mean "every route".
+        throw cors.error(
+            "routes", "must list mcp and/or admin; remove the key to cover every route");
+      }
+      if (corsOrigins.isEmpty()) {
+        throw cors.error("routes", "has no effect without allowedOrigins");
+      }
+    }
     CorsPolicy corsPolicy =
         new CorsPolicy(
-            corsOrigins, corsMethods, corsHeaders, corsExposed, corsMaxAge, corsCredentials);
+            corsOrigins,
+            corsMethods,
+            corsHeaders,
+            corsExposed,
+            corsMaxAge,
+            corsCredentials,
+            corsRoutes);
 
     ConfigNode stdio = root.child("stdio");
     CallerIdentity stdioId =
@@ -546,7 +700,122 @@ public record OwnServerSecuritySettings(
         clientCaFile,
         limits,
         adminHost,
-        adminPort);
+        adminPort,
+        assertion);
+  }
+
+  /** A JWT verifier from one {@code jwt} block ({@code identity.jwt} or {@code secondary.jwt}). */
+  private static JwtVerifier jwtVerifier(
+      ConfigNode j, Path baseDir, Function<String, String> env, Clock clock) {
+    String secretEnv = j.string("hmacSecretEnv", null);
+    byte[] secret = null;
+    if (secretEnv != null) {
+      String v = env.apply(secretEnv);
+      if (v == null) {
+        throw new ConfigException(
+            j.path() + ".hmacSecretEnv names " + secretEnv + " which is not set");
+      }
+      secret = v.getBytes(StandardCharsets.UTF_8);
+    }
+    String jwks = j.string("jwksUri", null);
+    List<String> algs = j.strings("algorithms");
+    try {
+      return new JwtVerifier(
+          new JwtVerifier.Settings(
+              j.requiredString("issuer"),
+              j.requiredString("audience"),
+              Set.copyOf(algs.isEmpty() ? List.of("RS256") : algs),
+              secret,
+              jwks == null ? null : URI.create(jwks),
+              j.string("groupsClaim", "groups"),
+              j.string("subjectClaim", "sub"),
+              j.integer("clockSkewSeconds", 60),
+              j.integer("jwksTtlSeconds", 3600),
+              j.integer("jwksRefreshCooldownSeconds", 30),
+              claimGroups(j, baseDir)),
+          clock,
+          // requireJti: refuse tokens without a token id. requireRevocation: refuse every token
+          // until the gateway's shared revocation list is bound (AegisServer binds it at start).
+          new JwtVerifier.TokenIdPolicy(
+              j.bool("requireJti", false), j.bool("requireRevocation", false)));
+    } catch (IllegalArgumentException e) {
+      throw new ConfigException(j.path() + ": " + e.getMessage());
+    }
+  }
+
+  /** {@code identity.jwt.claimGroups}: rules that turn verified claims into groups. */
+  private static List<JwtVerifier.ClaimGroupRule> claimGroups(ConfigNode jwt, Path baseDir) {
+    List<JwtVerifier.ClaimGroupRule> rules = new ArrayList<>();
+    for (ConfigNode r : jwt.children("claimGroups")) {
+      Map<String, String> map = r.stringMap("map");
+      String mapFile = r.string("mapFile", null);
+      if (mapFile != null) {
+        if (!map.isEmpty()) {
+          throw r.error("mapFile", "cannot be combined with map on the same rule");
+        }
+        map = claimGroupMapFile(r, baseDir.resolve(mapFile));
+      }
+      try {
+        rules.add(
+            new JwtVerifier.ClaimGroupRule(
+                r.requiredString("claim"),
+                r.string("prefix", null),
+                r.string("whenTrue", null),
+                map));
+      } catch (IllegalArgumentException e) {
+        throw new ConfigException(r.path() + ": " + e.getMessage());
+      }
+    }
+    return rules;
+  }
+
+  /** Largest {@code mapFile} that is read; a team list is far smaller. */
+  private static final long MAX_MAP_FILE_BYTES = 1024 * 1024;
+
+  /**
+   * {@code claimGroups[].mapFile}: a JSON object of claim value to group, read once at startup. It
+   * holds what {@code map} holds, in a file that can be generated (for example from a model
+   * gateway's team list) without touching the configuration. An unreadable file, a file that is not
+   * an object of strings, or an empty object stops startup with the offending entry named.
+   */
+  private static Map<String, String> claimGroupMapFile(ConfigNode rule, Path file) {
+    Map<String, Object> raw;
+    try {
+      if (!Files.isRegularFile(file)) {
+        throw rule.error("mapFile", "is not a file: " + file);
+      }
+      if (Files.size(file) > MAX_MAP_FILE_BYTES) {
+        throw rule.error("mapFile", "is larger than " + MAX_MAP_FILE_BYTES + " bytes");
+      }
+      raw = Json.parseObject(Files.readString(file, StandardCharsets.UTF_8));
+    } catch (java.io.IOException e) {
+      throw rule.error("mapFile", "could not be read (" + e.getClass().getSimpleName() + ")");
+    } catch (ConfigException e) {
+      throw e;
+    } catch (RuntimeException e) {
+      throw rule.error("mapFile", "is not a JSON object of claim value to group");
+    }
+    if (raw.isEmpty()) {
+      throw rule.error("mapFile", "holds no entry; a rule that can grant nothing is refused");
+    }
+    Map<String, String> out = new java.util.LinkedHashMap<>();
+    for (Map.Entry<String, Object> e : raw.entrySet()) {
+      if (!(e.getValue() instanceof String group) || group.isBlank() || e.getKey().isBlank()) {
+        throw rule.error("mapFile", "entry '" + e.getKey() + "' must map a value to a group name");
+      }
+      for (String part : List.of(e.getKey(), group)) {
+        for (int i = 0; i < part.length(); i++) {
+          char c = part.charAt(i);
+          if (c <= 0x20 || c == 0x7f) {
+            throw rule.error(
+                "mapFile",
+                "entry '" + e.getKey().strip() + "' has whitespace or a control character");
+          }
+        }
+      }
+      out.put(e.getKey(), group);
+    }
+    return out;
   }
 
   /** True for localhost and loopback IP literals; a host NAME is never resolved here. */

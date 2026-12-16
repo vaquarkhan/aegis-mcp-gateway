@@ -30,10 +30,12 @@ import io.github.vaquarkhan.aegis.engine.control.OutputGuard;
 import io.github.vaquarkhan.aegis.engine.control.ResultHandleStore;
 import io.github.vaquarkhan.aegis.engine.control.SchemaValidator;
 import io.github.vaquarkhan.aegis.engine.control.ScopeRule;
+import io.github.vaquarkhan.aegis.engine.control.ValueBudget;
 import io.github.vaquarkhan.aegis.engine.json.Json;
 import io.github.vaquarkhan.aegis.engine.model.Action;
 import io.github.vaquarkhan.aegis.engine.model.CallerIdentity;
 import io.github.vaquarkhan.aegis.engine.model.ControlTokens;
+import io.github.vaquarkhan.aegis.engine.model.CorrelationId;
 import io.github.vaquarkhan.aegis.engine.model.Decision;
 import io.github.vaquarkhan.aegis.engine.model.DenyCodes;
 import io.github.vaquarkhan.aegis.engine.model.Digests;
@@ -75,7 +77,8 @@ import java.util.Optional;
  *
  * <pre>
  *  1 exposure      tool exists, is not quarantined, caller may see it, write unlock
- *  2 input+scope   control values split out, schema subset, resources by JSON pointer, scopes
+ *  2 input+scope   control values split out, schema subset, resources by JSON pointer, scopes;
+ *                  a configured resource lookup (one screened value, LOOKUP_INTENT journaled first)
  *  3 policy        PDP over the full canonical action (deny-overrides, default deny)
  *  5 egress        declared targets and nested HTTP(S) URLs; every DNS answer returned by the check
  *  6 rate/budget   atomic counters, charged for every admitted attempt
@@ -90,6 +93,12 @@ import java.util.Optional;
  * </pre>
  *
  * Any exception inside a control is a denial (fail-closed).
+ *
+ * <p>The one exception to "never before" is a resource lookup ({@code resources[].lookup}, off
+ * unless configured): a READ at step 2 that uses the source credential before policy. It is sent
+ * only the value the rule's pointer selects, after that value is screened and URL checked, and a
+ * {@code LOOKUP_INTENT} record is journaled before the backend is contacted. A failed lookup denies
+ * with {@code SCOPE_DENIED}.
  */
 public final class GovernanceEngine implements AutoCloseable {
 
@@ -144,6 +153,21 @@ public final class GovernanceEngine implements AutoCloseable {
   }
 
   private volatile ResultHandleStore resultHandles;
+
+  private volatile boolean previewOnHold;
+
+  /**
+   * Turns preview on hold on or off (off by default). Set once by the host, before any call.
+   *
+   * <p>With it on, a DESTRUCTIVE call that is held for approval gets its dry run from the gateway:
+   * the preview is run through the whole chain like a client's dry run, shown to the approver with
+   * the request, and its receipt is kept with the request. The repeated call then needs no receipt
+   * from the client. A client that knows nothing about dry runs can therefore complete a
+   * destructive call: call, held, call again.
+   */
+  public void previewOnHold(boolean on) {
+    this.previewOnHold = on;
+  }
 
   /**
    * Enables take-once retention of redacted HANDLE_ONLY results
@@ -204,8 +228,19 @@ public final class GovernanceEngine implements AutoCloseable {
    * offline policy test.
    */
   public Explanation explain(CallerIdentity caller, ToolCall call) {
+    return explain(caller, call, Map.of());
+  }
+
+  /**
+   * As {@link #explain(CallerIdentity, ToolCall)}, for tools whose resources include a lookup. An
+   * explanation touches no backend, so the value a lookup would return is supplied here, keyed by
+   * the lookup's resource type. A lookup without a supplied value denies, as a failed lookup does.
+   */
+  public Explanation explain(CallerIdentity caller, ToolCall call, Map<String, String> lookedUp) {
     Trace t =
         new Trace("explain", call, caller, clock.millis(), TraceContext.from(call.meta(), null));
+    t.offline = true;
+    t.suppliedLookups = lookedUp == null ? Map.of() : lookedUp;
     Decision denial;
     try {
       denial = preflight(t);
@@ -246,8 +281,16 @@ public final class GovernanceEngine implements AutoCloseable {
   public CallOutcome call(CallerIdentity caller, ToolCall call) {
     String rid = "req_" + randomHex(12);
     long t0 = clock.millis();
-    Trace trace = new Trace(rid, call, caller, t0, TraceContext.from(call.meta(), null));
+    // A request id from the system in front of the gateway (bound by the front door) is journaled
+    // and exported with the decision; a valid traceparent still decides the trace id.
+    String correlationId = CorrelationId.current().orElse(null);
+    Trace trace =
+        new Trace(rid, call, caller, t0, TraceContext.from(call.meta(), null, correlationId));
+    trace.correlationId = correlationId;
     trace.governance.put("traceId", trace.tc.traceId());
+    if (correlationId != null) {
+      trace.governance.put("correlationId", correlationId);
+    }
     try {
       return govern(trace);
     } catch (RuntimeException e) {
@@ -337,6 +380,23 @@ public final class GovernanceEngine implements AutoCloseable {
       }
       resources.addAll(ex.resources());
     }
+    if (hasLookups(tool)
+        && caller.scopes().containsAll(tool.actionScopes())
+        && (settings.scopes().isEmpty() || !resources.isEmpty())) {
+      // A lookup reads the backend, so it runs only for a call that has passed everything checked
+      // so far, including the scope of the resources it names itself.
+      if (!settings.scopes().isEmpty()) {
+        String out = ScopeRule.firstOutOfScope(settings.scopes(), caller, resources);
+        if (out != null) {
+          return Decision.deny(
+              DenyCodes.SCOPE_DENIED, DenyCodes.STEP_SCOPE, "resource out of scope: " + out);
+        }
+      }
+      Decision lookupDenial = resolveLookups(t, tool, args, resources);
+      if (lookupDenial != null) {
+        return lookupDenial;
+      }
+    }
     // The digest an approval or dry-run receipt is bound to must cover EVERYTHING the backend will
     // receive. On an MRTR retry that includes the client's elicitation answers and the opaque
     // requestState, so an approver sees them and a token cannot be reused with different answers.
@@ -351,6 +411,18 @@ public final class GovernanceEngine implements AutoCloseable {
     t.action = action;
     t.binding = action.binding(settings.gatewayName(), tool.bindingDigest(entry.get().digest()));
     t.backendArgs = args;
+    if (!resources.isEmpty()) {
+      // What a grant covers: everything the binding covers except the arguments.
+      Map<String, Object> scope = new LinkedHashMap<>();
+      scope.put("gateway", settings.gatewayName());
+      scope.put("tool", action.tool());
+      scope.put("class", action.toolClass().name());
+      scope.put("source", action.sourceId());
+      scope.put("resources", action.resources());
+      scope.put("actionScopes", action.requiredActionScopes());
+      scope.put("definition", tool.bindingDigest(entry.get().digest()));
+      t.grantScope = Digests.canonicalSha256(scope);
+    }
     if (!caller.scopes().containsAll(action.requiredActionScopes())) {
       List<String> missingScopes =
           action.requiredActionScopes().stream()
@@ -379,8 +451,15 @@ public final class GovernanceEngine implements AutoCloseable {
     if (!settings.scopes().isEmpty() && !resources.isEmpty()) {
       String out = ScopeRule.firstOutOfScope(settings.scopes(), caller, resources);
       if (out != null) {
+        // A looked-up value is backend text the caller did not send. The denial names its type
+        // only; the value stays in the journal (resolvedResources).
+        String attribute = t.resolvedTypes.get(out);
         return Decision.deny(
-            DenyCodes.SCOPE_DENIED, DenyCodes.STEP_SCOPE, "resource out of scope: " + out);
+            DenyCodes.SCOPE_DENIED,
+            DenyCodes.STEP_SCOPE,
+            attribute == null
+                ? "resource out of scope: " + out
+                : "resource attribute " + attribute + " is out of scope");
       }
     }
 
@@ -501,46 +580,57 @@ public final class GovernanceEngine implements AutoCloseable {
     // controls on purpose, so a human is never asked to approve a call that egress, rate,
     // breaker, screening or a hook would reject anyway. Step number stays 4 (0.1 audit format).
     ApprovalService.Check approval = null;
+    ApprovalService.GrantUse grant = null;
+    String approvalToken = null;
+    boolean vrpApplies = settings.vrpEnabled() && tool.toolClass() == ToolClass.DESTRUCTIVE;
+    // Preview on hold applies when the client brought no receipt of its own.
+    boolean gatewayPreview =
+        previewOnHold && vrpApplies && vrp.configured() && tokens.dryRunReceipt() == null;
     if (!tokens.dryRun() && settings.approvalRequiredFor().contains(tool.toolClass())) {
-      if (tokens.approvalToken() == null) {
-        if (!approvals.configured()) {
+      String presented = tokens.approvalToken();
+      if (presented == null) {
+        // A grant in force covers this call without a request of its own. A use is taken at
+        // commit, when every other control has passed.
+        grant = approvals.grantFor(caller, action, t.grantScope).orElse(null);
+      }
+      if (presented == null && grant == null) {
+        // Promote on retry (off unless configured): the same caller repeating the same call uses
+        // the token of its own approved request. A stored token that no longer verifies (expired,
+        // or the tool definition changed) is ignored, and the call asks for approval again.
+        String stored = approvals.approvedToken(caller, t.binding).orElse(null);
+        if (stored != null && approvals.verify(caller, action, t.binding, stored).ok()) {
+          if (gatewayPreview && !keptReceiptValid(caller, action, t.binding)) {
+            // The approval was given on a preview that can no longer back the call (it expired,
+            // or none was produced). The gateway does not run a new preview that no approver saw:
+            // the approval is set aside and the call asks again.
+            approvals.abandon(caller, t.binding);
+          } else {
+            presented = stored;
+            t.approvalPromoted = true;
+          }
+        }
+      }
+      if (presented == null && grant == null) {
+        return holdForApproval(t, vrpApplies, gatewayPreview);
+      }
+      approvalToken = presented;
+      if (grant != null) {
+        t.approvedBy = grant.approver();
+        t.grantId = grant.grantId();
+      } else {
+        approval = approvals.verify(caller, action, t.binding, presented);
+        if (!approval.ok()) {
           return deny(
               t,
               Decision.deny(
-                  DenyCodes.APPROVAL_REQUIRED,
-                  DenyCodes.STEP_APPROVAL,
-                  "approval is required but not configured on this gateway"));
+                  DenyCodes.APPROVAL_REQUIRED, DenyCodes.STEP_APPROVAL, approval.reason()));
         }
-        Map<String, Object> req;
-        try {
-          req =
-              approvals.request(
-                  caller, action, t.binding, approverEvidence(args, call.roundTrip(), null));
-        } catch (ApprovalService.ApprovalException e) {
-          return deny(
-              t,
-              Decision.deny(DenyCodes.APPROVAL_REQUIRED, DenyCodes.STEP_APPROVAL, e.getMessage()));
-        }
-        return deny(
-            t,
-            Decision.deny(
-                DenyCodes.APPROVAL_REQUIRED,
-                DenyCodes.STEP_APPROVAL,
-                "this " + tool.toolClass() + " call needs a per-call approval",
-                Map.of("approvalRequestId", req.get("id"), "argsDigest", action.argsDigest())));
+        t.approvedBy = approval.approver();
       }
-      approval = approvals.verify(caller, action, t.binding, tokens.approvalToken());
-      if (!approval.ok()) {
-        return deny(
-            t,
-            Decision.deny(DenyCodes.APPROVAL_REQUIRED, DenyCodes.STEP_APPROVAL, approval.reason()));
-      }
-      t.approvedBy = approval.approver();
     }
 
     // ---- step 9: VRP (verify only)
     VrpService.Check receipt = null;
-    boolean vrpApplies = settings.vrpEnabled() && tool.toolClass() == ToolClass.DESTRUCTIVE;
     if (vrpApplies) {
       if (!vrp.configured()) {
         return deny(
@@ -549,13 +639,34 @@ public final class GovernanceEngine implements AutoCloseable {
                 DenyCodes.VRP_FAILED, DenyCodes.STEP_VRP, "VRP is required but not configured"));
       }
       if (!tokens.dryRun()) {
-        receipt = vrp.verify(caller, action, t.binding, tokens.dryRunReceipt());
+        String presentedReceipt = tokens.dryRunReceipt();
+        if (presentedReceipt == null && previewOnHold) {
+          // The receipt of the preview the gateway ran when it held this call. It is used only
+          // with the approval of the request that holds it: a token from an earlier request must
+          // not run the call on a preview that its approvers never saw.
+          String kept = approvals.approvedReceipt(caller, t.binding, approvalToken).orElse(null);
+          if (kept != null) {
+            presentedReceipt = kept;
+            t.receiptOrigin = "gateway";
+          }
+        }
+        receipt = vrp.verify(caller, action, t.binding, presentedReceipt);
         if (!receipt.ok()) {
           return deny(t, Decision.deny(DenyCodes.VRP_FAILED, DenyCodes.STEP_VRP, receipt.reason()));
         }
       }
     }
-
+    // ---- commit: charge value budget (non-dry-run only) before consuming single-use controls.
+    if (!tokens.dryRun() && !settings.valueBudget().isEmpty()) {
+      ValueBudget.Verdict vb =
+          settings.valueBudget().charge(state, caller, action, args, clock.instant());
+      if (!vb.allowed()) {
+        // Note: if idempotency reservation is active on this call, conditionally release that
+        // reservation here before returning the denial so the caller can retry with a reduced
+        // quantity or in the next hour window.
+        return deny(t, Decision.deny(vb.denyCode(), DenyCodes.STEP_RATE, vb.reason()));
+      }
+    }
     // ---- commit: consume single-use values, then record durable intent. Promotion is
     // at-most-once:
     // if the intent journal fails after a consume, the backend is still not reached but the caller
@@ -571,6 +682,18 @@ public final class GovernanceEngine implements AutoCloseable {
               "approval token has already been used"));
     }
     approvalConsumed = approval != null;
+    if (grant != null) {
+      // Taking a use checks the grant again in the same operation: its end time, its uses and
+      // whether it was revoked since step 4. A grant that ran out in between covers nothing, and
+      // the call asks for approval as it would without a grant.
+      int use = approvals.useGrant(grant);
+      if (use == 0) {
+        t.approvedBy = null;
+        t.grantId = null;
+        return holdForApproval(t, vrpApplies, gatewayPreview);
+      }
+      t.grantUse = use;
+    }
     if (receipt != null && !vrp.consume(receipt)) {
       return deny(
           t,
@@ -739,6 +862,333 @@ public final class GovernanceEngine implements AutoCloseable {
     return new CallOutcome(t.requestId, Decision.allow(), guarded.result(), t.governance);
   }
 
+  /**
+   * Holds a call that every automated control allows and that no approval or grant covers: opens
+   * the approval request (or returns the one already open) and denies with {@code
+   * APPROVAL_REQUIRED}. With preview on hold it first runs the preview the approvers will see.
+   */
+  private CallOutcome holdForApproval(Trace t, boolean vrpApplies, boolean gatewayPreview) {
+    GovernedTool tool = t.tool;
+    CallerIdentity caller = t.caller;
+    Action action = t.action;
+    if (!approvals.configuredFor(tool.sourceId())) {
+      return deny(
+          t,
+          Decision.deny(
+              DenyCodes.APPROVAL_REQUIRED,
+              DenyCodes.STEP_APPROVAL,
+              "approval is required but not configured on this gateway"));
+    }
+    String previewError = null;
+    if (gatewayPreview && !keptReceiptValid(caller, action, t.binding)) {
+      // Once per open request: a request that already has a usable preview keeps it.
+      previewError = previewForHold(t);
+    }
+    Map<String, Object> req;
+    try {
+      req =
+          approvals.request(
+              caller,
+              action,
+              t.binding,
+              approverEvidence(t.backendArgs, t.call.roundTrip(), null),
+              requestContext(t));
+    } catch (ApprovalService.ApprovalException e) {
+      return deny(
+          t, Decision.deny(DenyCodes.APPROVAL_REQUIRED, DenyCodes.STEP_APPROVAL, e.getMessage()));
+    }
+    t.approvalRequestId = String.valueOf(req.get("id"));
+    Map<String, Object> details = new LinkedHashMap<>();
+    details.put("approvalRequestId", req.get("id"));
+    details.put("argsDigest", action.argsDigest());
+    String reason = "this " + tool.toolClass() + " call needs a per-call approval";
+    // Nothing but the approval is missing: repeating this exact call completes it. With preview
+    // on hold a failed preview still needs a receipt the client does not have, so the text does
+    // not say the repeat is enough. With the switch off the flag stays as it was.
+    if (approvals.promotesOnRetry() && !(gatewayPreview && previewError != null)) {
+      details.put("repeatToComplete", true);
+    }
+    if (gatewayPreview) {
+      details.put("previewOnHold", previewError == null);
+      if (previewError != null) {
+        details.put("previewError", previewError);
+        reason +=
+            "; the preview could not be produced ("
+                + previewError
+                + "), so approvers see none and the call cannot run until one succeeds";
+      }
+    }
+    return deny(
+        t, Decision.deny(DenyCodes.APPROVAL_REQUIRED, DenyCodes.STEP_APPROVAL, reason, details));
+  }
+
+  private ApprovalService.RequestContext requestContext(Trace t) {
+    return new ApprovalService.RequestContext(
+        t.correlationId, t.tc.traceId(), t.grantScope, t.resolved);
+  }
+
+  private static boolean hasLookups(GovernedTool tool) {
+    for (ResourceRule rule : tool.resources()) {
+      if (rule.lookup() != null) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Adds the looked-up resources of the call to {@code resources}.
+   *
+   * @return a denial, or null when every lookup produced a resource
+   */
+  private Decision resolveLookups(
+      Trace t, GovernedTool tool, Map<String, Object> args, List<String> resources) {
+    for (ResourceRule rule : tool.resources()) {
+      ResourceRule.Lookup lookup = rule.lookup();
+      if (lookup == null) {
+        continue;
+      }
+      int named = rule.extract(args).resources().size();
+      if (named == 0) {
+        continue; // an optional resource the call does not name has nothing to look up
+      }
+      if (named > 1) {
+        return Decision.deny(
+            DenyCodes.SCOPE_DENIED,
+            DenyCodes.STEP_SCOPE,
+            "resource attribute " + lookup.type() + " needs a call that names one " + rule.type());
+      }
+      // The lookup tool gets the one value the rule's pointer selected, under the argument name
+      // the rule gives it, and nothing else of the call. Policy has not decided yet, so the rest
+      // of the caller's arguments must not reach the backend.
+      Object selected = rule.pointers().get(0).resolve(args).orElse(null);
+      if (selected instanceof List<?> one && one.size() == 1) {
+        selected = one.get(0);
+      }
+      if (selected == null) {
+        return Decision.deny(
+            DenyCodes.SCOPE_DENIED,
+            DenyCodes.STEP_SCOPE,
+            "resource attribute " + lookup.type() + " could not be looked up (no value)");
+      }
+      Map<String, Object> lookupArgs = Map.of(lookup.argument(), selected);
+      // The value is screened before it is sent, as step 8 would screen it later.
+      if (settings.argumentScreen().mode() != ControlMode.OFF) {
+        Optional<String> hit = settings.argumentScreen().firstMatch(lookupArgs);
+        if (hit.isPresent()) {
+          if (settings.argumentScreen().mode() == ControlMode.ENFORCE) {
+            return Decision.deny(
+                DenyCodes.PROMPT_INJECTION,
+                DenyCodes.STEP_INJECTION,
+                "arguments match an injection pattern");
+          }
+          t.governance.put("screeningMatch", hit.get());
+        }
+      }
+      ResourceRule.Extraction found;
+      if (t.offline) {
+        String supplied = t.suppliedLookups.get(lookup.type());
+        if (supplied == null) {
+          return Decision.deny(
+              DenyCodes.SCOPE_DENIED,
+              DenyCodes.STEP_SCOPE,
+              "resource attribute "
+                  + lookup.type()
+                  + " comes from a backend lookup; an offline evaluation has to supply it");
+        }
+        found = lookup.resourceFor(supplied);
+      } else {
+        // The lookup is a backend read made for this caller, so it is charged like one.
+        Action probe =
+            new Action(
+                lookup.tool(),
+                ToolClass.READ,
+                tool.sourceId(),
+                List.copyOf(resources),
+                Digests.canonicalSha256(lookupArgs),
+                List.of());
+        String rateCode = settings.rateLimiter().admit(state, t.caller, probe, clock.instant());
+        if (rateCode != null) {
+          return Decision.deny(
+              rateCode,
+              DenyCodes.STEP_RATE,
+              rateCode.equals(DenyCodes.RATE_LIMITED)
+                  ? "call rate limit reached"
+                  : "call budget exhausted");
+        }
+        found = runLookup(t, tool, lookup, lookupArgs, resources);
+      }
+      if (!found.ok()) {
+        return Decision.deny(DenyCodes.SCOPE_DENIED, DenyCodes.STEP_SCOPE, found.error());
+      }
+      resources.addAll(found.resources());
+      t.resolved.addAll(found.resources());
+      for (String r : found.resources()) {
+        t.resolvedTypes.put(r, lookup.type());
+      }
+    }
+    return null;
+  }
+
+  /**
+   * One lookup: egress check, breaker, a journal record of the intent, the gateway's credential, a
+   * bounded read. Fails closed: when the intent cannot be journaled, no credential is resolved and
+   * the backend is not contacted.
+   *
+   * @param lookupArgs the one argument the lookup tool receives
+   * @param named the resources the call names itself, for the intent record
+   */
+  private ResourceRule.Extraction runLookup(
+      Trace t,
+      GovernedTool tool,
+      ResourceRule.Lookup lookup,
+      Map<String, Object> lookupArgs,
+      List<String> named) {
+    String what = "resource attribute " + lookup.type() + " could not be looked up";
+    if (lookup.executor() == null) {
+      return new ResourceRule.Extraction(List.of(), what + " (no executor)");
+    }
+    try {
+      List<URI> targets = new ArrayList<>(lookup.executor().egressTargets(lookupArgs));
+      if (checkArgumentUrls) {
+        targets.addAll(EgressGuard.urlsIn(lookupArgs));
+      }
+      for (URI u : targets) {
+        String why = settings.egressGuard().check(u);
+        if (why != null) {
+          return new ResourceRule.Extraction(List.of(), what + " (egress: " + why + ")");
+        }
+      }
+    } catch (RuntimeException e) {
+      return new ResourceRule.Extraction(List.of(), what + " (egress target unknown)");
+    }
+    CircuitBreakers.Permit permit = breakers.acquire(tool.sourceId());
+    if (permit == CircuitBreakers.Permit.DENIED) {
+      return new ResourceRule.Extraction(List.of(), what + " (backend circuit is open)");
+    }
+    // The read happens before the call is decided, so it gets an intent record of its own. As
+    // with ALLOW_INTENT, a journal that cannot record it stops the read.
+    try {
+      Map<String, Object> intent = record(t, "LOOKUP_INTENT", Decision.allow());
+      intent.remove("outcome"); // the call itself is not decided yet
+      intent.put("lookupTool", lookup.tool());
+      intent.put("lookupType", lookup.type());
+      intent.put("resources", List.copyOf(named));
+      audit.append(intent);
+    } catch (Exception e) {
+      breakers.release(tool.sourceId(), permit);
+      LOG.log(
+          System.Logger.Level.ERROR,
+          "audit journal unavailable; resource lookup refused for " + LogSafe.token(t.requestId),
+          e);
+      return new ResourceRule.Extraction(
+          List.of(), what + " (the audit journal could not record the lookup)");
+    }
+    Map<String, String> creds;
+    try {
+      creds = credentials.credentialsFor(tool.sourceId(), t.caller);
+    } catch (Exception e) {
+      breakers.release(tool.sourceId(), permit);
+      return new ResourceRule.Extraction(List.of(), what + " (credentials unavailable)");
+    }
+    ToolResult result;
+    try {
+      result =
+          lookup
+              .executor()
+              .execute(
+                  new ExecutionContext(
+                      t.requestId,
+                      lookup.tool(),
+                      lookupArgs,
+                      t.caller,
+                      creds,
+                      tool.timeoutMillis(),
+                      false,
+                      t.tc.header(),
+                      RoundTrip.NONE));
+      breakers.success(tool.sourceId(), permit);
+    } catch (ToolExecutor.ExecutionException e) {
+      if (e.availabilityFailure()) {
+        breakers.failure(tool.sourceId(), permit);
+      } else {
+        breakers.release(tool.sourceId(), permit);
+      }
+      return new ResourceRule.Extraction(
+          List.of(), what + (e.timeout() ? " (timeout)" : " (backend error)"));
+    } catch (RuntimeException e) {
+      breakers.failure(tool.sourceId(), permit);
+      return new ResourceRule.Extraction(List.of(), what + " (backend error)");
+    }
+    return lookup.resolve(result);
+  }
+
+  private boolean keptReceiptValid(CallerIdentity caller, Action action, String binding) {
+    String kept = approvals.storedReceipt(caller, binding).orElse(null);
+    return kept != null && vrp.verify(caller, action, binding, kept).ok();
+  }
+
+  /**
+   * Runs the dry run of a held DESTRUCTIVE call on the caller's behalf and keeps its receipt with
+   * the approval request. The preview is a governed call of its own: every control runs again, it
+   * is charged to the caller's rate limit, and it is journaled as a dry run marked {@code
+   * previewOnHold}.
+   *
+   * @return null when the preview succeeded, else a short reason
+   */
+  private String previewForHold(Trace held) {
+    if (held.permit != null) {
+      // The held call does not execute; give its breaker permit back so the preview can take one.
+      breakers.release(held.tool.sourceId(), held.permit);
+      held.permit = null;
+    }
+    Map<String, Object> meta = new LinkedHashMap<>(held.call.meta());
+    meta.remove(ControlTokens.META_APPROVAL);
+    meta.remove(ControlTokens.META_RECEIPT);
+    meta.put(ControlTokens.META_DRY_RUN, Boolean.TRUE);
+    // The backend arguments of the held call: control values a client sent as arguments are
+    // already removed, so the preview has the same argument digest and the same binding.
+    ToolCall previewCall =
+        new ToolCall(
+            held.call.requestId(),
+            held.call.toolName(),
+            held.backendArgs,
+            meta,
+            held.call.protocolVersion(),
+            held.call.roundTrip());
+    Trace t =
+        new Trace(
+            "req_" + randomHex(12),
+            previewCall,
+            held.caller,
+            clock.millis(),
+            TraceContext.from(previewCall.meta(), null, held.correlationId));
+    t.correlationId = held.correlationId;
+    t.heldPreview = true;
+    t.governance.put("traceId", t.tc.traceId());
+    CallOutcome outcome;
+    try {
+      outcome = govern(t);
+    } catch (RuntimeException e) {
+      LOG.log(
+          System.Logger.Level.ERROR,
+          "preview on hold failed for " + LogSafe.token(held.requestId),
+          e);
+      return "internal error";
+    }
+    if (!outcome.allowed()) {
+      return outcome.decision().code();
+    }
+    if (!(t.governance.get("dryRunReceipt") instanceof String receipt)) {
+      return "the preview returned an error";
+    }
+    if (!t.binding.equals(held.binding)
+        || !approvals.attachReceipt(held.caller, held.binding, receipt)) {
+      return "the preview could not be kept with the request";
+    }
+    return null;
+  }
+
   private CallOutcome completeDryRun(Trace t, ToolResult preview) {
     if (!preview.isError()) {
       if (settings.vrpEnabled() && t.tool.toolClass() == ToolClass.DESTRUCTIVE) {
@@ -746,15 +1196,18 @@ public final class GovernanceEngine implements AutoCloseable {
         t.governance.put("dryRunReceipt", r.token());
         t.governance.put("dryRunReceiptExpiresAt", r.expiresAt().toString());
       }
-      if (settings.approvalRequiredFor().contains(t.tool.toolClass()) && approvals.configured()) {
+      if (settings.approvalRequiredFor().contains(t.tool.toolClass())
+          && approvals.configuredFor(t.tool.sourceId())) {
         try {
           Map<String, Object> req =
               approvals.request(
                   t.caller,
                   t.action,
                   t.binding,
-                  approverEvidence(t.backendArgs, t.call.roundTrip(), preview));
+                  approverEvidence(t.backendArgs, t.call.roundTrip(), preview),
+                  requestContext(t));
           t.governance.put("approvalRequestId", req.get("id"));
+          t.approvalRequestId = String.valueOf(req.get("id"));
         } catch (ApprovalService.ApprovalException e) {
           t.governance.put("approvalRequestError", e.getMessage());
         }
@@ -815,7 +1268,8 @@ public final class GovernanceEngine implements AutoCloseable {
             d.step(),
             reachedBackend,
             clock.millis() - t.startMillis,
-            span);
+            span,
+            t.correlationId);
     Listeners.notify(settings.listeners(), e);
   }
 
@@ -926,6 +1380,9 @@ public final class GovernanceEngine implements AutoCloseable {
     if (t.tc.parentSpanId() != null) {
       r.put("parentSpanId", t.tc.parentSpanId());
     }
+    if (t.correlationId != null) {
+      r.put("correlationId", t.correlationId);
+    }
     r.put("protocolVersion", safe(t.call.protocolVersion()));
     r.put("actor", t.caller.actor());
     r.put("effectiveSubject", t.caller.effectiveSubject());
@@ -955,6 +1412,31 @@ public final class GovernanceEngine implements AutoCloseable {
     }
     if (t.approvedBy != null) {
       r.put("approvedBy", t.approvedBy);
+    }
+    if (t.approvalPromoted) {
+      // The requester did not present the token; the engine used the stored one on a retry.
+      r.put("approvalPromoted", true);
+    }
+    if (t.approvalRequestId != null) {
+      // The request this call opened, reused, or (for a dry run) added its preview to.
+      r.put("approvalRequestId", t.approvalRequestId);
+    }
+    if (t.grantId != null) {
+      r.put("grantId", t.grantId);
+      if (t.grantUse > 0) {
+        r.put("grantUse", (long) t.grantUse);
+      }
+    }
+    if (t.receiptOrigin != null) {
+      // The dry-run receipt came from the preview the gateway ran when it held the call.
+      r.put("receiptOrigin", t.receiptOrigin);
+    }
+    if (t.heldPreview) {
+      r.put("previewOnHold", true);
+    }
+    if (!t.resolved.isEmpty()) {
+      // Resources that were read from the backend by a lookup, not named by the call.
+      r.put("resolvedResources", List.copyOf(t.resolved));
     }
     if (t.resultDigest != null) {
       r.put("resultDigest", t.resultDigest);
@@ -1035,7 +1517,22 @@ public final class GovernanceEngine implements AutoCloseable {
     Action action;
     boolean dryRun;
     CircuitBreakers.Permit permit;
+    String correlationId;
+    boolean approvalPromoted;
     String approvedBy;
+    String approvalRequestId;
+    String grantScope;
+    String grantId;
+    int grantUse;
+    String receiptOrigin;
+    boolean heldPreview;
+    boolean offline;
+    Map<String, String> suppliedLookups = Map.of();
+    final List<String> resolved = new ArrayList<>();
+
+    /** Looked-up resource to its type, so a denial can name the type without the value. */
+    final Map<String, String> resolvedTypes = new LinkedHashMap<>();
+
     String binding;
     Map<String, Object> backendArgs;
     String resultDigest;

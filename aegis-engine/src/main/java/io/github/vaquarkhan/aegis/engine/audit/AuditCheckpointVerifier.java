@@ -67,6 +67,20 @@ public final class AuditCheckpointVerifier {
    */
   public static Report verify(Path journal, Path checkpointFile, PublicKey signingKey)
       throws IOException {
+    return verify(journal, checkpointFile, signingKey, (seq, record) -> {});
+  }
+
+  /**
+   * As {@link #verify(Path, Path, PublicKey)}, handing each verified journal record to {@code
+   * visitor} during the one read of the journal. A caller must discard what it collected when the
+   * report is not ok.
+   */
+  public static Report verify(
+      Path journal,
+      Path checkpointFile,
+      PublicKey signingKey,
+      AuditChainVerifier.RecordVisitor visitor)
+      throws IOException {
     TreeMap<Long, String> expected = new TreeMap<>();
     long lines = 0;
     String journalName = HashChainFileAuditSink.fileName(journal);
@@ -151,7 +165,8 @@ public final class AuditCheckpointVerifier {
                         + want
                         + " was exported; the journal was rewritten";
               }
-            });
+            },
+            visitor);
     if (!chain.ok()) {
       return new Report(chain.records(), chain.head(), lines, highest, chain.error());
     }

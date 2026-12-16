@@ -22,6 +22,7 @@ import io.github.vaquarkhan.aegis.engine.catalog.CatalogIntegrity;
 import io.github.vaquarkhan.aegis.engine.catalog.DryRunSpec;
 import io.github.vaquarkhan.aegis.engine.catalog.GovernedTool;
 import io.github.vaquarkhan.aegis.engine.catalog.ResourceRule;
+import io.github.vaquarkhan.aegis.engine.catalog.ToolBinder;
 import io.github.vaquarkhan.aegis.engine.catalog.ToolCatalog;
 import io.github.vaquarkhan.aegis.engine.control.CircuitBreakers;
 import io.github.vaquarkhan.aegis.engine.control.EgressGuard;
@@ -41,6 +42,7 @@ import io.github.vaquarkhan.aegis.engine.observe.DecisionMetrics;
 import io.github.vaquarkhan.aegis.engine.spi.CredentialProvider;
 import io.github.vaquarkhan.aegis.engine.spi.DecisionListener;
 import io.github.vaquarkhan.aegis.engine.spi.ExecutionContext;
+import io.github.vaquarkhan.aegis.engine.spi.StateStore;
 import io.github.vaquarkhan.aegis.engine.spi.ToolExecutor;
 import io.github.vaquarkhan.aegis.engine.spi.ToolSource;
 import io.github.vaquarkhan.aegis.engine.state.InMemoryStateStore;
@@ -61,6 +63,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.UnaryOperator;
 
 /**
  * Deterministic in-process engine for tests: fixed clock, scripted DNS answers and recording
@@ -147,6 +150,10 @@ final class EngineFixture {
 
   final MutableClock clock = new MutableClock();
   final InMemoryStateStore state = new InMemoryStateStore(clock, 10_000);
+
+  /** What the engine and the approval service use: {@link #state}, or a test's wrapper of it. */
+  final StateStore store;
+
   final InMemoryAuditSink audit = new InMemoryAuditSink();
   final RecordingExecutor executor = new RecordingExecutor();
   final AtomicInteger credentialLookups = new AtomicInteger();
@@ -162,29 +169,38 @@ final class EngineFixture {
   }
 
   EngineFixture(List<HookBinding> hooks, RateLimiter rate, int breakerThreshold) throws Exception {
+    this(hooks, rate, breakerThreshold, EngineFixture::bind, s -> s);
+  }
+
+  /**
+   * @param binder how the source's tools are governed; {@link #bind} unless a test needs its own
+   * @param wrapStore lets a test put its own store in front of {@link #state}
+   */
+  EngineFixture(
+      List<HookBinding> hooks,
+      RateLimiter rate,
+      int breakerThreshold,
+      ToolBinder binder,
+      UnaryOperator<StateStore> wrapStore)
+      throws Exception {
+    store = wrapStore.apply(state);
     source = new MutableSource("engine", defaultTools());
     CatalogIntegrity integrity = new CatalogIntegrity(CatalogIntegrity.Mode.TOFU, Map.of(), null);
     catalog =
         new ToolCatalog(
-            List.of(source),
-            EngineFixture::bind,
-            integrity,
-            InjectionScreen.defaults(),
-            true,
-            false,
-            e -> {});
+            List.of(source), binder, integrity, InjectionScreen.defaults(), true, false, e -> {});
     catalog.load();
     approvals =
         new ApprovalService(
             KEY,
-            state,
+            store,
             Set.of("approvers"),
             Duration.ofMinutes(30),
             Duration.ofMinutes(10),
             clock,
             audit,
             "test-gw");
-    VrpService vrp = new VrpService(KEY, state, Duration.ofMinutes(15), clock);
+    VrpService vrp = new VrpService(KEY, store, Duration.ofMinutes(15), clock);
     EgressGuard egress =
         new EgressGuard(
             List.of("engine.example.com", "*.corp.example.com"),
@@ -264,7 +280,7 @@ final class EngineFixture {
             policy,
             approvals,
             vrp,
-            state,
+            store,
             audit,
             creds,
             new CircuitBreakers(breakerThreshold, 30_000, clock),

@@ -1,0 +1,71 @@
+<!--
+  Copyright 2026 Viquar Khan and the Aegis MCP Gateway contributors
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="680" viewBox="0 0 1400 680" role="img" aria-labelledby="title description">
+  <title id="title">One request id in the LLMAO prompt log and the Aegis journal</title>
+  <desc id="description">The client sends one id for a whole task. LLMAO's prompt log stores it as trace_id on fifteen records. The Aegis journal stores it as correlationId on twelve call records and five approval records. Together the two records say who asked, what the model said, what was decided, who approved and what ran.</desc>
+  <defs>
+    <linearGradient id="header" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#061c32"/><stop offset="1" stop-color="#096a73"/></linearGradient>
+    <filter id="shadow" x="-15%" y="-15%" width="130%" height="140%"><feDropShadow dx="0" dy="6" stdDeviation="7" flood-color="#09283b" flood-opacity=".14"/></filter>
+    <marker id="arrow" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" refX="10" refY="6" orient="auto"><path d="M0,1 L11,6 L0,11 Z" fill="#25778b"/></marker>
+    <style>
+      text { font-family: &quot;Segoe UI&quot;, Arial, sans-serif; }
+      .title { font-size: 32px; font-weight: 800; fill: #fff; }
+      .sub { font-size: 17px; fill: #d5f0ef; }
+      .label { font-size: 21px; font-weight: 800; fill: #102c40; }
+      .field { font-size: 14px; font-weight: 700; fill: #25778b; }
+      .body { font-size: 15px; fill: #2f4f5e; }
+      .id { font-size: 20px; font-weight: 800; fill: #102c40; font-family: Consolas, &quot;Courier New&quot;, monospace; }
+      .small { font-size: 13px; font-weight: 600; fill: #4d6d7a; }
+      .flow { fill: none; stroke: #25778b; stroke-width: 3; marker-end: url(#arrow); }
+    </style>
+  </defs>
+  <rect width="1400" height="680" fill="#f5fafb"/>
+  <rect x="25" y="22" width="1350" height="100" rx="22" fill="url(#header)"/>
+  <text x="60" y="66" class="title">One request id joins the model gateway's record and the tool gateway's record</text>
+  <text x="60" y="98" class="sub">The client sends the id once per task, as x-litellm-trace-id and as x-request-id. The proxy forwards x-request-id to Aegis.</text>
+
+  <g filter="url(#shadow)"><rect x="410" y="150" width="580" height="70" rx="16" fill="#fff" stroke="#50a79a" stroke-width="2"/></g>
+  <text x="700" y="181" class="id" text-anchor="middle">770c8796-fa7e-4aed-9f9b-abb54be57216</text>
+  <text x="700" y="204" class="small" text-anchor="middle">the task "Stop the Flink job orders-enrichment with a savepoint."</text>
+
+  <path d="M520 220 V268" class="flow"/>
+  <path d="M880 220 V268" class="flow"/>
+
+  <g filter="url(#shadow)"><rect x="60" y="272" width="610" height="300" rx="18" fill="#fff" stroke="#9bc4cf"/></g>
+  <text x="90" y="314" class="label">LLMAO prompt log</text>
+  <text x="90" y="340" class="field">field trace_id, 15 records for this task</text>
+  <text x="90" y="380" class="body">7 model calls: the prompt, the model, the key's user,</text>
+  <text x="90" y="402" class="body">project and purpose</text>
+  <text x="90" y="436" class="body">2 tool lists and 6 tool calls: the tool name, the key,</text>
+  <text x="90" y="458" class="body">and success or failure</text>
+  <text x="90" y="492" class="body">Two tool calls show failure. The log does not say why,</text>
+  <text x="90" y="514" class="body">and it holds no arguments for a tool call.</text>
+  <text x="90" y="548" class="small">answers: who asked, for which project, what the model said</text>
+
+  <g filter="url(#shadow)"><rect x="730" y="272" width="610" height="300" rx="18" fill="#dff6f1" stroke="#50a79a"/></g>
+  <text x="760" y="314" class="label">Aegis journal</text>
+  <text x="760" y="340" class="field">field correlationId, 12 call records and 5 approval records</text>
+  <text x="760" y="380" class="body">Each call: person, team, tool, class, job id, a digest of</text>
+  <text x="760" y="402" class="body">the arguments, the outcome and its reason</text>
+  <text x="760" y="436" class="body">The two failures are APPROVAL_REQUIRED: the hold, and</text>
+  <text x="760" y="458" class="body">the same call when one of two approvals was in</text>
+  <text x="760" y="492" class="body">Approval records: janedoe, kofi, fiona's second try refused;</text>
+  <text x="760" y="514" class="body">fiona and gary approved. Every record is chained by hash.</text>
+  <text x="760" y="548" class="small">answers: what was decided, why, who approved, what ran</text>
+
+  <text x="700" y="616" style="font:700 15px 'Segoe UI',Arial;fill:#173a4b" text-anchor="middle">One command for this id: --evidence gives 17 records. Whole journal: OK records=33 head=sha256:112dc178...26eabd</text>
+  <text x="700" y="648" style="font:700 14px 'Segoe UI',Arial;fill:#176b61" text-anchor="middle">Neither record replaces the other. The id is what lets a reviewer read them as one story.</text>
+</svg>

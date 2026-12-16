@@ -189,4 +189,25 @@ class DerbyStateStoreTest {
     assertEquals("0", after[0], after[1]);
     assertTrue(after[1].contains("OPENED"), after[1]);
   }
+
+  @Test
+  void tryAcquirePreventsLongOverflowAtMaxValueBoundaries() throws Exception {
+    Instant now = Instant.parse("2026-06-01T10:00:00Z");
+    Duration hour = Duration.ofHours(1);
+
+    try (DerbyStateStore store = open()) {
+      // 1. Exact Long.MAX_VALUE admission, followed by cost=1 denial (capacity - used == 0)
+      assertTrue(store.tryAcquire("k1", Long.MAX_VALUE, Long.MAX_VALUE, hour, now));
+      assertFalse(store.tryAcquire("k1", 1L, Long.MAX_VALUE, hour, now));
+      // Zero-cost probe still succeeds when used == capacity
+      assertTrue(store.tryAcquire("k1", 0L, Long.MAX_VALUE, hour, now));
+
+      // 2. Addition-wrap boundary: used = 10, cost = Long.MAX_VALUE (used + cost wraps negative!)
+      assertTrue(store.tryAcquire("k2", 10L, Long.MAX_VALUE, hour, now));
+      assertFalse(store.tryAcquire("k2", Long.MAX_VALUE, Long.MAX_VALUE, hour, now));
+      // Remaining capacity is Long.MAX_VALUE - 10; exact remaining succeeds, +1 fails
+      assertTrue(store.tryAcquire("k2", Long.MAX_VALUE - 10L, Long.MAX_VALUE, hour, now));
+      assertFalse(store.tryAcquire("k2", 1L, Long.MAX_VALUE, hour, now));
+    }
+  }
 }
