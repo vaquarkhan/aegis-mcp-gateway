@@ -91,6 +91,19 @@ public record JdbcSettings(
     }
   }
 
+  /**
+   * The URL with any embedded credentials removed, safe to put in an audit record or a log. JDBC
+   * URLs carry secrets in several shapes, and all of them are stripped here:
+   *
+   * <ul>
+   *   <li>a query string ({@code ?user=..&password=..}), dropped whole;
+   *   <li>a userinfo authority ({@code //user:pass@host} or {@code //user@host});
+   *   <li>semicolon or ampersand properties whose key names a credential ({@code ;password=..},
+   *       {@code ;user=..}, as SQL Server, Hive and others use);
+   *   <li>an Oracle thin basic form ({@code :scott/tiger@//host});
+   *   <li>a parenthesised TNS credential ({@code (PASSWORD=..)}, {@code (USER=..)}).
+   * </ul>
+   */
   public String safeUrl() {
     int q = url.indexOf('?');
     String s = q < 0 ? url : url.substring(0, q);
