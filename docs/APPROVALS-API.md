@@ -436,7 +436,7 @@ Messages a portal can show. The `error` text is stable; match on status and text
 | 404 | `grant not found or no longer in force` | This grant has ended, was already ended by someone, or belongs to another project. | No, refresh the list |
 | 404 | `not found` | The gateway has no such page. Check the gateway address this portal uses. | No |
 | 409 | `approval request was already decided` | Someone else already decided this request. | No, refresh the list |
-| 409 | `this approver has already approved this request` | You already approved this request. A second approval from you does not count. | No |
+| 409 | `this approver has already approved this request` | You have already approved this request. It needs another approver. | No |
 | 409 | `approval grants are not enabled on this gateway` | Grants are not set up on this gateway. Approve or decline the request instead. | No |
 | 409 | `grants are not allowed for <class> calls` | This kind of action cannot be answered with a grant. Approve or decline the request instead. | No |
 | 409 | `a request that needs a quorum cannot be answered with a grant` | This request needs several approvers, so it cannot be answered with a grant. | No |
@@ -485,4 +485,7 @@ verification are separate admin routes. Acceptance uses `access.approverGroups`.
 (`access.auditVerifierGroups`) each have their own group key; see
 [CONFIGURATION.md](CONFIGURATION.md#access-approval-vrp).
 
-No screen is here either, and the gateway serves none.
+No screen is here either, and the gateway serves none. A reference client is in the repository:
+the [approver console](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/adopters/approval-console/README.md),
+a static page that calls these routes from the approver's browser with the approver's own token.
+Host it yourself, or copy from it into a portal.
