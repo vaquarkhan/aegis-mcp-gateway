@@ -191,6 +191,8 @@ the same. Two answers hold more than before, and the page prints those from the 
 approval queue in its curl form, together with the three curl answers that share its ids, and in
 step 5 the first journal check and the evidence command. The timings on this page are from the
 first day.
+For other LiteLLM versions, see the
+[compatibility matrix](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/adopters/integrations/litellm/COMPATIBILITY.md).
 
 **What I did not run.** A model, Apache Knox, LLMAO's portal, a real ASF-issued token,
 database-backed LiteLLM keys, an IDE, PowerShell 7, Linux or macOS, and any measurement of load or

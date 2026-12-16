@@ -18,13 +18,17 @@
 How to register an Aegis gateway as one MCP server record in LiteLLM proxy, and a conformance test
 that proves list and call work through that path.
 
-**Tested version.** The two configuration files and the conformance test were run against
-`litellm[proxy]==1.105.0`, the version LLMAO pins. The recipe is bound to that version. Another
-LiteLLM release may name the same keys differently or change how MCP tools are listed. This folder
-does not claim a result for any other release.
+**Tested versions.** The same two configuration files and the same conformance test were run
+against four LiteLLM releases on 2026-12-12 (UTC): 1.104.9, 1.105.0, 1.109.5 and 1.113.2. Each one
+passed all 21 checks. [The signed path](#the-signed-path-no-asserted-headers) was run against the
+same four releases and passed as well. [`COMPATIBILITY.md`](COMPATIBILITY.md) has both tables, what
+the recipe depends on, what differs between those releases, and one command that checks any other
+version. 1.105.0 stays the reference version, because it is the one LLMAO pins and the one the
+end-to-end run used.
 
-LiteLLM's MCP support was under `litellm/proxy/_experimental/` in 1.105.0. A feature that is still
-moving can change again between releases, which is expected.
+LiteLLM's MCP support was under `litellm/proxy/_experimental/` in 1.104.9 and 1.105.0 and is under
+`litellm/proxy/mcp_server/` in 1.109.5 and 1.113.2. A feature that is still moving can change again
+between releases, which is expected. For a version that is not in the matrix, run the check first.
 
 Aegis is registered as a server here. It does not list, discover or register other servers.
 
@@ -35,7 +39,10 @@ Aegis is registered as a server here. It does not list, discover or register oth
 | [`litellm-config.yaml`](litellm-config.yaml) | LiteLLM side: one `mcp_servers` entry named `aegis` |
 | [`aegis-litellm.yaml`](aegis-litellm.yaml) | Aegis side: LiteLLM's token, the headers it may assert, a request id header, and two demo tools |
 | [`conformance.py`](conformance.py) | Starts a job service, Aegis and LiteLLM with those two files and checks list and call through LiteLLM |
-| [`team_map.py`](team_map.py) | Builds the map from LiteLLM team id to project group, for `claimGroups[].mapFile` |
+| [`signed_conformance.py`](signed_conformance.py) | The same idea for the signed path: starts a job service, Aegis with `identity.type: jwt` and LiteLLM with its signer on, and checks who Aegis admits and whom it journals |
+| [`compat_matrix.py`](compat_matrix.py) | Runs `conformance.py`, and with `--mode both` also `signed_conformance.py`, against a list of LiteLLM versions, each in its own environment, and writes the results as JSON and as tables |
+| [`COMPATIBILITY.md`](COMPATIBILITY.md) | The versions that were run, what the recipe depends on, and what Aegis needs from any proxy in front of it |
+| [`team_map.py`](team_map.py) | For the signed path: builds the map from LiteLLM team id to project group |
 
 ## The registration
 
@@ -72,9 +79,9 @@ host:
 
 `required: false` is needed with LiteLLM. LiteLLM opens sessions of its own that carry no client
 headers: a tool listing when it starts, and from time to time a session that only initializes before
-an operation. 1.105.0 does this. With `required: true` Aegis refuses those and LiteLLM reports the
-server as forbidden. Give LiteLLM's own identity no groups, as above, so a call without a user can
-do nothing: it can list the read tools and every call is denied.
+an operation. All four tested versions do this. With `required: true` Aegis
+refuses those and LiteLLM reports the server as forbidden. Give LiteLLM's own identity no groups, as
+above, so a call without a user can do nothing: it can list the read tools and every call is denied.
 
 No database is needed for this. With no database, LiteLLM's admin key (`master_key`) is the only
 usable LiteLLM key.
@@ -103,11 +110,13 @@ other than `traceparent`. Aegis removes those three arguments before the backend
 
 ## What LiteLLM sends to Aegis
 
-Observed with 1.105.0 against a recording server and then against Aegis:
+Observed with 1.105.0 against a recording server and then against Aegis. On 2026-12-12 the same was
+seen with 1.104.9, 1.105.0, 1.109.5 and 1.113.2 through a recording forwarder placed between LiteLLM
+and Aegis (see [`COMPATIBILITY.md`](COMPATIBILITY.md#what-the-recipe-depends-on)):
 
 - `initialize` offering MCP `2025-11-25`, then `notifications/initialized`. Aegis answers with that
-  version and a session id. The revision offered comes from the MCP SDK that LiteLLM installs, not
-  from the LiteLLM version itself.
+  version and a session id. The revision offered comes from the MCP SDK that LiteLLM installs
+  (`mcp` 2.3.0 in all four environments), not from the LiteLLM version itself.
 - One new session for each list and each call, plus one more `tools/list` in the same session after
   a successful call.
 - A `GET` for a server-sent event stream after `initialize`, and a `DELETE` when the session ends.
@@ -136,13 +145,29 @@ for any other LiteLLM version unless you add `--allow-other-version`, and then s
 line. Give the jar as a full path, because the script starts Java in its run folder.
 
 The script sets two variables for the proxy it starts. `PYTHONUTF8=1` lets the proxy print its
-banner on a Windows console that could not encode it otherwise. `LITELLM_LOCAL_MODEL_COST_MAP=True`
-makes the proxy read the price list that ships with it and not fetch one. Set both yourself when
-you start the proxy by hand.
+banner on a Windows console that could not encode it otherwise. `LITELLM_LOCAL_MODEL_COST_MAP=True` makes the proxy read the price list that
+ships with it and not fetch one. Set both yourself when you start the proxy by hand.
 
 If LiteLLM is set to name tools differently (see the note on the `aegis-` prefix above), add
 `--tool-prefix auto`. The test then takes the prefix from the first `tools/list` answer and still
 requires exactly the same tools for each user.
+
+## Check another LiteLLM version
+
+One command creates an isolated environment for each version with [uv](https://docs.astral.sh/uv/),
+runs the conformance test against it, and writes `results.json` and `results.md` into the work
+folder. Nothing is installed into your own Python.
+
+```bash
+python adopters/integrations/litellm/compat_matrix.py \
+    --aegis-jar "$PWD/aegis-gateway/target/aegis-gateway-2.0.0-SNAPSHOT-all.jar" \
+    --work-dir /tmp/aegis-litellm-compat --release-dates 1.105.0 1.113.2
+```
+
+Add `--mode both` to run the signed test for each version as well. It then also writes
+`results-signed.json` and `results-signed.md`.
+[`COMPATIBILITY.md`](COMPATIBILITY.md#check-a-version-yourself) explains the options and where the
+logs go.
 
 What it checks, through LiteLLM's own MCP endpoint:
 
@@ -158,47 +183,108 @@ What it checks, through LiteLLM's own MCP endpoint:
 8. The Aegis journal records each call for the right user, with the request id and trace id that the
    client sent to LiteLLM.
 
-## The team map
+## Known gaps
 
-A token that names a caller's team by id (for example the `act.sub` claim of a signed token) needs
-a map from that id to a group. `claimGroups[].mapFile` reads the map from a JSON file at startup, so
-a new project does not mean editing the Aegis configuration.
-[`team_map.py`](team_map.py) builds that file from LiteLLM's own team list. A team alias becomes the
-group `project:<alias>`:
+- **Collecting the approval token.** Aegis shows the token only to the requester, which on this path
+  is "LiteLLM acting for the user". LiteLLM has no route to the Aegis admin API. The conformance test
+  fetches the token straight from Aegis with LiteLLM's Aegis credential and the user's headers. A
+  real client should not hold that credential: set `approval.promoteOnRetry: true` on the gateway
+  and repeat the call after the approval. See
+  [Approval without carrying a token](../../../docs/CONFIGURATION.md#approval-without-carrying-a-token).
+- **Who may name a user.** `extra_headers` copies what the LiteLLM client sent, as it is meant to.
+  In this recipe Aegis believes those headers, so anyone holding a LiteLLM key can name any user and
+  any group that `allowedGroups` permits. Keep `allowedGroups` narrow, or use the signed path below.
+- **This recipe was not run with database-backed LiteLLM keys and teams.** The signed path below
+  was.
+- **Windows.** The LiteLLM 1.105.0 I installed did not start on a console that could not encode its
+  banner. Set `PYTHONUTF8=1`; the conformance script does.
+
+## The signed path: no asserted headers
+
+LiteLLM can sign a token for each MCP request (its `mcp_jwt_signer` guardrail). Aegis then verifies
+who the call is for and nobody has to be believed. It was run with database-backed keys: the token
+is built from the key's user and team.
+
+```yaml
+# LiteLLM
+mcp_servers:
+  aegis:
+    url: "http://127.0.0.1:18079/mcp"
+    transport: "http"
+    extra_headers: ["x-request-id", "traceparent"]
+    access_groups: ["aegis-pilot"]
+guardrails:
+  - guardrail_name: "mcp-jwt-signer"
+    litellm_params:
+      guardrail: mcp_jwt_signer
+      mode: "pre_mcp_call"
+      default_on: true
+      issuer: "http://127.0.0.1:4000"
+      audience: "aegis"
+```
+
+```yaml
+# Aegis
+host:
+  identity:
+    type: jwt
+    jwt:
+      issuer: "http://127.0.0.1:4000"
+      audience: aegis
+      jwksUri: "http://127.0.0.1:4000/.well-known/jwks.json"
+      claimGroups:
+        - claim: /act/sub                  # the LiteLLM team id of the key
+          map: {"<team id>": "project:flink"}
+```
+
+The map from team id to project group can come from a file that
+[`team_map.py`](team_map.py) builds from LiteLLM's own team list:
 
 ```bash
 LITELLM_MASTER_KEY=sk-... python team_map.py --litellm http://127.0.0.1:4000 --out teams.json
 ```
 
 ```yaml
-host:
-  identity:
-    jwt:
       claimGroups:
         - {claim: /act/sub, mapFile: teams.json}
 ```
 
-- The script uses the Python standard library only. It reads the team list and changes nothing in
-  LiteLLM.
-- The admin key is sent only to the address given with `--litellm`. That address must be https, or
-  http on a loopback address, and a redirect is not followed, so the key does not reach any other
-  URL.
-- A team is left out, and named on stderr, when its alias is not a plain name or starts with a
-  prefix given with `--skip-prefix`. Two teams with the same alias stop the script with exit status
-  1 and nothing is written.
-- Aegis reads the file at startup. Restart the gateway after the file changes. A file that is
-  missing, empty, or holds a bad entry stops startup with that entry named; `map` and `mapFile` on
-  one rule stop startup too. See [Claims to groups](../../../docs/CONFIGURATION.md#claims-to-groups).
+A client behind LiteLLM needs no knowledge of Aegis when the gateway sets
+`approval.promoteOnRetry: true`, `approval.advertiseControlArguments: false` and
+`vrp.previewOnHold: true`: a held call is completed by repeating it after the approval.
 
-## Known gaps
+Observed with 1.105.0: the token is RS256, lives 300 seconds, has `sub` set to the key's user and
+`act.sub` set to the key's team id. The signing key is read from `MCP_JWT_SIGNING_KEY`, and the
+public key is served at `/.well-known/jwks.json`. LiteLLM also opens sessions of its own that carry
+no token (a probe before an operation). Aegis answers those 401. Listing and calling for a key were
+not affected by that in the run.
 
-- **Collecting the approval token.** Aegis shows the token only to the requester, which on this path
-  is "LiteLLM acting for the user". LiteLLM has no route to the Aegis admin API. The conformance test
-  fetches the token straight from Aegis with LiteLLM's Aegis credential and the user's headers. A
-  real client that only talks to LiteLLM cannot collect that token.
-- **Who may name a user.** `extra_headers` copies what the LiteLLM client sent, as it is meant to.
-  In this recipe Aegis believes those headers, so anyone holding a LiteLLM key can name any user and
-  any group that `allowedGroups` permits. Keep `allowedGroups` narrow.
-- **This recipe was not run with database-backed LiteLLM keys and teams.**
-- **Windows.** The LiteLLM 1.105.0 I installed did not start on a console that could not encode its
-  banner. Set `PYTHONUTF8=1`; the conformance script does.
+The signed path is in the compatibility matrix as well. On 2026-12-12 (UTC)
+[`signed_conformance.py`](signed_conformance.py) was run against 1.104.9, 1.105.0, 1.109.5 and
+1.113.2, once without a database, with LiteLLM's admin key (`master_key`), and once with
+database-backed keys and teams. Each release passed all 20 checks without a database and all 25
+with one, and the token had the same shape in all four.
+[`COMPATIBILITY.md`](COMPATIBILITY.md#the-signed-token-path) has the table, what differs between
+the releases and what each of the two modes proves.
+
+To run the signed test against one environment:
+
+```bash
+python adopters/integrations/litellm/signed_conformance.py \
+    --aegis-jar "$PWD/aegis-gateway/target/aegis-gateway-2.0.0-SNAPSHOT-all.jar" \
+    --litellm venv/bin/litellm                               # Windows: venv\Scripts\litellm.exe
+```
+
+It needs the same three ports as the header test. It writes its configuration files into its run
+folder, makes its keys at run time and hands them to the processes through their environment.
+Without a database it uses LiteLLM's admin key (`master_key`). With `--with-database` it reads
+`DATABASE_URL` from the environment, creates three teams, and a user with one key in each, and
+removes the users and keys at the end. The environment then needs the `prisma` package with a
+generated client, which the script does not install.
+
+This path was run end to end. The run was made once, on one machine, with LiteLLM 1.105.0 and
+LLMAO's hooks, a Bedrock model and a local Apache Flink 1.20.1 MiniCluster. The requester and the
+approvers are test names played by a script. It was not run behind Knox, with LLMAO's portal or with
+a real ASF-issued token, and neither load nor latency was measured. The configs, the transcripts and
+the journal are in
+[Responsible AI with Aegis](../../../docs/responsible-ai/responcible-ai-with-aegis.md).

@@ -41,7 +41,7 @@ gateway is a caller in front of the own host:
 | Piece | What Aegis does | Checked by |
 | --- | --- | --- |
 | ASF identity bridge | Maps `uid`, `projects`, `pmcs`, `isMember`, `isChair` in a verified token to a caller and groups (F42) | `AsfIdentityBridgeTest` |
-| Registration in LiteLLM | A recipe and a conformance test for forwarded headers. The reference version is `litellm[proxy]==1.105.0` | [`conformance.py`](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/adopters/integrations/litellm/conformance.py), run against the real proxy |
+| Registration in LiteLLM | A recipe and two conformance tests, one for forwarded headers and one for the signed token. The reference version is `litellm[proxy]==1.105.0`, and the [compatibility matrix](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/adopters/integrations/litellm/COMPATIBILITY.md) lists the releases both were run against | [`conformance.py`](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/adopters/integrations/litellm/conformance.py) and [`signed_conformance.py`](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/adopters/integrations/litellm/signed_conformance.py), run against the real proxy |
 | Caller identity from the agent | A named, authenticated client states which user a call is for (F43) | `IdentityAssertionTest`, `ResponsibleAiIntegrationTest` |
 | One request id | The model gateway's request id is on the audit record and the span (F45), and on the approval records of a request that call opened (F48) | `CorrelationIdTest`, `CorrelationHeaderTest`, `ApprovalRequestIdTest`, `ResponsibleAiIntegrationTest` |
 | Workload profile | Issue triage against the GitHub Issues API, 10 typed tools | `IssueTriageProfileTest` |
@@ -123,8 +123,10 @@ Rules worth knowing:
 
 The recipe, the two configuration files and the conformance test are in
 [`adopters/integrations/litellm`](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/adopters/integrations/litellm/README.md).
-The reference version is `litellm[proxy]==1.105.0`, the version LLMAO pins. The recipe is bound to
-that version. In short:
+The reference version is `litellm[proxy]==1.105.0`, the version LLMAO pins. The same files also
+passed all 21 checks with 1.104.9, 1.109.5 and 1.113.2 on 2026-12-12; the
+[compatibility matrix](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/adopters/integrations/litellm/COMPATIBILITY.md)
+has the results and one command that checks another version. In short:
 
 - LiteLLM registers Aegis as one MCP server over Streamable HTTP with one bearer token.
 - LiteLLM negotiates MCP `2025-11-25` with Aegis and opens a new session for each operation.

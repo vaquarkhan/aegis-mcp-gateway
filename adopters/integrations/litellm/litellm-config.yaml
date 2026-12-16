@@ -13,8 +13,8 @@
 # limitations under the License.
 #
 # LiteLLM proxy side of the registration recipe (README.md in this folder).
-# Run unchanged with litellm[proxy] 1.105.0. The keys below are read by that version; another
-# version may name them differently.
+# Run unchanged with litellm[proxy] 1.104.9, 1.105.0, 1.109.5 and 1.113.2 (COMPATIBILITY.md in this
+# folder). The keys below are read by those versions; another version may name them differently.
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY
 
