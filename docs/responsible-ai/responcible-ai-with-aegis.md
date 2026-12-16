@@ -17,7 +17,8 @@
 
 I am the author of Aegis. Aegis is not an Apache project, and this page is my own work. It is not a position, an endorsement or a policy of the Apache Software Foundation or of any Apache project. I use the names LLMAO, Flink and Kafka because the run used LLMAO's code and a local Apache Flink 1.20.1 MiniCluster.
 
-The story below is the run of 11 December 2026, kept as a dated record of the build I had that day.
+The story below is the run of 11 December 2026, kept as a dated record of the build I had that day. I repeated it on 12 December 2026 on a later build of the gateway, and [RERUN.md](RERUN.md) compares the two runs outcome by outcome.
+
 This page tells one story twice. An agent is asked to stop a Flink job. In Part 1 the tool call goes from the model gateway straight to an MCP server. In Part 2 Aegis sits between the two, and I follow the call from the agent to the people who approve it and back. The agent is the same program in both parts, and it has no code for Aegis. Its system prompt, the same in both parts, tells the model not to repeat a call that was denied or is waiting for an approval. Everything quoted here comes from two runs on 2026-12-11 (UTC), less than a minute apart, and the captured files are in this folder so you can check each claim.
 
 ## The short version

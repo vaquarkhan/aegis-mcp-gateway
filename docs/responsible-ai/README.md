@@ -30,6 +30,7 @@ Start with the story: [Responsible AI with Aegis: one agent, one Flink cluster, 
 |---|---|
 | `images` | The five diagrams of the story, as SVG and PNG |
 | `evidence` | The transcripts of both runs and the Aegis journal |
+| `rerun` | The same files from the repeat of 12 December 2026 on a later build, compared with the first run in [RERUN.md](RERUN.md) |
 | `config` | The Aegis configuration and the lines added to the proxy configuration |
 | `harness` | The scripts that ran the story |
 
