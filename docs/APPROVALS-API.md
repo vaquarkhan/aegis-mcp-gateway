@@ -24,7 +24,7 @@ renders. The step-by-step guide for a portal team is in
 
 | Question | Answer |
 | --- | --- |
-| What is it | JSON routes: list pending requests, list one source's pending requests, read one request, approve or decline one request, and, when grants are enabled, answer a request with a grant, list grants and revoke one |
+| What is it | JSON routes: list pending requests, list one source's pending requests, read one request, approve or decline one request, tell the caller who they are and which sources they approve, and, when grants are enabled, answer a request with a grant, list grants and revoke one |
 | Base path, own host | `host.listen.adminPath`, default `/aegis/v1`, on the MCP listener or on `host.adminListen` when that is set |
 | Base path, Knox | `/gateway/<topology>/aegis-mcp/v1/admin` |
 | Who is the caller | The person, with their own credential. The portal passes that credential through. An identity that a proxy only asserts can read its own requests and can never decide |
@@ -46,7 +46,8 @@ Every pending request the caller may decide, oldest first.
 | 403 | [`Error`](#error) `caller is not in an approver group` | The caller is in no gateway-wide and no source approver group |
 
 A member of only one source's approver group gets that source's requests. A member of a gateway-wide
-approver group gets every source.
+approver group gets every source. The list carries serverTime, the gateway's clock, so a screen
+can count down to each expiresAt when its own clock is wrong.
 
 ### 1.2 `GET /approvals/source/{source}`
 
@@ -68,6 +69,9 @@ One request, in any status, until it expires.
 | 200 | [`ApprovalRequest`](#approvalrequest) with `token` | The caller is the requester and the request is approved |
 | 200 | `ApprovalRequest` without `token` | The caller is the requester and the request is pending or declined, or the caller may decide requests for its source |
 | 404 | `Error` `approval request not found or expired` | Unknown or expired id, a malformed id, or a caller who is neither the requester nor an approver for its source |
+
+The answer carries `serverTime` beside the fields of the request. A pending request read by a
+caller who could decide it also carries `grantable`; see [ApprovalRequest](#approvalrequest).
 
 ### 1.4 `POST /approvals/{id}/approve` and `POST /approvals/{id}/deny`
 
@@ -109,6 +113,9 @@ Answer a request with a time-boxed grant. Needs `approval.grants`. Body:
 | 409 | `Error` `a grant needs a call that names a resource; this one does not` | The call names no typed resource |
 | 409 | `Error` `this request cannot be answered with a grant` | The stored request has a class this gateway cannot read |
 
+A client does not have to try in order to find out. The read routes say whether a pending request
+can be granted and within which limits, in `grantable`. The grant route still checks everything.
+
 ### 1.6 `GET /approvals/grants`, `GET /approvals/grants/source/{source}`, `POST /approvals/grants/{grantId}/revoke`
 
 List the grants in force that the caller may revoke (`{"grants": [...]}`, each with `id`, `tool`,
@@ -116,7 +123,7 @@ List the grants in force that the caller may revoke (`{"grants": [...]}`, each w
 `status: REVOKED`, is journaled as `GRANT_REVOKED` before it takes effect, and answers 404 for a
 grant that is unknown, over, or not the caller's to revoke. The reply of the revoke route is a grant
 object with `revokedBy`, not an `ApprovalRequest`, so `REVOKED` is not a value of
-`ApprovalRequest.status`.
+`ApprovalRequest.status`. The two list answers carry `serverTime` beside `grants`.
 
 | Status | Body | When |
 | --- | --- | --- |
@@ -125,7 +132,26 @@ object with `revokedBy`, not an `ApprovalRequest`, so `REVOKED` is not a value o
 | 403 | `Error` `a grant must be revoked by a non-delegated identity` | The caller acts for someone else |
 | 404 | `Error` `grant not found or no longer in force` | The grant is unknown, over, already revoked, or belongs to a source the caller does not approve |
 
-### 1.7 Answers every route can give
+### 1.7 `GET /whoami`
+
+What the caller's own credential says about the caller. A screen uses it to name the signed-in
+person, to leave out the decision buttons for an identity that can never decide, and to know which
+queues to offer.
+
+| Status | Body | When |
+| --- | --- | --- |
+| 200 | [`WhoAmI`](#whoami) | Any authenticated caller who may reach the admin route |
+
+The answer is about the caller only. It holds no group name, no other identity and no setting of
+the gateway. `approvesSources` names a source only when the caller is in that source's own approver
+group, which the caller can already learn from 1.2. Nothing is journaled.
+
+A caller who approves nothing gets 200 with `approvesAllSources: false` and an empty list. The
+checks of a decision are not run here: separation of duties depends on the request, so compare
+`actor` with the `actor`, `effectiveSubject` and `actorChain` of a request before offering a
+decision, and expect the decision route to have the last word.
+
+### 1.8 Answers every route can give
 
 | Status | Body | When |
 | --- | --- | --- |
@@ -158,6 +184,12 @@ PendingList:
       description: >
         Present and true only when more pending requests exist than were returned. Decide some and
         list again.
+    serverTime:
+      type: string
+      format: date-time
+      description: >
+        The gateway's clock when it answered, written as createdAt and expiresAt are. Count down
+        to expiresAt from this value, not from the clock of the browser.
 ```
 
 Example:
@@ -175,9 +207,11 @@ Example:
       "source": "flink",
       "resources": ["flink:job:4134a1b2", "flink:job-name:orders-enrichment"],
       "createdAt": "2026-12-12T10:00:00Z",
-      "expiresAt": "2026-12-12T10:30:00Z"
+      "expiresAt": "2026-12-12T10:30:00Z",
+      "grantable": {"allowed": false, "reason": "grants are not allowed for DESTRUCTIVE calls"}
     }
-  ]
+  ],
+  "serverTime": "2026-12-12T10:04:10.250Z"
 }
 ```
 
@@ -269,6 +303,34 @@ ApprovalRequest:
       type: string
       description: >
         The single-use approval token. Present only for the requester, only when status is APPROVED.
+    grantable:
+      type: object
+      required: [allowed]
+      description: >
+        Whether this request can be answered with a grant (1.5). Present only on the read routes
+        (1.1, 1.2, 1.3), only while status is PENDING, and only for a caller who could decide the
+        request: an approver for its source who is not a delegated identity and not the requester.
+        Nobody else is told the limits. The grant route still checks everything.
+      properties:
+        allowed:
+          type: boolean
+        reason:
+          type: string
+          description: >
+            Present when allowed is false: the error text the grant route would answer with (grants
+            not enabled, class not allowed, a quorum applies, the call names no resource).
+        maxTtlSeconds:
+          type: integer
+          description: Present when allowed is true. The longest ttlSeconds the grant route accepts.
+        maxUses:
+          type: integer
+          description: Present when allowed is true. The largest maxUses the grant route accepts.
+    serverTime:
+      type: string
+      format: date-time
+      description: >
+        Present on the answer of GET /approvals/{id} only. The gateway's clock when it answered,
+        as in PendingList. The requests inside a list do not repeat it.
     correlationId:
       type: string
       description: >
@@ -293,9 +355,59 @@ Fields that appear only when the call that opened the request carried them:
 | `grant` | The request was answered with a grant; `status` is then `GRANTED` |
 | `receiptOrigin` | `gateway`: the preview in `evidence` was run by the gateway when it held the call |
 | `resolvedResources` | The call's resources include a value a resource lookup read from the backend |
+| `grantable` | A pending request, read by a caller who could decide it |
+
+`grantable` has one of two shapes:
+
+```text
+{"allowed": true, "maxTtlSeconds": 600, "maxUses": 3}
+{"allowed": false, "reason": "a request that needs a quorum cannot be answered with a grant"}
+```
+
+### WhoAmI
+
+```yaml
+WhoAmI:
+  type: object
+  required: [actor, effectiveSubject, delegated, approvesAllSources, approvesSources]
+  properties:
+    actor:
+      type: string
+      description: The authenticated party, as ApprovalRequest.actor names a requester.
+    effectiveSubject:
+      type: string
+      description: The user the caller acts for. Equal to actor unless the identity is delegated.
+    delegated:
+      type: boolean
+      description: >
+        True for a token with an act claim and for an identity asserted by a trusted client. A
+        delegated identity can read what its groups cover and can never approve, decline, grant
+        or revoke.
+    approvesAllSources:
+      type: boolean
+      description: True when the caller is in a gateway-wide approver group (access.approverGroups).
+    approvesSources:
+      type: array
+      items: {type: string}
+      description: >
+        The sources[].id values whose own approver group the caller is in
+        (access.approverGroupsBySource), in name order. With approvesAllSources true the caller
+        approves every source, listed here or not.
+```
+
+Example, for a member of one project's committee:
+
+```json
+{
+  "actor": "fiona",
+  "effectiveSubject": "fiona",
+  "delegated": false,
+  "approvesAllSources": false,
+  "approvesSources": ["flink"]
+}
+```
 
 ### Error
-
 ```yaml
 Error:
   type: object
@@ -338,6 +450,9 @@ Messages a portal can show. The `error` text is stable; match on status and text
 | 500 | `admin operation failed (...)` | Something went wrong on the gateway. | Yes, once |
 | 500 | `internal error` | Something went wrong on the gateway. | Yes, once |
 
+The 409 grant rows can be shown before the approver tries: `grantable.reason` on a request holds
+the same text (see [ApprovalRequest](#approvalrequest)).
+
 ## 4. Rules a client can rely on
 
 - **A decision is final.** A request is decided once. There is no undo route; a declined request
@@ -352,8 +467,8 @@ Messages a portal can show. The `error` text is stable; match on status and text
 - **A requester may not need the token.** When the gateway sets `approval.promoteOnRetry: true`,
   the requester repeats the same call after the approval and the gateway applies the stored token
   itself. The token keeps the properties above. A portal's part is the same either way.
-- **Listing does not change state.** The list routes for requests and for grants and the read route
-  are safe to poll.
+- **Listing does not change state.** The list routes for requests and for grants, the read route
+  and `GET /whoami` are safe to poll.
 - **New fields may appear.** Additions to an answer are new fields; an existing field keeps its
   meaning. A client should ignore a field it does not know.
 - **Requests are deduplicated.** Repeating the same call while its request is pending or approved

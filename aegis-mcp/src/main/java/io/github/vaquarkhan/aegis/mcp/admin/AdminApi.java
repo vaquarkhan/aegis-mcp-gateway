@@ -49,6 +49,7 @@ import java.util.concurrent.Callable;
  * approver group and are refused for the requester (separation of duties).
  *
  * <pre>
+ *   GET  /whoami                         the caller's own identity and the sources it approves (any caller)
  *   GET  /approvals                      pending requests (approvers)
  *   GET  /approvals/source/{source}      pending requests for one source (its approvers)
  *   GET  /approvals/{id}                 one request (requester sees the token once approved)
@@ -209,6 +210,9 @@ public final class AdminApi {
     String[] parts = pathSegments(req.path());
     ApprovalService approvals = engine.approvals();
     try {
+      if (parts.length == 1 && "whoami".equals(parts[0]) && "GET".equals(req.method())) {
+        return whoAmI(caller, approvals);
+      }
       if (parts.length >= 1 && "approvals".equals(parts[0])) {
         if (parts.length == 1 && "GET".equals(req.method())) {
           return pendingResponse(approvals.pending(caller, null));
@@ -231,7 +235,9 @@ public final class AdminApi {
           return McpHttpResponse.json(404, Map.of("error", "not found"));
         }
         if (parts.length == 2 && "GET".equals(req.method())) {
-          return McpHttpResponse.json(200, approvals.get(parts[1], caller));
+          Map<String, Object> request = new LinkedHashMap<>(approvals.get(parts[1], caller));
+          request.put("serverTime", serverTime());
+          return McpHttpResponse.json(200, request);
         }
         if (parts.length == 3 && "POST".equals(req.method()) && "grant".equals(parts[2])) {
           // Answer the request with a time-boxed grant: {"ttlSeconds": 600, "maxUses": 3}.
@@ -409,12 +415,44 @@ public final class AdminApi {
     if (page.truncated()) {
       body.put("truncated", true);
     }
+    body.put("serverTime", serverTime());
     return McpHttpResponse.json(200, body);
   }
 
   private McpHttpResponse grantsResponse(List<Map<String, Object>> grants) {
     Map<String, Object> body = new LinkedHashMap<>();
     body.put("grants", grants);
+    body.put("serverTime", serverTime());
+    return McpHttpResponse.json(200, body);
+  }
+
+  /**
+   * The gateway's time, written as {@code createdAt} and {@code expiresAt} are, so a client can
+   * count down to an expiry without trusting its own clock.
+   */
+  private String serverTime() {
+    return clock.instant().toString();
+  }
+
+  /**
+   * What the caller's own credential says about the caller, and what it lets the caller approve.
+   * Open to every authenticated caller who reaches the admin route, because it tells a caller
+   * nothing about anyone else: no group names, no other identity and no configuration beyond the
+   * ids of the sources whose approver group the caller is in. Those ids the caller can already
+   * learn from {@code GET /approvals/source/{source}}.
+   */
+  private static McpHttpResponse whoAmI(CallerIdentity caller, ApprovalService approvals) {
+    Map<String, Object> body = new LinkedHashMap<>();
+    body.put("actor", caller.actor());
+    body.put("effectiveSubject", caller.effectiveSubject());
+    // A delegated identity can read what its groups cover and can never decide.
+    body.put(
+        "delegated",
+        !caller.actorChain().isEmpty()
+            || !ApprovalService.identityKey(caller.actor())
+                .equals(ApprovalService.identityKey(caller.effectiveSubject())));
+    body.put("approvesAllSources", approvals.approvesEverySource(caller));
+    body.put("approvesSources", approvals.sourcesApprovedBy(caller));
     return McpHttpResponse.json(200, body);
   }
 

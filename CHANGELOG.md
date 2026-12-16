@@ -17,6 +17,11 @@
 
 ## 2.0.0 (unreleased)
 
+- Approvals API additions for an approver's screen, all additive. `GET /whoami` answers the
+  caller's own name, whether the identity is delegated, and the sources it approves. A pending
+  request read by a caller who could decide it carries `grantable`: the limits a grant may have, or
+  the reason the grant route would refuse. The list answers and the read of one request carry
+  `serverTime`. An existing field keeps its meaning. See `docs/APPROVALS-API.md`.
 - `claimGroups[].mapFile` (#149) reads the map from a claim value to a group from a JSON file at
   startup, validated like an inline `map`. A missing file, a file that is not a JSON object, an empty
   one or a bad entry stops startup with the entry named, and so does `map` together with `mapFile`

@@ -980,6 +980,26 @@ Each entry has five parts:
 
 F48 to F55 were run end to end with a stock client in [responsible-ai/responcible-ai-with-aegis.md](responsible-ai/responcible-ai-with-aegis.md).
 
+## F56. What an approver's screen needs from the approvals API
+
+- **Issue:** a screen built on the approvals API had to guess. It could not name the signed-in
+  person or tell an approver from a caller who can never decide, it offered the grant form blind
+  and read the limits out of a 400, and its countdown trusted the clock of the browser.
+- **Solution:** three additions, and no change to an existing field. `GET /whoami` answers the
+  caller's own `actor`, `effectiveSubject`, `delegated`, `approvesAllSources` and
+  `approvesSources`. A pending request read by a caller who could decide it carries `grantable`:
+  `allowed` with `maxTtlSeconds` and `maxUses`, or `allowed: false` with the `reason` the grant
+  route would give. The list answers and the answer of `GET /approvals/{id}` carry `serverTime`.
+- **Design:** `AdminApi` (`whoAmI`, `serverTime`, `pendingResponse`, `grantsResponse`),
+  `ApprovalService.approvesEverySource/sourcesApprovedBy`, `ApprovalService.view` with the reader
+  (`couldDecide`, `grantable`, `grantRefusal`). The grant route and the view take their refusal
+  texts from the same constants. The contract is in [APPROVALS-API.md](APPROVALS-API.md).
+- **Tests:** `ApprovalRequestViewTest`, `ConsoleSupportApiTest`.
+- **Limit:** `whoami` reports group membership and delegation only; separation of duties depends
+  on the request and is checked by the decision routes. `grantable` describes the request when it
+  was read, and the grant route decides. Nobody but a caller who could decide the request is told
+  the grant limits. `serverTime` is not on the answers of the decision routes.
+
 ## Deviations from 0.1 conventions (for maintainer review)
 
 1. **AGENTS.md rule:** every MUTATE and DESTRUCTIVE tool must list `approvalToken` in `required[]`.

@@ -127,7 +127,8 @@ public final class ApprovalService {
   /** Most uses one grant may allow, whatever the configuration says. */
   public static final int MAX_GRANT_USES = 100;
 
-  // Why a request cannot be answered with a grant. The grant route refuses with these texts.
+  // Why a request cannot be answered with a grant. The grant route refuses with these texts and
+  // the request view reports the same ones, so a client reads one wording in both places.
   private static final String GRANTS_OFF = "approval grants are not enabled on this gateway";
   private static final String NOT_GRANTABLE = "this request cannot be answered with a grant";
   private static final String GRANT_WITH_QUORUM =
@@ -1007,7 +1008,28 @@ public final class ApprovalService {
     if (!requester && !mayDecide(viewer, sourceOf(r))) {
       throw new ApprovalException(404, "approval request not found or expired");
     }
-    return view(r, requester);
+    return view(r, requester, viewer);
+  }
+
+  /** True when the caller is in a gateway-wide approver group, and so approves for every source. */
+  public boolean approvesEverySource(CallerIdentity caller) {
+    return caller.inAnyGroup(approverGroups);
+  }
+
+  /**
+   * The ids of the sources that name an approver group of their own which the caller is in, in name
+   * order. A caller for whom {@link #approvesEverySource} is true may decide for every source,
+   * listed here or not. Group membership only, as {@link #mayDecide}.
+   */
+  public List<String> sourcesApprovedBy(CallerIdentity caller) {
+    List<String> sources = new ArrayList<>();
+    for (Map.Entry<String, Set<String>> e : approverGroupsBySource.entrySet()) {
+      if (caller.inAnyGroup(e.getValue())) {
+        sources.add(e.getKey());
+      }
+    }
+    sources.sort(Comparator.naturalOrder());
+    return sources;
   }
 
   /** Every pending request the caller's groups allow them to decide. */
@@ -1057,7 +1079,7 @@ public final class ApprovalService {
         continue;
       }
       if (mayDecide(approver, source)) {
-        matched.add(view(r, false));
+        matched.add(view(r, false, approver));
       }
     }
     // Oldest first, so the request that has waited longest is at the top of a queue. The id breaks
@@ -1162,6 +1184,7 @@ public final class ApprovalService {
     return v;
   }
 
+  /** The public view, with the approvals so far when the request needs more than one. */
   private Map<String, Object> view(Map<String, Object> r, boolean includeToken) {
     Map<String, Object> v = publicView(r, includeToken);
     int needed = approvalsNeeded(r);
@@ -1172,6 +1195,88 @@ public final class ApprovalService {
       }
     }
     return v;
+  }
+
+  /**
+   * The view for someone reading a request. A reader who could decide the request also learns
+   * whether it can be answered with a grant and within which limits ({@code grantable}); nobody
+   * else is told, because the grant route gives the limits to nobody else.
+   */
+  private Map<String, Object> view(Map<String, Object> r, boolean includeToken, CallerIdentity by) {
+    Map<String, Object> v = view(r, includeToken);
+    if (Status.PENDING.name().equals(r.get("status")) && couldDecide(r, by)) {
+      v.put("grantable", grantable(r));
+    }
+    return v;
+  }
+
+  /**
+   * True when {@code reader} would pass the checks {@link #authorised} makes on the approver: an
+   * approver for the request's source, not a delegated identity and not a party to the request.
+   * Nothing is journaled and nothing is thrown; this decides what a read shows, never what a
+   * decision may do.
+   */
+  private boolean couldDecide(Map<String, Object> r, CallerIdentity reader) {
+    if (reader == null || !configured() || !mayDecide(reader, sourceOf(r))) {
+      return false;
+    }
+    if (!reader.actorChain().isEmpty()
+        || !identityKey(reader.actor()).equals(identityKey(reader.effectiveSubject()))) {
+      return false;
+    }
+    Set<String> requesterIds =
+        identityKeys(
+            String.valueOf(r.get("actor")),
+            String.valueOf(r.get("effectiveSubject")),
+            r.get("actorChain") instanceof List<?> chain ? chain : List.of());
+    return Collections.disjoint(requesterIds, identityKeys(reader))
+        && !reader.principalKey().equals(r.get("caller"));
+  }
+
+  /**
+   * Whether a pending request can be answered with a grant: {@code allowed}, then either the limits
+   * an approver may choose within or the reason the grant route would refuse with. The checks and
+   * their order are those of {@link #grant}, which keeps enforcing them.
+   */
+  private Map<String, Object> grantable(Map<String, Object> r) {
+    Map<String, Object> out = new LinkedHashMap<>();
+    GrantSettings settings = grants;
+    if (settings == null) {
+      out.put("allowed", false);
+      out.put("reason", GRANTS_OFF);
+      return out;
+    }
+    String refusal = grantRefusal(r, settings);
+    out.put("allowed", refusal == null);
+    if (refusal != null) {
+      out.put("reason", refusal);
+      return out;
+    }
+    out.put("maxTtlSeconds", settings.maxTtl().toSeconds());
+    out.put("maxUses", (long) settings.maxUses());
+    return out;
+  }
+
+  /** The reason {@link #grant} would refuse this request with, or null when it would not. */
+  private String grantRefusal(Map<String, Object> r, GrantSettings settings) {
+    ToolClass cls;
+    try {
+      cls = ToolClass.valueOf(String.valueOf(r.get("toolClass")));
+    } catch (IllegalArgumentException e) {
+      return NOT_GRANTABLE;
+    }
+    if (!settings.classes().contains(cls)) {
+      return grantClassRefused(cls);
+    }
+    if (approvalsNeeded(r) > 1) {
+      return GRANT_WITH_QUORUM;
+    }
+    if (!(r.get("grantScope") instanceof String)
+        || !(r.get("resources") instanceof List<?> resources)
+        || resources.isEmpty()) {
+      return GRANT_WITHOUT_RESOURCE;
+    }
+    return null;
   }
 
   /**

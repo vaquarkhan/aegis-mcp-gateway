@@ -180,6 +180,7 @@
       <div class="table-wrap"><table class="ref-table">
         <thead><tr><th>Route</th><th>Who</th><th>Behaviour</th></tr></thead>
         <tbody>
+          <tr><td>GET /whoami</td><td>any authenticated caller</td><td>The caller's own <code>actor</code> and <code>effectiveSubject</code>, whether the identity is <code>delegated</code>, and what it approves: <code>approvesAllSources</code> and <code>approvesSources</code>. No group name, no other identity; nothing is journaled.</td></tr>
           <tr><td>GET /approvals</td><td>approver groups</td><td>List pending requests.</td></tr>
           <tr><td>GET /approvals/source/{source}</td><td>approver groups, or that source's groups in <code>access.approverGroupsBySource</code></td><td>The pending requests of one source, oldest first: one project's queue.</td></tr>
           <tr><td>GET /approvals/{id}</td><td>requester or approver groups</td><td>Inspect one request. Only the requester receives its single-use token.</td></tr>
