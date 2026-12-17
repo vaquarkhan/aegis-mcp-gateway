@@ -16,6 +16,9 @@
 # Changelog
 
 ## 2.0.0 (unreleased)
+- **Audit journal group commit (#175):** with `audit.fsync` on, concurrent appends share one
+  `force` for records that join the gather window; each caller still returns only after its own
+  record is durable (S7). See F59.
 - **Pinned HTTP connection reuse (#174):** optional `egress.reuseConnections` (default off). When
   enabled, `PinnedHttp` may keep-alive reuse a socket only for the exact address the egress pin
   approved on that call; every call still resolves and classifies DNS answers, so a rebinding

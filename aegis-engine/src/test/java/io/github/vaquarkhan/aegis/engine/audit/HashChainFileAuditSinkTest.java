@@ -28,6 +28,13 @@ import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -150,5 +157,86 @@ class HashChainFileAuditSinkTest {
       assertTrue(report.ok(), report.error());
       assertEquals(1, report.records());
     }
+  }
+
+  /**
+   * Issue #175 / S7: a failure between the write and fsync means append throws, so the engine never
+   * executes. The chain must not advance the committed prefix past an undurable record.
+   */
+  @Test
+  void aCrashBetweenAppendAndFsyncDoesNotReturnAndLeavesTheChainUnadvanced() throws Exception {
+    Path f = dir.resolve("audit.jsonl");
+    try (HashChainFileAuditSink s = new HashChainFileAuditSink(f, true)) {
+      s.append(Map.of("event", "ALLOW_INTENT", "tool", "warm"));
+      String head = s.head();
+      int forces = s.forceCount();
+      s.forceHook(
+          () -> {
+            throw new IOException("simulated crash before fsync");
+          });
+      IOException denied =
+          assertThrows(
+              IOException.class, () -> s.append(Map.of("event", "ALLOW_INTENT", "tool", "held")));
+      assertTrue(denied.getMessage().contains("simulated crash") || denied.getCause() != null);
+      assertEquals(head, s.head(), "failed fsync must not publish a new chain head to callers");
+      assertEquals(forces, s.forceCount(), "force must not count as successful");
+      // Live verify still sees only the warm record: committedBytes did not advance.
+      AuditChainVerifier.Report live = s.verify();
+      assertTrue(live.ok(), live.error());
+      assertEquals(1, live.records());
+      s.forceHook(null);
+      // A later append can recover: retry force and continue the chain.
+      s.append(Map.of("event", "ALLOW_INTENT", "tool", "retry"));
+      assertEquals(2, s.verify().records());
+    }
+    AuditChainVerifier.Report r = AuditChainVerifier.verify(f);
+    assertTrue(r.ok(), r.error());
+  }
+
+  /**
+   * Issue #175: concurrent appends with fsync share forces. Eight writers must not pay eight
+   * fsyncs; the chain still verifies.
+   */
+  @Test
+  void concurrentAppendsShareOneFsyncGroupAndTheChainStillVerifies() throws Exception {
+    Path f = dir.resolve("audit.jsonl");
+    int writers = 8;
+    try (HashChainFileAuditSink s = new HashChainFileAuditSink(f, true)) {
+      CyclicBarrier ready = new CyclicBarrier(writers);
+      CountDownLatch done = new CountDownLatch(writers);
+      AtomicInteger failures = new AtomicInteger();
+      ExecutorService pool = Executors.newFixedThreadPool(writers);
+      List<Future<?>> futures = new ArrayList<>();
+      for (int i = 0; i < writers; i++) {
+        int n = i;
+        futures.add(
+            pool.submit(
+                () -> {
+                  try {
+                    ready.await(5, TimeUnit.SECONDS);
+                    s.append(Map.of("event", "ALLOW_INTENT", "n", (long) n));
+                  } catch (Exception e) {
+                    failures.incrementAndGet();
+                  } finally {
+                    done.countDown();
+                  }
+                }));
+      }
+      assertTrue(done.await(30, TimeUnit.SECONDS));
+      pool.shutdown();
+      assertEquals(0, failures.get());
+      for (Future<?> fut : futures) {
+        fut.get(1, TimeUnit.SECONDS);
+      }
+      assertTrue(
+          s.forceCount() < writers,
+          "group commit should coalesce forces; got " + s.forceCount() + " for " + writers);
+      assertTrue(s.forceCount() >= 1);
+      assertTrue(s.verify().ok());
+      assertEquals(writers, s.verify().records());
+    }
+    AuditChainVerifier.Report r = AuditChainVerifier.verify(f);
+    assertTrue(r.ok(), r.error());
+    assertEquals(writers, r.records());
   }
 }
