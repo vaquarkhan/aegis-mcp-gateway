@@ -47,7 +47,9 @@ adopters/
 page that calls the Approvals API from the approver's browser with the approver's own token.
 
 [`integrations/litellm/README.md`](integrations/litellm/README.md) is the recipe for registering Aegis
-in LiteLLM proxy. The wider path (identity, request id, approvals in a portal) is in
+in LiteLLM proxy. For the verified (signed JWT) path, use
+[`integrations/litellm/signed-quickstart/`](integrations/litellm/signed-quickstart/README.md). The
+wider path (identity, request id, approvals in a portal) is in
 [`docs/RESPONSIBLE-AI-INTEGRATION.md`](../docs/RESPONSIBLE-AI-INTEGRATION.md).
 
 The first adopter artifact is the project governance profile:

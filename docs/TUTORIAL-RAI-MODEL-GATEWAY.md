@@ -1300,7 +1300,10 @@ network paths.
 tokens from a real identity provider (`host.identity.type: jwt` with `issuer`, `audience` and
 `jwksUri`). For calls through the proxy, use the signed token path: LiteLLM's `mcp_jwt_signer`
 guardrail signs a short token for each MCP request, and Aegis verifies it and maps the team to a
-project group. Then nobody is believed on the strength of a header. The steps are in
+project group. Then nobody is believed on the strength of a header. A one-command local bring-up of
+that path is in
+[`adopters/integrations/litellm/signed-quickstart`](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/adopters/integrations/litellm/signed-quickstart/README.md).
+The steps are in
 [Responsible AI integration, section 4](RESPONSIBLE-AI-INTEGRATION.md#4-caller-identity-from-the-agent).
 The LiteLLM keys are project keys from the proxy's database, not LiteLLM's admin key (`master_key`).
 
@@ -1340,6 +1343,8 @@ decides the action.
 
 Where to go next:
 
+- The signed-identity quickstart (verified JWT path, one command):
+  [`adopters/integrations/litellm/signed-quickstart`](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/adopters/integrations/litellm/signed-quickstart/README.md)
 - The registration recipe and its known gaps:
   [`adopters/integrations/litellm`](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/adopters/integrations/litellm/README.md)
 - The files of this tutorial:

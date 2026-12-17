@@ -16,6 +16,10 @@
 # Changelog
 
 ## 2.0.0 (unreleased)
+- **Signed-identity quickstart (#182):** `adopters/integrations/litellm/signed-quickstart/` ships
+  ready Aegis and LiteLLM configs plus `quickstart.py up` so the JWT/JWKS claim-to-group path comes
+  up locally in one command. The model gateway tutorial and Responsible AI integration guide point
+  to it.
 - **Approve or decline from chat and mail (#181):** optional `approval.notify.consoleUrl` puts
   `openUrl` / `approveUrl` / `declineUrl` on notification events so a mail or chat bridge can open
   the reference console on that request. Links carry only the request id (and an intent hint); never

@@ -43,6 +43,7 @@ Aegis is registered as a server here. It does not list, discover or register oth
 | [`compat_matrix.py`](compat_matrix.py) | Runs `conformance.py`, and with `--mode both` also `signed_conformance.py`, against a list of LiteLLM versions, each in its own environment, and writes the results as JSON and as tables |
 | [`COMPATIBILITY.md`](COMPATIBILITY.md) | The versions that were run, what the recipe depends on, and what Aegis needs from any proxy in front of it |
 | [`team_map.py`](team_map.py) | For the signed path: builds the map from LiteLLM team id to project group |
+| [`signed-quickstart/`](signed-quickstart/) | One-command local bring-up of the signed path (configs + `quickstart.py up`) |
 
 ## The registration
 
@@ -204,6 +205,10 @@ What it checks, through LiteLLM's own MCP endpoint:
 LiteLLM can sign a token for each MCP request (its `mcp_jwt_signer` guardrail). Aegis then verifies
 who the call is for and nobody has to be believed. It was run with database-backed keys: the token
 is built from the key's user and team.
+
+To bring that path up locally and leave it running, use the
+[`signed-quickstart/`](signed-quickstart/) folder (`quickstart.py up`). The conformance script below
+proves the mechanism and then tears the stack down.
 
 ```yaml
 # LiteLLM
