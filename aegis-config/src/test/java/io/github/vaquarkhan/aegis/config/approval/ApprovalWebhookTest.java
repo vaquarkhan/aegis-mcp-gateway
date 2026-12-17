@@ -32,6 +32,10 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
@@ -156,5 +160,59 @@ class ApprovalWebhookTest {
                 HTTP,
                 null,
                 Clock.systemUTC()));
+  }
+
+  @Test
+  void aSlowReceiverDoesNotBlockALaterEvent() throws Exception {
+    CountDownLatch firstEntered = new CountDownLatch(1);
+    CountDownLatch releaseFirst = new CountDownLatch(1);
+    AtomicInteger completed = new AtomicInteger();
+    HttpServer receiver = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+    // The JDK server is single-threaded unless an executor is set; without one the second
+    // delivery could not run while the first handler was held.
+    ExecutorService receiverPool = Executors.newCachedThreadPool();
+    receiver.setExecutor(receiverPool);
+    receiver.createContext(
+        "/hook",
+        ex -> {
+          try {
+            String body = new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            if (body.contains("apr_slow")) {
+              firstEntered.countDown();
+              if (!releaseFirst.await(20, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("slow receiver was not released");
+              }
+            }
+            completed.incrementAndGet();
+            ex.sendResponseHeaders(204, -1);
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            ex.sendResponseHeaders(500, -1);
+          } finally {
+            ex.close();
+          }
+        });
+    receiver.start();
+    List<String> outcomes = Collections.synchronizedList(new ArrayList<>());
+    URI url = URI.create("http://127.0.0.1:" + receiver.getAddress().getPort() + "/hook");
+    try (ApprovalWebhook webhook =
+        new ApprovalWebhook(
+            url, KEY, Duration.ofSeconds(5), HTTP, outcomes::add, Clock.systemUTC())) {
+      webhook.notify(Map.of("event", "APPROVAL_REQUESTED", "approvalRequestId", "apr_slow"));
+      assertTrue(firstEntered.await(5, TimeUnit.SECONDS), "slow delivery should have started");
+      webhook.notify(Map.of("event", "APPROVAL_REQUESTED", "approvalRequestId", "apr_fast"));
+      await(outcomes, 1);
+      assertEquals(List.of("sent"), outcomes);
+      assertEquals(
+          1, completed.get(), "the later event finished while the slow delivery was still held");
+      releaseFirst.countDown();
+      await(outcomes, 2);
+      assertEquals(List.of("sent", "sent"), outcomes);
+      assertEquals(2, completed.get());
+    } finally {
+      releaseFirst.countDown();
+      receiver.stop(0);
+      receiverPool.shutdownNow();
+    }
   }
 }

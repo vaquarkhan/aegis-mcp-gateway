@@ -30,6 +30,7 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
@@ -38,10 +39,11 @@ import javax.crypto.spec.SecretKeySpec;
  * {@code approval.notify}: posts a small signed JSON event to one HTTPS endpoint when an approval
  * request opens and when it is decided.
  *
- * <p>Delivery is best effort and off the request path. An event is queued and sent by one
- * background thread, tried twice, and then given up. A full queue drops the event. None of this can
- * change the outcome of a tool call or of a decision; the result is only counted ({@code sent},
- * {@code failed}, {@code dropped}) and logged.
+ * <p>Delivery is best effort and off the request path. An event is queued and sent by a small
+ * bounded worker pool, tried twice, and then given up. A slow receiver does not block later events
+ * while a worker is free. A full queue drops the event. None of this can change the outcome of a
+ * tool call or of a decision; the result is only counted ({@code sent}, {@code failed}, {@code
+ * dropped}) and logged.
  *
  * <p>The receiver checks {@code X-Aegis-Signature: sha256=<hex>}, an HMAC-SHA256 with the shared
  * key over {@code <X-Aegis-Timestamp>.<body>}, and refuses a timestamp that is too old. The event
@@ -57,6 +59,9 @@ public final class ApprovalWebhook implements ApprovalNotifier, AutoCloseable {
 
   /** Events waiting to be sent; one more is dropped. */
   static final int MAX_QUEUE = 256;
+
+  /** Concurrent deliveries so one slow receiver does not hold every later event. */
+  static final int WORKERS = 4;
 
   private static final int MAX_RESPONSE_BYTES = 4096;
   private static final System.Logger LOG = System.getLogger(ApprovalWebhook.class.getName());
@@ -93,20 +98,21 @@ public final class ApprovalWebhook implements ApprovalNotifier, AutoCloseable {
     this.http = http;
     this.outcomes = outcomes == null ? r -> {} : outcomes;
     this.clock = clock;
+    AtomicInteger next = new AtomicInteger();
     this.worker =
         new ThreadPoolExecutor(
-            1,
-            1,
+            WORKERS,
+            WORKERS,
             30L,
             TimeUnit.SECONDS,
             new ArrayBlockingQueue<>(MAX_QUEUE),
             r -> {
-              Thread t = new Thread(r, "aegis-approval-notify");
+              Thread t = new Thread(r, "aegis-approval-notify-" + next.incrementAndGet());
               t.setDaemon(true);
               return t;
             },
             new ThreadPoolExecutor.AbortPolicy());
-    // No thread exists until the first event, and an idle one ends by itself.
+    // No thread exists until the first event, and idle ones end by themselves.
     this.worker.allowCoreThreadTimeOut(true);
   }
 

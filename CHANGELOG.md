@@ -16,6 +16,9 @@
 # Changelog
 
 ## 2.0.0 (unreleased)
+- **Approval notification worker pool (#178):** `approval.notify` delivers events on a small
+  bounded background pool instead of a single thread, so a slow receiver does not delay later
+  events. Still best effort, two attempts, one endpoint. See F49.
 - **Full approval queue is `RATE_LIMITED` (#176):** when a caller has already opened 100 new
   approval requests in an hour, the tool call is denied with `RATE_LIMITED` (step 6), not
   `APPROVAL_REQUIRED`, so clients can back off without parsing the reason. See F60 and

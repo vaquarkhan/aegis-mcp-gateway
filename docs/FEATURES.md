@@ -848,15 +848,15 @@ Each entry has five parts:
   Delivery is off the request path, tried twice and then given up, so a broken receiver never
   changes a call or a decision. The destination passes the egress rules at startup. Results are
   counted in `aegis_approval_notifications_total`.
-- **Design:** `spi.ApprovalNotifier`, `ApprovalService.notifier`, `config.approval.ApprovalWebhook`,
-  `DecisionMetrics.approvalNotification`. Reference receiver:
+- **Design:** `spi.ApprovalNotifier`, `ApprovalService.notifier`, `config.approval.ApprovalWebhook`
+  (bounded worker pool), `DecisionMetrics.approvalNotification`. Reference receiver:
   `adopters/hooks/approval_notify_receiver.py`.
-- **Tests:** `ApprovalWebhookTest`, `ApprovalNotifyTest` (events and their content),
-  `ApprovalNotifyConfigTest` (signature, startup validation, a down receiver),
-  `test_approval_notify_receiver.py`.
+- **Tests:** `ApprovalWebhookTest` (including a slow receiver that does not block a later event),
+  `ApprovalNotifyTest` (events and their content), `ApprovalNotifyConfigTest` (signature, startup
+  validation, a down receiver), `test_approval_notify_receiver.py`.
 - **Limit:** best effort: an event can be lost, and the queue stays the source of truth. One
-  endpoint, one sending thread. Nothing can be decided from a notification. A receiver has to
-  refuse a `deliveryId` it has seen; the reference receiver does.
+  endpoint, a small bounded sending pool. Nothing can be decided from a notification. A receiver
+  has to refuse a `deliveryId` it has seen; the reference receiver does.
 
 ## F50. Preview on hold
 
