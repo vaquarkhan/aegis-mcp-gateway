@@ -128,14 +128,17 @@ Each entry has five parts:
   Kafka Admin source reports each bootstrap server as `tcp://host:port` and the Spark Connect source
   its server. Those hosts join the allow list like an HTTP `baseUrl`, and every call checks them and
   every DNS answer for them before the client is used.
-- **Design:** `engine.control.EgressGuard`, `ValueWalker`, `ToolSource.configuredEndpoints`.
+- **Design:** `engine.control.EgressGuard`, `ValueWalker`, `ToolSource.configuredEndpoints`,
+  gateway-built HTTP via `PinnedHttp` (connects only to the addresses that pin approved).
 - **Tests:** `ControlsTest.wildcardHostDoesNotAllowPrivateAnswersAndEveryAnswerIsChecked`,
   `...operatorCidrCanAllowAPrivateBackendExplicitly`,
   `GovernanceEngineTest.nestedUrlArgumentToPrivateAddressIsDenied`, `ExampleConfigsTest.flink`
   (cloud-metadata URL), `ExistingMcpServerProxyTest.oversizedDownstreamResponseIsBoundedAndRedirectsAreNotFollowed`,
-  `KafkaAdminEgressTest` (a broker name resolving outside `allowCidrs` is `EGRESS_DENIED` before the
-  Admin client is used), `ExampleConfigsTest.kafkaConnectAndAdminClient` (a real broker reached through the check).
-- **Limit:** A DNS rebinding window remains between the check and the connection (documented in VALIDATION.md).
+  `PinnedHttpTest` (connect-time rebinding refused), `KafkaAdminEgressTest` (a broker name resolving
+  outside `allowCidrs` is `EGRESS_DENIED` before the Admin client is used),
+  `ExampleConfigsTest.kafkaConnectAndAdminClient` (a real broker reached through the check).
+- **Limit:** Plugin clients that open their own sockets (Kafka listeners after bootstrap, JDBC,
+  ZooKeeper) are outside `PinnedHttp`. Optional keep-alive reuse is F58 (`egress.reuseConnections`).
 
 ## F10. Rate limits and budget, atomic
 
@@ -1020,6 +1023,25 @@ F48 to F55 were run end to end with a stock client in [responsible-ai/responcibl
   handler therefore still accepts that origin, without any CORS header from the gateway. One list
   of origins serves all listed routes; there is no list per route. See
   [CONFIGURATION.md](CONFIGURATION.md#cross-origin-access-for-the-admin-api-only).
+
+## F58. Reuse backend connections where the egress model allows it
+
+- **Issue:** every pinned HTTP exchange used `Connection: close`, so each call paid a fresh TCP
+  (and TLS) handshake. Over the network that cost dominates the loopback action-path budget. A
+  naive pool would skip the per-call DNS check that S8 relies on.
+- **Solution:** `egress.reuseConnections` (default `false`). When true, `PinnedHttp` may keep-alive
+  reuse a socket only for the exact `InetAddress` that `EgressGuard.pin` approved on that call.
+  Every call still pins again. A rebinding answer that fails the egress check never borrows a
+  pooled socket. Reuse is off when `egress.proxy` is set.
+- **Design:** `PinnedHttp` idle pool keyed by `(https, host, port, address)`,
+  `EgressBinding.bind(..., reuseConnections)`, `BuildContext.outbound` reads the flag on each send,
+  `GatewayFactory` egress section.
+- **Tests:** `PinnedHttpTest.reuseSharesOneConnectionAcrossTwoCallsOnTheSamePinnedAddress` (one TCP
+  accept and one `connectCount` for two calls; two pins),
+  `PinnedHttpTest.reuseStillRefusesARebindingAnswerBetweenCalls`.
+- **Limit:** HTTP/1.1 only; no HTTP/2. Proxy tunnels are not pooled. Idle sockets expire after 30
+  seconds and at most four idle sockets are kept per key. S8's meaning is unchanged: every DNS
+  answer on every call is still classified.
 
 ## Deviations from 0.1 conventions (for maintainer review)
 

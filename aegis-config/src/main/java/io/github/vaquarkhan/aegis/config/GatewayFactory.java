@@ -540,11 +540,13 @@ public final class GatewayFactory {
       }
       egressProxy = new PinnedHttp.Proxy(proxyHost, (int) proxyPort, credential);
     }
+    // Off unless set: keep-alive reuse only for the exact address pin approved on that call (S8).
+    boolean reuseConnections = egress.bool("reuseConnections", false);
     EgressGuard egressGuard =
         new EgressGuard(allowHosts, egress.strings("allowCidrs"), schemes, ctx.resolver());
     // Every gateway-built outbound transport (MCP and HTTP sources, token exchange, providers that
     // use BuildContext.outbound) pins its connection to the answers this guard checked.
-    ctx.egressBinding().bind(egressGuard, egressProxy);
+    ctx.egressBinding().bind(egressGuard, egressProxy, reuseConnections);
     // approval.notify: where approvers are told about requests. Checked like every other
     // destination, so an endpoint the egress rules do not allow stops startup.
     URI notifyUrl = null;
@@ -635,7 +637,7 @@ public final class GatewayFactory {
               opaTimeout,
               opa.bool("includeArguments", false),
               h,
-              new PinnedHttp(egressGuard::pin, opaTimeout, null, egressProxy)));
+              new PinnedHttp(egressGuard::pin, opaTimeout, null, egressProxy, reuseConnections)));
     }
     if (pdps.isEmpty()) {
       throw new ConfigException(
@@ -778,7 +780,7 @@ public final class GatewayFactory {
         ConfigNode hs = h.child("settings");
         hook =
             REMOTE_HOOK.equals(type)
-                ? remoteHook(ctx, hs, egressGuard, egressProxy)
+                ? remoteHook(ctx, hs, egressGuard, egressProxy, reuseConnections)
                 : sqlReadOnlyHook(hs);
       } else {
         GovernanceHookFactory f =
@@ -1038,7 +1040,8 @@ public final class GatewayFactory {
       int otlpQueue = (int) otlp.integer("maxQueue", 2048);
       int otlpBatch = (int) otlp.integer("batchSize", 128);
       long otlpFlush = otlp.integer("flushMs", 2000);
-      PinnedHttp otlpTransport = new PinnedHttp(egressGuard::pin, otlpTimeout, null, egressProxy);
+      PinnedHttp otlpTransport =
+          new PinnedHttp(egressGuard::pin, otlpTimeout, null, egressProxy, reuseConnections);
       tracerFactory =
           () ->
               new OtlpSpanExporter(
@@ -1228,7 +1231,7 @@ public final class GatewayFactory {
               notifyUrl,
               notifyKey,
               notifyTimeout,
-              new PinnedHttp(egressGuard::pin, notifyTimeout, null, egressProxy),
+              new PinnedHttp(egressGuard::pin, notifyTimeout, null, egressProxy, reuseConnections),
               notifyMetrics == null ? null : notifyMetrics::approvalNotification,
               ctx.clock()));
     }
@@ -2657,7 +2660,11 @@ public final class GatewayFactory {
    * connects only to the checked answers.
    */
   private static GovernanceHook remoteHook(
-      BuildContext ctx, ConfigNode s, EgressGuard egressGuard, PinnedHttp.Proxy proxy) {
+      BuildContext ctx,
+      ConfigNode s,
+      EgressGuard egressGuard,
+      PinnedHttp.Proxy proxy,
+      boolean reuseConnections) {
     URI url;
     try {
       url = new URI(s.requiredString("url"));
@@ -2691,7 +2698,11 @@ public final class GatewayFactory {
         (int) s.integer("maxResponseBytes", 8192),
         phases,
         new PinnedHttp(
-            egressGuard::pin, Duration.ofMillis(s.integer("timeoutMs", 2000)), null, proxy));
+            egressGuard::pin,
+            Duration.ofMillis(s.integer("timeoutMs", 2000)),
+            null,
+            proxy,
+            reuseConnections));
   }
 
   /**

@@ -121,13 +121,15 @@ public record BuildContext(
   /**
    * Pinned outbound transport for providers: every exchange is resolved and checked by the gateway
    * egress control once, and the socket connects only to those checked addresses. Connections are
-   * refused until the gateway's egress control is bound.
+   * refused until the gateway's egress control is bound. When the binding enables connection reuse,
+   * keep-alive sockets are pooled only for the exact approved address of that call.
    */
   public OutboundHttp outbound(Duration connectTimeout) {
     return new PinnedHttp(
         egressBinding::pin,
         connectTimeout,
         null,
-        egressBinding.proxy() instanceof PinnedHttp.Proxy p ? p : null);
+        egressBinding.proxy() instanceof PinnedHttp.Proxy p ? p : null,
+        egressBinding::reuseConnections);
   }
 }

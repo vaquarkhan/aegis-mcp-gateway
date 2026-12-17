@@ -37,12 +37,17 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Flow;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import javax.net.ssl.SNIHostName;
 import javax.net.ssl.SSLContext;
@@ -63,8 +68,12 @@ import javax.net.ssl.SSLSocket;
  *
  * <p>Bounded like {@link BoundedHttp}: one total deadline (socket read timeouts are recomputed from
  * it before every read, so a trickling server cannot extend it), a byte bound on the body, a 64 KiB
- * bound on the response head, redirects returned as a status (never followed), and {@code
- * Connection: close} (no pooled connection survives a re-resolution).
+ * bound on the response head, and redirects returned as a status (never followed).
+ *
+ * <p>By default each exchange uses {@code Connection: close}. When {@code reuseConnections} is
+ * enabled (and no forward proxy is set), keep-alive sockets are pooled only for the exact {@link
+ * InetAddress} that {@link EgressGuard#pin} approved for that call. Every call still pins again, so
+ * a rebinding DNS answer that fails the egress check never borrows a pooled socket.
  */
 public final class PinnedHttp implements OutboundHttp {
 
@@ -79,6 +88,8 @@ public final class PinnedHttp implements OutboundHttp {
 
   private static final int MAX_HEAD_BYTES = 64 * 1024;
   private static final int MAX_HEADERS = 200;
+  private static final int MAX_IDLE_PER_KEY = 4;
+  private static final long IDLE_TTL_NANOS = TimeUnit.SECONDS.toNanos(30);
 
   /**
    * A forward proxy reached with HTTP CONNECT. Its host must itself pass the egress control. {@code
@@ -104,6 +115,10 @@ public final class PinnedHttp implements OutboundHttp {
   private final long connectTimeoutMillis;
   private final SSLContext ssl;
   private final Proxy proxy;
+  private final BooleanSupplier reuseConnections;
+  private final ConcurrentHashMap<PoolKey, ConcurrentLinkedDeque<IdleSocket>> pool =
+      new ConcurrentHashMap<>();
+  private final AtomicInteger connects = new AtomicInteger();
 
   /**
    * @param pinner resolve-and-check step, normally {@code guard::pin} or {@code binding::pin}
@@ -112,7 +127,7 @@ public final class PinnedHttp implements OutboundHttp {
    */
   public PinnedHttp(
       Function<URI, EgressGuard.Pin> pinner, Duration connectTimeout, SSLContext ssl) {
-    this(pinner, connectTimeout, ssl, null);
+    this(pinner, connectTimeout, ssl, null, false);
   }
 
   /**
@@ -123,6 +138,32 @@ public final class PinnedHttp implements OutboundHttp {
    */
   public PinnedHttp(
       Function<URI, EgressGuard.Pin> pinner, Duration connectTimeout, SSLContext ssl, Proxy proxy) {
+    this(pinner, connectTimeout, ssl, proxy, false);
+  }
+
+  /**
+   * @param reuseConnections when true and {@code proxy} is null, keep-alive sockets may be reused
+   *     only for the exact address the current pin approved
+   */
+  public PinnedHttp(
+      Function<URI, EgressGuard.Pin> pinner,
+      Duration connectTimeout,
+      SSLContext ssl,
+      Proxy proxy,
+      boolean reuseConnections) {
+    this(pinner, connectTimeout, ssl, proxy, () -> reuseConnections);
+  }
+
+  /**
+   * @param reuseConnections consulted on every exchange so a transport built before the egress
+   *     binding is configured still respects {@code egress.reuseConnections}
+   */
+  public PinnedHttp(
+      Function<URI, EgressGuard.Pin> pinner,
+      Duration connectTimeout,
+      SSLContext ssl,
+      Proxy proxy,
+      BooleanSupplier reuseConnections) {
     this.proxy = proxy;
     if (pinner == null) {
       throw new IllegalArgumentException("an egress pinner is required");
@@ -133,6 +174,26 @@ public final class PinnedHttp implements OutboundHttp {
             ? 5_000
             : connectTimeout.toMillis();
     this.ssl = ssl;
+    BooleanSupplier requested = reuseConnections == null ? () -> false : reuseConnections;
+    // Proxy tunnels are not pooled: the CONNECT target varies and the security win of reuse is the
+    // direct, address-pinned path.
+    this.reuseConnections = () -> proxy == null && requested.getAsBoolean();
+  }
+
+  /** Fresh TCP/TLS dials opened by this transport (pooled handoffs do not count). */
+  public int connectCount() {
+    return connects.get();
+  }
+
+  /** Closes every idle pooled socket. In-flight exchanges are unaffected. */
+  public void closeIdle() {
+    for (ConcurrentLinkedDeque<IdleSocket> q : pool.values()) {
+      IdleSocket idle;
+      while ((idle = q.pollFirst()) != null) {
+        closeQuietly(idle.socket);
+      }
+    }
+    pool.clear();
   }
 
   @Override
@@ -157,9 +218,35 @@ public final class PinnedHttp implements OutboundHttp {
     }
     int port = uri.getPort() >= 0 ? uri.getPort() : (https ? 443 : 80);
     byte[] body = bodyOf(request);
-    Socket socket;
+    boolean reuse = reuseConnections.getAsBoolean();
+    Socket socket = null;
+    InetAddress dialled = null;
+    boolean poolAfter = false;
     if (proxy == null) {
-      socket = connect(pin.addresses(), port, deadline);
+      if (reuse) {
+        for (InetAddress a : pin.addresses()) {
+          Socket reused = takeIdle(new PoolKey(https, pin.host(), port, a));
+          if (reused != null) {
+            socket = reused;
+            dialled = a;
+            break;
+          }
+        }
+      }
+      if (socket == null) {
+        Connected c = connect(pin.addresses(), port, deadline);
+        socket = c.socket;
+        dialled = c.address;
+        connects.incrementAndGet();
+        if (https) {
+          try {
+            socket = tls(socket, pin.host(), port, deadline);
+          } catch (IOException e) {
+            closeQuietly(socket);
+            throw e;
+          }
+        }
+      }
     } else {
       EgressGuard.Pin proxyPin =
           pinner.apply(URI.create("http://" + hostForUri(proxy.host()) + ":" + proxy.port() + "/"));
@@ -167,30 +254,106 @@ public final class PinnedHttp implements OutboundHttp {
         throw new EgressDeniedException(
             "proxy " + (proxyPin == null ? "refused" : String.valueOf(proxyPin.denied())));
       }
-      socket = connect(proxyPin.addresses(), proxy.port(), deadline);
+      Connected c = connect(proxyPin.addresses(), proxy.port(), deadline);
+      socket = c.socket;
+      dialled = c.address;
+      connects.incrementAndGet();
       try {
         tunnel(socket, pin.host(), port, proxy.credential(), deadline);
+        if (https) {
+          socket = tls(socket, pin.host(), port, deadline);
+        }
       } catch (IOException e) {
-        socket.close();
+        closeQuietly(socket);
         throw e;
       }
     }
     try {
-      if (https) {
-        socket = tls(socket, pin.host(), port, deadline);
+      writeRequest(socket.getOutputStream(), request, uri, pin.host(), body, reuse);
+      BoundedHttp.Result result =
+          readResponse(new DeadlineInput(socket, deadline), request.method(), maxBytes);
+      poolAfter =
+          reuse
+              && dialled != null
+              && keepAlive(result.headers())
+              && socket.isConnected()
+              && !socket.isClosed();
+      if (poolAfter) {
+        offerIdle(new PoolKey(https, pin.host(), port, dialled), socket);
+        socket = null;
       }
-      writeRequest(socket.getOutputStream(), request, uri, pin.host(), body);
-      return readResponse(new DeadlineInput(socket, deadline), request.method(), maxBytes);
+      return result;
     } catch (SocketTimeoutException e) {
       throw new HttpTimeoutException("deadline exceeded");
     } finally {
-      try {
-        socket.close();
-      } catch (IOException ignored) {
-        // the exchange already has its outcome
+      if (socket != null) {
+        closeQuietly(socket);
       }
     }
   }
+
+  private static boolean keepAlive(HttpHeaders headers) {
+    List<String> values = headers.allValues("connection");
+    if (values.isEmpty()) {
+      return true; // HTTP/1.1 default
+    }
+    for (String v : values) {
+      if (v.toLowerCase(Locale.ROOT).contains("close")) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private Socket takeIdle(PoolKey key) {
+    ConcurrentLinkedDeque<IdleSocket> q = pool.get(key);
+    if (q == null) {
+      return null;
+    }
+    long now = System.nanoTime();
+    IdleSocket idle;
+    while ((idle = q.pollFirst()) != null) {
+      if (now - idle.idleSinceNanos > IDLE_TTL_NANOS
+          || idle.socket.isClosed()
+          || !idle.socket.isConnected()) {
+        closeQuietly(idle.socket);
+        continue;
+      }
+      return idle.socket;
+    }
+    return null;
+  }
+
+  private void offerIdle(PoolKey key, Socket socket) {
+    ConcurrentLinkedDeque<IdleSocket> q =
+        pool.computeIfAbsent(key, k -> new ConcurrentLinkedDeque<>());
+    while (q.size() >= MAX_IDLE_PER_KEY) {
+      IdleSocket old = q.pollFirst();
+      if (old != null) {
+        closeQuietly(old.socket);
+      }
+    }
+    q.addLast(new IdleSocket(socket, System.nanoTime()));
+  }
+
+  private static void closeQuietly(Socket socket) {
+    try {
+      socket.close();
+    } catch (IOException ignored) {
+      // the exchange already has its outcome
+    }
+  }
+
+  private record PoolKey(boolean https, String host, int port, InetAddress address) {
+    PoolKey {
+      Objects.requireNonNull(host);
+      Objects.requireNonNull(address);
+    }
+  }
+
+  private record IdleSocket(Socket socket, long idleSinceNanos) {}
+
+  private record Connected(Socket socket, InetAddress address) {}
 
   private static String hostForUri(String host) {
     return host.indexOf(':') >= 0 && !host.startsWith("[") ? "[" + host + "]" : host;
@@ -235,7 +398,8 @@ public final class PinnedHttp implements OutboundHttp {
     }
   }
 
-  private Socket connect(List<InetAddress> addresses, int port, long deadline) throws IOException {
+  private Connected connect(List<InetAddress> addresses, int port, long deadline)
+      throws IOException {
     IOException last = null;
     for (InetAddress a : addresses) {
       long remaining = remaining(deadline);
@@ -245,7 +409,7 @@ public final class PinnedHttp implements OutboundHttp {
         s.connect(
             new InetSocketAddress(a, port),
             (int) Math.min(Integer.MAX_VALUE, Math.min(connectTimeoutMillis, remaining)));
-        return s;
+        return new Connected(s, a);
       } catch (SocketTimeoutException e) {
         s.close();
         last = new HttpTimeoutException("connect timed out");
@@ -283,7 +447,8 @@ public final class PinnedHttp implements OutboundHttp {
   }
 
   private static void writeRequest(
-      OutputStream out, HttpRequest request, URI uri, String host, byte[] body) throws IOException {
+      OutputStream out, HttpRequest request, URI uri, String host, byte[] body, boolean keepAlive)
+      throws IOException {
     String path = uri.getRawPath() == null || uri.getRawPath().isEmpty() ? "/" : uri.getRawPath();
     if (uri.getRawQuery() != null) {
       path = path + "?" + uri.getRawQuery();
@@ -311,7 +476,7 @@ public final class PinnedHttp implements OutboundHttp {
     } else if (bodyMethod) {
       head.append("Content-Length: 0\r\n");
     }
-    head.append("Connection: close\r\n\r\n");
+    head.append(keepAlive ? "Connection: keep-alive\r\n\r\n" : "Connection: close\r\n\r\n");
     out.write(head.toString().getBytes(StandardCharsets.ISO_8859_1));
     if (body != null && body.length > 0) {
       out.write(body);
