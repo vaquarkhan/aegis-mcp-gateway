@@ -128,14 +128,17 @@ Each entry has five parts:
   Kafka Admin source reports each bootstrap server as `tcp://host:port` and the Spark Connect source
   its server. Those hosts join the allow list like an HTTP `baseUrl`, and every call checks them and
   every DNS answer for them before the client is used.
-- **Design:** `engine.control.EgressGuard`, `ValueWalker`, `ToolSource.configuredEndpoints`.
+- **Design:** `engine.control.EgressGuard`, `ValueWalker`, `ToolSource.configuredEndpoints`,
+  gateway-built HTTP via `PinnedHttp` (connects only to the addresses that pin approved).
 - **Tests:** `ControlsTest.wildcardHostDoesNotAllowPrivateAnswersAndEveryAnswerIsChecked`,
   `...operatorCidrCanAllowAPrivateBackendExplicitly`,
   `GovernanceEngineTest.nestedUrlArgumentToPrivateAddressIsDenied`, `ExampleConfigsTest.flink`
   (cloud-metadata URL), `ExistingMcpServerProxyTest.oversizedDownstreamResponseIsBoundedAndRedirectsAreNotFollowed`,
-  `KafkaAdminEgressTest` (a broker name resolving outside `allowCidrs` is `EGRESS_DENIED` before the
-  Admin client is used), `ExampleConfigsTest.kafkaConnectAndAdminClient` (a real broker reached through the check).
-- **Limit:** A DNS rebinding window remains between the check and the connection (documented in VALIDATION.md).
+  `PinnedHttpTest` (connect-time rebinding refused), `KafkaAdminEgressTest` (a broker name resolving
+  outside `allowCidrs` is `EGRESS_DENIED` before the Admin client is used),
+  `ExampleConfigsTest.kafkaConnectAndAdminClient` (a real broker reached through the check).
+- **Limit:** Plugin clients that open their own sockets (Kafka listeners after bootstrap, JDBC,
+  ZooKeeper) are outside `PinnedHttp`. Optional keep-alive reuse is F58 (`egress.reuseConnections`).
 
 ## F10. Rate limits and budget, atomic
 
