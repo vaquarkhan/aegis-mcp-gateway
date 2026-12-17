@@ -16,13 +16,19 @@
 # Changelog
 
 ## 2.0.0 (unreleased)
+- A ci-cd-review workload profile for the GitHub Actions API ships as contract-tested configuration
+  (Closes #141). Ten tools: five reads, four approved writes (re-run a workflow, re-run failed jobs,
+  cancel a run, approve or reject pending deployments), and one workflow-run delete that also needs a
+  dry-run receipt. Log-download endpoints are not exposed. `CiCdReviewProfileTest` drives every tool.
+  With issue-triage and security-scans, all three named Responsible AI workload profiles from #141 now
+  ship. The deployable adapter inventory is now 30 configurations and 153 tools. A real two-door run
+  against GitHub is not in this tree.
 - A security-scans workload profile for the GitHub Code Scanning, Dependabot and Secret Scanning
   APIs ships as contract-tested configuration (Refs #141). Ten tools: five reads, four approved writes
   (update a code scanning alert, dismiss or reopen a Dependabot alert, resolve a secret scanning
   alert), and one analysis delete that also needs a dry-run receipt. No tool reads a secret scanning
   alert, and the secret scanning write returns only the new state. `SecurityScansProfileTest` drives
-  every tool. The deployable adapter inventory is now 29 configurations and 143 tools. A real
-  two-door run against GitHub is not in this tree, and CI/CD review is not written.
+  every tool.
 - **Signed-identity quickstart (#182):** `adopters/integrations/litellm/signed-quickstart/` ships
   ready Aegis and LiteLLM configs plus `quickstart.py up` so the JWT/JWKS claim-to-group path comes
   up locally in one command. The model gateway tutorial and Responsible AI integration guide point

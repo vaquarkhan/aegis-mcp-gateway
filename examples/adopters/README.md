@@ -29,18 +29,18 @@ real engine through both Aegis front doors:
 Every retained run folder contains the exact Aegis YAML used by both doors, the actual Knox topology, a
 `HOW-TO-RUN.md` with engine and front-door commands, a sample MCP request, and retained result logs.
 `engine/` is present only where the test wrote configuration files: ActiveMQ, BookKeeper, Flume, Ignite,
-Kafka, Pulsar, and ZooKeeper. The other **6** folders (Atlas, Cassandra, Impala, Issue triage,
+Kafka, Pulsar, and ZooKeeper. The other **7** folders (Atlas, Cassandra, CI/CD review, Impala, Issue triage,
 Paimon, Security scans) contain `aegis/canonical.yaml`: an exact reference copy of the profile covered by
-`AdapterConfigsTest`, clearly labeled as not captured from a real-engine run. The issue-triage and security-scans folders
+`AdapterConfigsTest`, clearly labeled as not captured from a real-engine run. The issue-triage, security-scans and ci-cd-review folders
 each have a `HOW-TO-RUN.md` and an `aegis/own-host.yaml` that were written by hand; none was captured
-from a run, and the profiles are exercised by `IssueTriageProfileTest` and `SecurityScansProfileTest`. Tokens, approval receipts
+from a run, and the profiles are exercised by `IssueTriageProfileTest`, `SecurityScansProfileTest` and `CiCdReviewProfileTest`. Tokens, approval receipts
 and credentials are not kept.
 
 At this point: **29 retained runs** (28 adopter profiles plus the Spark and Iceberg tutorial scenario) have real two-door evidence (including Docker-backed Airflow, CouchDB, Doris,
-Druid, Hadoop, HBase, Hive, NiFi, Pinot, Ranger, Storm, and Superset); **7 more** are profile/contract supported and still
-need a product Keep (Atlas, AsterixDB, Cassandra, Impala, Paimon, and the issue-triage and security-scans workload profiles; see [adopter real-engine status](../../docs/evidence/ADOPTER-REAL-ENGINE-STATUS.md)):
+Druid, Hadoop, HBase, Hive, NiFi, Pinot, Ranger, Storm, and Superset); **8 more** are profile/contract supported and still
+need a product Keep (Atlas, AsterixDB, Cassandra, Impala, Paimon, and the issue-triage, security-scans and ci-cd-review workload profiles; see [adopter real-engine status](../../docs/evidence/ADOPTER-REAL-ENGINE-STATUS.md)):
 Paimon and Cassandra are HTTP like other Docker Keeps; Impala still needs a coordinator; Atlas needs
-its full stack; AsterixDB needs a running cluster on its API port; issue triage needs a GitHub token with issues scope on a test repository; security scans needs a GitHub token with the code scanning, Dependabot and secret scanning alert permissions on a test repository. Spark Connect does not substitute for Atlas, Cassandra, Paimon, or for Arrow Flight / Beam. Release-process items
+its full stack; AsterixDB needs a running cluster on its API port; issue triage needs a GitHub token with issues scope on a test repository; security scans needs a GitHub token with the code scanning, Dependabot and secret scanning alert permissions on a test repository; CI/CD review needs a GitHub token with Actions read and write on a test repository. Spark Connect does not substitute for Atlas, Cassandra, Paimon, or for Arrow Flight / Beam. Release-process items
 are tracked separately in [release assurance](../../docs/evidence/RELEASE-ASSURANCE.md#release-process-items);
 product work is in [docs/ROADMAP.md](../../docs/ROADMAP.md).
 
@@ -58,6 +58,7 @@ Iceberg, Flink), see [break-glass MCP servers](../break-glass-mcp-servers/README
 | [Burr](burr/) | supported | 0.42.0 | passed | passed | real Apache Burr (incubating) tracking server and traces recorded by Burr itself |
 | [Calcite](calcite/) | supported | Calcite 1.42.0 / Avatica 1.28.0 | passed | passed | real Avatica server; read-only profile refusal tested |
 | [Cassandra](cassandra/) | supported | not run | not run | not run | Sidecar HTTP profile; Keep needs Sidecar + cluster (CQL would be a separate jdbc profile) |
+| [CI/CD review (GitHub Actions)](ci-cd-review/) | supported | not run | not run | not run | GitHub Actions REST profile for a CI/CD review agent; contract-tested by `CiCdReviewProfileTest`; a real run needs a GitHub token with Actions read and write on a test repository |
 | [CouchDB](couchdb/) | supported | 3.4.2 | passed | passed | official `couchdb` Docker image; admin basic auth; rerun 2026-10-05 |
 | [Doris](doris/) | supported | 4.1.3 | passed | passed | official Doris all-in-one Docker; HTTP SQL with set password; Keep 2026-10-05 |
 | [Druid](druid/) | supported | 28.0.1 | passed | passed | Druid nano-quickstart Docker with bash launcher; Keep 2026-10-05 |
