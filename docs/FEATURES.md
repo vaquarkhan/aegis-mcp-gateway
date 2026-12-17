@@ -1034,10 +1034,10 @@ F48 to F55 were run end to end with a stock client in [responsible-ai/responcibl
   the expected string. Grant use advances the grant record's `uses` count in one CAS. Preview merge,
   receipt attach, and `putDecided` CAS the request record so a concurrent writer with a stale
   pending JSON cannot undo a decision.
-- **Design:** `StateStore.compareAndSet`, `InMemoryStateStore`, `DerbyStateStore`,
-  `PostgresStateStore`, `ApprovalService.useGrant/attachReceipt/putDecided` and the pending-preview
-  merge in `request`.
-- **Tests:** `ControlsTest.compareAndSetIsSingleWinnerUnderConcurrency`,
+- **Design:** `StateStore.compareAndSet`, `InMemoryStateStore` (entry conditional writes under one
+  monitor), `DerbyStateStore`, `PostgresStateStore`, `ApprovalService.useGrant/attachReceipt/putDecided`
+  and the pending-preview merge in `request`.
+- **Tests:** `ControlsTest.compareAndSetIsSingleWinnerUnderConcurrency` (`@RepeatedTest(200)`),
   `DerbyStateStoreTest.compareAndSetWinsOnceAndMismatchesFail`, `ApprovalGrantTest`,
   `ApprovalRaceTest` (receipt during decision; stale CAS after decision).
 - **Limit:** one key at a time. Multi-key atomicity with the audit journal is out of scope.
