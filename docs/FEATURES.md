@@ -1021,6 +1021,25 @@ F48 to F55 were run end to end with a stock client in [responsible-ai/responcibl
   of origins serves all listed routes; there is no list per route. See
   [CONFIGURATION.md](CONFIGURATION.md#cross-origin-access-for-the-admin-api-only).
 
+## F58. Reuse backend connections where the egress model allows it
+
+- **Issue:** every pinned HTTP exchange used `Connection: close`, so each call paid a fresh TCP
+  (and TLS) handshake. Over the network that cost dominates the loopback action-path budget. A
+  naive pool would skip the per-call DNS check that S8 relies on.
+- **Solution:** `egress.reuseConnections` (default `false`). When true, `PinnedHttp` may keep-alive
+  reuse a socket only for the exact `InetAddress` that `EgressGuard.pin` approved on that call.
+  Every call still pins again. A rebinding answer that fails the egress check never borrows a
+  pooled socket. Reuse is off when `egress.proxy` is set.
+- **Design:** `PinnedHttp` idle pool keyed by `(https, host, port, address)`,
+  `EgressBinding.bind(..., reuseConnections)`, `BuildContext.outbound` reads the flag on each send,
+  `GatewayFactory` egress section.
+- **Tests:** `PinnedHttpTest.reuseSharesOneConnectionAcrossTwoCallsOnTheSamePinnedAddress` (one TCP
+  accept and one `connectCount` for two calls; two pins),
+  `PinnedHttpTest.reuseStillRefusesARebindingAnswerBetweenCalls`.
+- **Limit:** HTTP/1.1 only; no HTTP/2. Proxy tunnels are not pooled. Idle sockets expire after 30
+  seconds and at most four idle sockets are kept per key. S8's meaning is unchanged: every DNS
+  answer on every call is still classified.
+
 ## Deviations from 0.1 conventions (for maintainer review)
 
 1. **AGENTS.md rule:** every MUTATE and DESTRUCTIVE tool must list `approvalToken` in `required[]`.

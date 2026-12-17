@@ -27,19 +27,37 @@ public final class EgressBinding {
 
   private volatile EgressGuard guard;
   private volatile Object proxy;
+  private volatile boolean reuseConnections;
 
   /**
    * Binds the guard and an optional transport-specific forward proxy descriptor; may be called
    * once.
    */
   public synchronized void bind(EgressGuard g, Object forwardProxy) {
+    bind(g, forwardProxy, false);
+  }
+
+  /**
+   * Binds the guard, optional forward proxy, and whether pinned transports may keep-alive reuse a
+   * socket for the exact address this guard approved on that call.
+   */
+  public synchronized void bind(EgressGuard g, Object forwardProxy, boolean reuseConnections) {
     bind(g);
     proxy = forwardProxy;
+    this.reuseConnections = reuseConnections;
   }
 
   /** The forward proxy descriptor bound with the guard, or null. */
   public Object proxy() {
     return proxy;
+  }
+
+  /**
+   * When true, {@code BuildContext.outbound} and other gateway-built pinned transports may reuse a
+   * keep-alive socket only for an address the bound guard approved on that call.
+   */
+  public boolean reuseConnections() {
+    return reuseConnections;
   }
 
   /** Binds the guard; may be called once. */

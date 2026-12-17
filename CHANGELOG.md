@@ -16,6 +16,10 @@
 # Changelog
 
 ## 2.0.0 (unreleased)
+- **Pinned HTTP connection reuse (#174):** optional `egress.reuseConnections` (default off). When
+  enabled, `PinnedHttp` may keep-alive reuse a socket only for the exact address the egress pin
+  approved on that call; every call still resolves and classifies DNS answers, so a rebinding
+  answer that fails the check never uses the pool. Ignored with `egress.proxy`. See S8 and F58.
 - **JDBC metadata identity and exact scoping (#74):**
   - `jdbc_list_tables` and `jdbc_describe_table` normalize catalog, schema, and table identifiers against `DatabaseMetaData` identifier rules, fail closed on ambiguous case matches or missing schemas when multiple schemas define the same table, and return resolved `catalog`, `schema`, and `table` fields on `jdbc_describe_table`.
   - Exact `schema` and `table` filters escape SQL `LIKE` wildcards (`%` and `_`) using `DatabaseMetaData.getSearchStringEscape()`, failing closed when a wildcard character is present and the driver provides no usable escape character.

@@ -732,4 +732,118 @@ class PinnedHttpTest {
         "FIXED",
         "certificate verified against the approved name (SNI + endpoint identification HTTPS), not the dialled IP");
   }
+
+  /**
+   * Issue #174: with reuse enabled, two successive calls to the same pinned address share one TCP
+   * connection (Connection: keep-alive), which is the measured win on the action path.
+   */
+  @Test
+  void reuseSharesOneConnectionAcrossTwoCallsOnTheSamePinnedAddress() throws Exception {
+    AtomicInteger accepts = new AtomicInteger();
+    try (ServerSocket ss = keepAliveServer(accepts, "ok")) {
+      int port = ss.getLocalPort();
+      AtomicInteger lookups = new AtomicInteger();
+      PinnedHttp t =
+          new PinnedHttp(
+              guard(List.of("127.0.0.1"), lookups)::pin, Duration.ofSeconds(2), null, null, true);
+      URI target = URI.create("http://" + NAME + ":" + port + "/x");
+      BoundedHttp.Result first = t.send(HttpRequest.newBuilder(target).GET().build(), 1024, 3000);
+      BoundedHttp.Result second = t.send(HttpRequest.newBuilder(target).GET().build(), 1024, 3000);
+      assertEquals(200, first.status());
+      assertEquals(200, second.status());
+      assertArrayEquals("ok".getBytes(StandardCharsets.UTF_8), first.body());
+      assertArrayEquals("ok".getBytes(StandardCharsets.UTF_8), second.body());
+      assertEquals(1, t.connectCount(), "second call must reuse the pooled socket");
+      assertEquals(1, accepts.get(), "server accepted one TCP connection for both calls");
+      assertEquals(2, lookups.get(), "each call still pins (resolves) once");
+      t.closeIdle();
+    }
+  }
+
+  /**
+   * Issue #174 / S8: a rebinding DNS answer between two calls is still caught. The pooled socket
+   * for the first approved address is never used when the second pin fails.
+   */
+  @Test
+  void reuseStillRefusesARebindingAnswerBetweenCalls() throws Exception {
+    AtomicInteger accepts = new AtomicInteger();
+    try (ServerSocket ss = keepAliveServer(accepts, "first")) {
+      int port = ss.getLocalPort();
+      AtomicInteger lookups = new AtomicInteger();
+      // lookup 0 -> 127.0.0.1 (allowed), lookup 1 -> 169.254.169.254 (denied)
+      EgressGuard g = guard(List.of("127.0.0.1", "169.254.169.254"), lookups);
+      PinnedHttp t = new PinnedHttp(g::pin, Duration.ofSeconds(2), null, null, true);
+      URI target = URI.create("http://" + NAME + ":" + port + "/x");
+      BoundedHttp.Result first = t.send(HttpRequest.newBuilder(target).GET().build(), 1024, 3000);
+      assertEquals(200, first.status());
+      assertEquals(1, t.connectCount());
+      assertEquals(1, accepts.get());
+      PinnedHttp.EgressDeniedException denied =
+          assertThrows(
+              PinnedHttp.EgressDeniedException.class,
+              () -> t.send(HttpRequest.newBuilder(target).GET().build(), 1024, 3000));
+      assertTrue(denied.getMessage().contains("LINK_LOCAL"), denied.getMessage());
+      assertEquals(1, t.connectCount(), "denied pin must not open another socket");
+      assertEquals(1, accepts.get(), "pooled socket must not be handed to a denied pin");
+      assertEquals(2, lookups.get());
+      t.closeIdle();
+    }
+  }
+
+  /** One accept, HTTP/1.1 keep-alive replies with a fixed body for every request on that socket. */
+  private static ServerSocket keepAliveServer(AtomicInteger accepts, String body)
+      throws IOException {
+    byte[] payload = body.getBytes(StandardCharsets.UTF_8);
+    ServerSocket ss = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
+    Thread t =
+        new Thread(
+            () -> {
+              try (Socket sock = ss.accept()) {
+                accepts.incrementAndGet();
+                InputStream in = sock.getInputStream();
+                OutputStream out = sock.getOutputStream();
+                byte[] buf = new byte[4096];
+                while (!ss.isClosed()) {
+                  int n = readUntilHeadersEnd(in, buf);
+                  if (n < 0) {
+                    return;
+                  }
+                  String head =
+                      "HTTP/1.1 200 OK\r\n"
+                          + "Content-Length: "
+                          + payload.length
+                          + "\r\n"
+                          + "Connection: keep-alive\r\n\r\n";
+                  out.write(head.getBytes(StandardCharsets.ISO_8859_1));
+                  out.write(payload);
+                  out.flush();
+                }
+              } catch (IOException ignored) {
+                // server socket closed
+              }
+            });
+    t.setDaemon(true);
+    t.start();
+    return ss;
+  }
+
+  /** Reads one HTTP request head; returns bytes consumed or -1 on EOF. */
+  private static int readUntilHeadersEnd(InputStream in, byte[] buf) throws IOException {
+    int total = 0;
+    while (total < buf.length) {
+      int n = in.read(buf, total, 1);
+      if (n < 0) {
+        return total == 0 ? -1 : total;
+      }
+      total += n;
+      if (total >= 4
+          && buf[total - 4] == '\r'
+          && buf[total - 3] == '\n'
+          && buf[total - 2] == '\r'
+          && buf[total - 1] == '\n') {
+        return total;
+      }
+    }
+    throw new IOException("request head too large");
+  }
 }

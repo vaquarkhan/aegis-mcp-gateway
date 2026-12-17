@@ -548,6 +548,7 @@ as `http(s)://host:port` (gRPC runs over HTTP/2), so its host must be allowed li
 | `egress.allowCidrs` | `[]` | Private, loopback and link-local answers are denied unless covered here |
 | `egress.schemes` | `[https]` + source schemes | Allowed schemes |
 | `egress.checkArgumentUrls` | `true` | http(s) URLs anywhere in the arguments must pass too |
+| `egress.reuseConnections` | `false` | **Off unless set.** When true, the pinned HTTP transport may keep-alive reuse a socket only for the exact address `EgressGuard.pin` approved on that call. Every call still resolves and classifies DNS answers; a rebinding answer that fails the egress check never borrows a pooled socket. Ignored when `egress.proxy` is set (CONNECT tunnels are not pooled). See [SECURITY.md](SECURITY.md) S8 and feature F58 |
 | `rateLimits` | off | `perCallerPerMinute`, `perCallerPerToolPerMinute`, `budgetPerHour`, `costs: {READ: 1, MUTATE: 5, DESTRUCTIVE: 20}` |
 | `breaker` | 5 / 30 s | `failureThreshold`, `openSeconds` |
 | `screening.mode` | `ENFORCE` | `ENFORCE`, `AUDIT`, `OFF` for arguments |
