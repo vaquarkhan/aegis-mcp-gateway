@@ -146,6 +146,24 @@ class HiveFrontDoorsTest {
               + currentDatabase());
       GovernedFlow.read(d, "jdbc_list_schemas", Map.of(), "default");
       GovernedFlow.read(d, "jdbc_list_tables", Map.of("schema", "default"), "aegis_orders");
+      GovernedFlow.refused(
+          d,
+          "jdbc_list_tables without required schema",
+          Persona.READER,
+          "jdbc_list_tables",
+          Map.of(),
+          "INVALID_INPUT",
+          () -> assertTrue(tableExists(), "Hive still has aegis_orders"));
+      GovernedFlow.read(
+          d, "jdbc_describe_table", Map.of("schema", "default", "table", "aegis_orders"), "id");
+      GovernedFlow.refused(
+          d,
+          "jdbc_describe_table without required schema",
+          Persona.READER,
+          "jdbc_describe_table",
+          Map.of("table", "aegis_orders"),
+          "INVALID_INPUT",
+          () -> assertTrue(tableExists(), "Hive still has aegis_orders"));
       GovernedFlow.read(d, "jdbc_run_query", Map.of("sql", "SHOW TABLES"), "aegis_orders");
       GovernedFlow.refused(
           d,

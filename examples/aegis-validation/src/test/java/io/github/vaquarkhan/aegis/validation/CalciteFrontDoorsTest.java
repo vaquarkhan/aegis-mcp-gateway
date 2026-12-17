@@ -140,6 +140,24 @@ class CalciteFrontDoorsTest {
               + orderCount()
               + " rows");
       GovernedFlow.read(d, "jdbc_list_tables", Map.of("schema", "SALES"), "ORDERS");
+      GovernedFlow.refused(
+          d,
+          "jdbc_list_tables without required schema",
+          Persona.READER,
+          "jdbc_list_tables",
+          Map.of(),
+          "INVALID_INPUT",
+          () -> assertEquals(3, orderCount(), "Calcite still has every row"));
+      GovernedFlow.read(
+          d, "jdbc_describe_table", Map.of("schema", "SALES", "table", "ORDERS"), "ITEM");
+      GovernedFlow.refused(
+          d,
+          "jdbc_describe_table without required schema",
+          Persona.READER,
+          "jdbc_describe_table",
+          Map.of("table", "ORDERS"),
+          "INVALID_INPUT",
+          () -> assertEquals(3, orderCount(), "Calcite still has every row"));
       GovernedFlow.read(
           d,
           "jdbc_run_query",

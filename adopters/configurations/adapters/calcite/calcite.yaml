@@ -97,15 +97,33 @@ sources:
       loginTimeoutSeconds: 15
       allowWrites: false             # true would also offer jdbc_execute_statement
     tools:
-      jdbc_server_info: {class: READ}
-      jdbc_list_catalogs: {class: READ}
-      jdbc_list_schemas: {class: READ}
+      jdbc_server_info: { class: READ }
+      jdbc_list_catalogs: { class: READ }
+      jdbc_list_schemas: { class: READ }
       jdbc_list_tables:
         class: READ
         # The schema is the governed object, so a scope or policy rule can confine a caller to their
         # own schemas without naming every table.
-        resources: [{type: "calcite:schema", pointer: /schema, required: false}]
+        # Multi-catalog deployments must require catalog and include /catalog in resources[].pointers.
+        # Note: a component containing '.' is refused by the multi-pointer ResourceRule separator contract.
+        inputSchema:
+          type: object
+          properties:
+            catalog: { type: string, maxLength: 256 }
+            schema: { type: string, minLength: 1, maxLength: 256 }
+            namePattern: { type: string, maxLength: 256 }
+          required: [ schema ]
+          additionalProperties: false
+        resources: [ { type: "calcite:schema", pointer: /schema } ]
       jdbc_describe_table:
         class: READ
-        resources: [{type: "calcite:table", pointer: /table}]
-      jdbc_run_query: {class: READ}
+        inputSchema:
+          type: object
+          properties:
+            catalog: { type: string, maxLength: 256 }
+            schema: { type: string, minLength: 1, maxLength: 256 }
+            table: { type: string, minLength: 1, maxLength: 256 }
+          required: [ schema, table ]
+          additionalProperties: false
+        resources: [ { type: "calcite:table", pointers: [ /schema, /table ] } ]
+      jdbc_run_query: { class: READ }

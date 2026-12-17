@@ -40,8 +40,24 @@ tools:
   jdbc_list_schemas: {class: READ}
   jdbc_list_tables:
     class: READ
-    resources: [{type: "hive:schema", pointer: /schema, required: false}]
+    inputSchema:
+      type: object
+      properties:
+        catalog: { type: string, maxLength: 256 }
+        schema: { type: string, minLength: 1, maxLength: 256 }
+        namePattern: { type: string, maxLength: 256 }
+      required: [ schema ]
+      additionalProperties: false
+    resources: [ { type: "hive:schema", pointer: /schema } ]
   jdbc_describe_table:
     class: READ
-    resources: [{type: "hive:table", pointer: /table}]
+    inputSchema:
+      type: object
+      properties:
+        catalog: { type: string, maxLength: 256 }
+        schema: { type: string, minLength: 1, maxLength: 256 }
+        table: { type: string, minLength: 1, maxLength: 256 }
+      required: [ schema, table ]
+      additionalProperties: false
+    resources: [ { type: "hive:table", pointers: [ /schema, /table ] } ]
   jdbc_run_query: {class: READ}

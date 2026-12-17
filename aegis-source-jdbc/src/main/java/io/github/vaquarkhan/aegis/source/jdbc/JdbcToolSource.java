@@ -220,10 +220,81 @@ public final class JdbcToolSource implements ToolSource {
   private ToolResult listTables(Connection c, Map<String, Object> a) throws SQLException {
     String catalog = str(a.get("catalog"));
     String schema = str(a.get("schema"));
-    String pattern = a.get("namePattern") == null ? "%" : str(a.get("namePattern"));
+    String rawNamePattern = a.get("namePattern") == null ? "%" : str(a.get("namePattern"));
+
+    JdbcIdentifierSupport rules;
+    String schemaPattern;
+    JdbcIdentifierSupport.CompiledNamePattern compiledPattern;
+    try {
+      rules = JdbcIdentifierSupport.from(c.getMetaData());
+      schemaPattern = rules.prepareExactPatternField(schema, "schema");
+      compiledPattern = rules.compileNamePattern(rawNamePattern);
+    } catch (JdbcIdentifierSupport.MetadataRuleException e) {
+      return ToolResult.text(e.getMessage(), true);
+    }
+
     try (ResultSet rs =
-        c.getMetaData().getTables(catalog, schema, pattern, new String[] {"TABLE", "VIEW"})) {
-      return rows(rs, "tables");
+        c.getMetaData()
+            .getTables(
+                catalog,
+                schemaPattern,
+                compiledPattern.jdbcPattern(),
+                new String[] {"TABLE", "VIEW"})) {
+      ResultSetMetaData md = rs.getMetaData();
+      int columnCount = md.getColumnCount();
+      List<String> names = new ArrayList<>(columnCount);
+      for (int i = 1; i <= columnCount; i++) {
+        names.add(md.getColumnLabel(i));
+      }
+
+      List<Object> accepted = new ArrayList<>();
+      boolean truncated = false;
+      int rawRowsScanned = 0;
+
+      while (rs.next()) {
+        rawRowsScanned++;
+        if (rawRowsScanned > settings.maxMetadataRows()) {
+          return ToolResult.text(
+              "Refused: metadata scan exceeded maxMetadataRows="
+                  + settings.maxMetadataRows()
+                  + " before completing table listing; narrow catalog, schema, or namePattern.",
+              true);
+        }
+
+        String rowCatalog = rs.getString("TABLE_CAT");
+        String rowSchema = rs.getString("TABLE_SCHEM");
+        String rowTable = rs.getString("TABLE_NAME");
+
+        if (!rules.matchesExactField(catalog, rowCatalog)
+            || !rules.matchesExactField(schema, rowSchema)
+            || !rules.matchesNamePattern(compiledPattern, rowTable)) {
+          continue;
+        }
+
+        if (accepted.size() >= settings.maxRows()) {
+          truncated = true;
+          break;
+        }
+
+        Map<String, Object> row = new LinkedHashMap<>();
+        for (int i = 1; i <= columnCount; i++) {
+          row.put(names.get(i - 1), cell(rs, i));
+        }
+        accepted.add(row);
+      }
+
+      Map<String, Object> body = new LinkedHashMap<>();
+      body.put("tables", accepted);
+      body.put("rowCount", (long) accepted.size());
+      body.put("truncated", truncated);
+      if (truncated) {
+        body.put(
+            "note",
+            "stopped at maxRows="
+                + settings.maxRows()
+                + "; narrow the query rather than raising it");
+      }
+      return ToolResult.structured(Json.write(body), body);
     }
   }
 
@@ -231,20 +302,100 @@ public final class JdbcToolSource implements ToolSource {
     String catalog = str(a.get("catalog"));
     String schema = str(a.get("schema"));
     String table = str(a.get("table"));
+
+    JdbcIdentifierSupport rules;
+    String schemaPattern;
+    String tablePattern;
+    try {
+      rules = JdbcIdentifierSupport.from(c.getMetaData());
+      schemaPattern = rules.prepareExactPatternField(schema, "schema");
+      tablePattern = rules.prepareExactPatternField(table, "table");
+    } catch (JdbcIdentifierSupport.MetadataRuleException e) {
+      return ToolResult.text(e.getMessage(), true);
+    }
+
     List<Object> columns = new ArrayList<>();
-    try (ResultSet rs = c.getMetaData().getColumns(catalog, schema, table, "%")) {
-      while (rs.next() && columns.size() < settings.maxRows()) {
-        Map<String, Object> col = new LinkedHashMap<>();
-        col.put("name", rs.getString("COLUMN_NAME"));
-        col.put("type", rs.getString("TYPE_NAME"));
-        col.put("size", (long) rs.getInt("COLUMN_SIZE"));
-        col.put("nullable", rs.getInt("NULLABLE") != DatabaseMetaData.columnNoNulls);
-        columns.add(col);
+    JdbcIdentifierSupport.RawIdentity resolvedIdentity = null;
+    int columnRawRows = 0;
+
+    try (ResultSet rs = c.getMetaData().getColumns(catalog, schemaPattern, tablePattern, "%")) {
+      while (rs.next()) {
+        columnRawRows++;
+        if (columnRawRows > settings.maxMetadataRows()) {
+          return ToolResult.text(
+              "Refused: column metadata scan exceeded maxMetadataRows="
+                  + settings.maxMetadataRows()
+                  + " before resolving a single table identity.",
+              true);
+        }
+
+        String rowCatalog = rs.getString("TABLE_CAT");
+        String rowSchema = rs.getString("TABLE_SCHEM");
+        String rowTable = rs.getString("TABLE_NAME");
+
+        if (!rules.matchesExactField(catalog, rowCatalog)
+            || !rules.matchesExactField(schema, rowSchema)
+            || !rules.matchesExactField(table, rowTable)) {
+          return ToolResult.text(
+              "Refused: metadata row identity did not match the requested table filter.", true);
+        }
+
+        JdbcIdentifierSupport.RawIdentity currentIdentity =
+            new JdbcIdentifierSupport.RawIdentity(rowCatalog, rowSchema, rowTable);
+        if (resolvedIdentity == null) {
+          resolvedIdentity = currentIdentity;
+        } else if (!resolvedIdentity.equals(currentIdentity)) {
+          return ToolResult.text(
+              "Refused: ambiguous table reference matched multiple distinct identities; specify catalog and schema.",
+              true);
+        }
+
+        if (columns.size() < settings.maxRows()) {
+          Map<String, Object> col = new LinkedHashMap<>();
+          col.put("name", rs.getString("COLUMN_NAME"));
+          col.put("type", rs.getString("TYPE_NAME"));
+          col.put("size", (long) rs.getInt("COLUMN_SIZE"));
+          col.put("nullable", rs.getInt("NULLABLE") != DatabaseMetaData.columnNoNulls);
+          columns.add(col);
+        }
       }
     }
+
+    if (resolvedIdentity == null) {
+      return ToolResult.text("Table not found: " + table, true);
+    }
+
     List<Object> primaryKey = new ArrayList<>();
-    try (ResultSet rs = c.getMetaData().getPrimaryKeys(catalog, schema, table)) {
+    int pkRawRows = 0;
+    try (ResultSet rs =
+        c.getMetaData()
+            .getPrimaryKeys(
+                resolvedIdentity.catalog(), resolvedIdentity.schema(), resolvedIdentity.table())) {
       while (rs.next()) {
+        pkRawRows++;
+        if (pkRawRows > settings.maxMetadataRows()) {
+          return ToolResult.text(
+              "Refused: primary-key metadata scan exceeded maxMetadataRows="
+                  + settings.maxMetadataRows()
+                  + " before completing.",
+              true);
+        }
+        String pkCatalog = rs.getString("TABLE_CAT");
+        String pkSchema = rs.getString("TABLE_SCHEM");
+        String pkTable = rs.getString("TABLE_NAME");
+        if (!rules.matchesExactField(resolvedIdentity.catalog(), pkCatalog)
+            || !rules.matchesExactField(resolvedIdentity.schema(), pkSchema)
+            || !rules.matchesExactField(resolvedIdentity.table(), pkTable)) {
+          return ToolResult.text(
+              "Refused: primary-key metadata row did not match the resolved table identity.", true);
+        }
+        if (primaryKey.size() >= settings.maxRows()) {
+          return ToolResult.text(
+              "Refused: primary key exceeds maxRows="
+                  + settings.maxRows()
+                  + "; refusing partial key.",
+              true);
+        }
         primaryKey.add(rs.getString("COLUMN_NAME"));
       }
     } catch (SQLException e) {
@@ -252,8 +403,11 @@ public final class JdbcToolSource implements ToolSource {
       // an empty set. An absent concept is not an error worth failing the whole describe over.
       primaryKey.clear();
     }
+
     Map<String, Object> out = new LinkedHashMap<>();
-    out.put("table", table);
+    out.put("catalog", resolvedIdentity.catalog());
+    out.put("schema", resolvedIdentity.schema());
+    out.put("table", resolvedIdentity.table());
     out.put("columns", columns);
     out.put("primaryKey", primaryKey);
     return ToolResult.structured(Json.write(out), out);
