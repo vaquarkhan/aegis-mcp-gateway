@@ -880,8 +880,8 @@ Each entry has five parts:
   (startup refuse without receipts, stock path through GatewayFactory, switch off unchanged).
 - **Limit:** the receipt now attests that the approvers saw a preview, not that the requester ran
   one; the journal says which. A preview costs one governed call per open request, charged to the
-  caller. A preview or receipt write can still race a decision; both fail closed. Closing that
-  fully needs a compare-and-set in the state store.
+  caller. A preview or receipt write uses compare-and-set against the pending JSON (F61), so a
+  concurrent decision keeps the decided record.
 
 ## F51. Resource lookups
 
@@ -945,7 +945,8 @@ Each entry has five parts:
 - **Design:** `ApprovalService.grant/grantFor/useGrant/revokeGrant/grantsInForce`,
   `ApprovalService.GrantSettings`, `GovernanceEngine` step 4 and commit
   (`holdForApproval`), `AdminApi` (grant routes), `GatewayFactory` (`approval.grants`). A use is one
-  put-if-absent of a marker that outlives the grant, followed by a second read of the grant.
+  compare-and-set that advances the grant's stored `uses` count while the grant is still in force
+  (F61).
 - **Tests:** `ApprovalGrantTest` (including a use that would land after the end time, a use at the
   end instant, a use after a revocation, and concurrent callers), `ApprovalGrantsConfigTest`,
   `AdminApiGrantTest` (the grant, list and revoke routes).
@@ -1023,6 +1024,23 @@ F48 to F55 were run end to end with a stock client in [responsible-ai/responcibl
   handler therefore still accepts that origin, without any CORS header from the gateway. One list
   of origins serves all listed routes; there is no list per route. See
   [CONFIGURATION.md](CONFIGURATION.md#cross-origin-access-for-the-admin-api-only).
+
+## F61. Compare-and-set on the StateStore SPI
+
+- **Issue:** grant use was a put-if-absent marker plus a second read of the grant, and a preview or
+  receipt write could race a decision so the decided request looked pending again. Both paths only
+  failed closed.
+- **Solution:** `StateStore.compareAndSet` atomically replaces a live value when it still equals
+  the expected string. Grant use advances the grant record's `uses` count in one CAS. Preview merge,
+  receipt attach, and `putDecided` CAS the request record so a concurrent writer with a stale
+  pending JSON cannot undo a decision.
+- **Design:** `StateStore.compareAndSet`, `InMemoryStateStore`, `DerbyStateStore`,
+  `PostgresStateStore`, `ApprovalService.useGrant/attachReceipt/putDecided` and the pending-preview
+  merge in `request`.
+- **Tests:** `ControlsTest.compareAndSetIsSingleWinnerUnderConcurrency`,
+  `DerbyStateStoreTest.compareAndSetWinsOnceAndMismatchesFail`, `ApprovalGrantTest`,
+  `ApprovalRaceTest` (receipt during decision; stale CAS after decision).
+- **Limit:** one key at a time. Multi-key atomicity with the audit journal is out of scope.
 
 ## F59. Group-commit the audit journal under concurrency
 

@@ -95,7 +95,6 @@ public final class ApprovalService {
   private static final String VOTE_CLAIM = "approval-vote-claim:";
   private static final String GRANT = "approval-grant:";
   private static final String GRANT_ID = "approval-grant-id:";
-  private static final String GRANT_USE = "approval-grant-use:";
 
   /** New approval requests one caller may open per hour. */
   public static final long MAX_NEW_REQUESTS_PER_HOUR = 100;
@@ -112,11 +111,14 @@ public final class ApprovalService {
   static final int SCAN_LIMIT = 5000;
 
   /**
-   * How much longer a single-use marker (a decision, a vote, a grant use) lives than what it
-   * guards. A decision that passed the expiry check just before the request expired must still find
-   * the earlier decision's marker, and a grant use must find the markers of the uses before it.
+   * How much longer a single-use marker (a decision or a vote) lives than what it guards. A
+   * decision that passed the expiry check just before the request expired must still find the
+   * earlier decision's marker.
    */
   static final Duration MARKER_MARGIN = Duration.ofMinutes(5);
+
+  /** Retries when compare-and-set loses to a concurrent writer of the same key. */
+  private static final int CAS_ATTEMPTS = 32;
 
   /** Largest quorum a class or source may ask for. */
   public static final int MAX_QUORUM = 10;
@@ -458,7 +460,8 @@ public final class ApprovalService {
       // A grant ends at its end time: a call at that instant is not covered.
       return Optional.empty();
     }
-    if (store.scan(GRANT_USE + id + ":", (int) (maxUses + 1)).size() >= maxUses) {
+    long used = grantUses(g);
+    if (used >= maxUses) {
       return Optional.empty();
     }
     return Optional.of(new GrantUse(id, String.valueOf(g.get("approver")), maxUses, expiresAt));
@@ -468,11 +471,11 @@ public final class ApprovalService {
    * Takes one use of the grant and checks the grant in the same operation: a use is given only
    * while the grant is in force (not ended, not revoked, not replaced) and a use is left.
    *
-   * <p>One atomic store operation decides who gets a use: the put-if-absent of a use marker.
-   * Markers outlive the grant, so a use can never be taken twice, not even by calls that arrive as
-   * the grant ends. The grant is read again after the marker is stored, so a use that would land at
-   * or after the end time, or after a revocation, is refused although {@link #grantFor} passed a
-   * moment earlier. A refused use keeps its marker: the error is towards fewer uses, never more.
+   * <p>One compare-and-set on the grant record decides who gets a use: the stored {@code uses}
+   * count advances only when the grant is still present with the value just read. A use that would
+   * land at or after the end time, or after a revocation, is refused although {@link #grantFor}
+   * passed a moment earlier. A refused use that already advanced the count stays advanced: the
+   * error is towards fewer uses, never more.
    *
    * @return the number of this use (1 for the first), or 0 when the grant covers no further call
    */
@@ -480,15 +483,47 @@ public final class ApprovalService {
     if (!clock.instant().isBefore(grant.expiresAt())) {
       return 0;
     }
-    Instant markerExpiry = grant.expiresAt().plus(MARKER_MARGIN);
-    for (int k = 1; k <= (int) grant.maxUses(); k++) { // safe: maxUses <= 100
-      if (store.putIfAbsent(GRANT_USE + grant.grantId() + ":" + k, "1", markerExpiry)) {
-        return loadGrant(grant.grantId()) != null && clock.instant().isBefore(grant.expiresAt())
-            ? k
+    Optional<String> key = store.get(GRANT_ID + grant.grantId());
+    if (key.isEmpty()) {
+      return 0;
+    }
+    String grantKey = GRANT + key.get();
+    for (int attempt = 0; attempt < CAS_ATTEMPTS; attempt++) {
+      Optional<String> raw = store.get(grantKey);
+      if (raw.isEmpty()) {
+        return 0;
+      }
+      Map<String, Object> g = Json.parseObject(raw.get());
+      if (!grant.grantId().equals(g.get("id"))
+          || !(g.get("expiresAt") instanceof String exp)
+          || JsonValues.integral(g.get("maxUses")) == null) {
+        return 0;
+      }
+      Instant expiresAt = Instant.parse(exp);
+      if (!clock.instant().isBefore(expiresAt)) {
+        return 0;
+      }
+      long maxUses = JsonValues.integral(g.get("maxUses"));
+      long used = grantUses(g);
+      if (used >= maxUses || used >= grant.maxUses()) {
+        return 0;
+      }
+      long next = used + 1;
+      Map<String, Object> updated = new LinkedHashMap<>(g);
+      updated.put("uses", next);
+      if (store.compareAndSet(grantKey, raw.get(), Json.write(updated), expiresAt)) {
+        // Expiry or revoke between the CAS and this check still refuses the call; the count stays.
+        return clock.instant().isBefore(expiresAt) && loadGrant(grant.grantId()) != null
+            ? (int) next
             : 0;
       }
     }
     return 0;
+  }
+
+  private static long grantUses(Map<String, Object> g) {
+    Long used = JsonValues.integral(g.get("uses"));
+    return used == null ? 0L : used;
   }
 
   /**
@@ -533,19 +568,28 @@ public final class ApprovalService {
         if (Status.PENDING.name().equals(r.get("status"))
             && evidence != null
             && evidence.containsKey("preview")
-            && !(r.get("evidence") instanceof Map<?, ?> ev && ev.containsKey("preview"))
-            // Not while a decision is being made: writing the record read above would undo it.
-            && store.get(DECIDED + r.get("id")).isEmpty()) {
-          Map<String, Object> merged = new LinkedHashMap<>(r);
-          Map<String, Object> ev = new LinkedHashMap<>();
-          if (r.get("evidence") instanceof Map<?, ?> old) {
-            old.forEach((k, v) -> ev.put(String.valueOf(k), v));
+            && !(r.get("evidence") instanceof Map<?, ?> ev && ev.containsKey("preview"))) {
+          Optional<String> raw = store.get(REQ + r.get("id"));
+          if (raw.isPresent()) {
+            Map<String, Object> current = Json.parseObject(raw.get());
+            if (Status.PENDING.name().equals(current.get("status"))
+                && !(current.get("evidence") instanceof Map<?, ?> curEv
+                    && curEv.containsKey("preview"))) {
+              Map<String, Object> merged = new LinkedHashMap<>(current);
+              Map<String, Object> ev = new LinkedHashMap<>();
+              if (current.get("evidence") instanceof Map<?, ?> old) {
+                old.forEach((k, v) -> ev.put(String.valueOf(k), v));
+              }
+              ev.put("preview", evidence.get("preview"));
+              merged.put("evidence", ev);
+              Instant exp = Instant.parse((String) current.get("expiresAt"));
+              // Compare-and-set: a decision that landed after the read keeps the decided record.
+              if (store.compareAndSet(REQ + r.get("id"), raw.get(), Json.write(merged), exp)) {
+                return view(merged, false);
+              }
+            }
           }
-          ev.put("preview", evidence.get("preview"));
-          merged.put("evidence", ev);
-          Instant exp = Instant.parse((String) r.get("expiresAt"));
-          store.put(REQ + r.get("id"), Json.write(merged), exp);
-          return view(merged, false);
+          return view(load(existing.get()).orElse(r), false);
         }
         return view(r, false);
       }
@@ -730,6 +774,7 @@ public final class ApprovalService {
     g.put("createdAt", now.toString());
     g.put("expiresAt", grantExp.toString());
     g.put("maxUses", maxUses);
+    g.put("uses", 0L);
     store.put(GRANT + key, Json.write(g), grantExp);
     store.put(GRANT_ID + grantId, key, grantExp);
 
@@ -844,10 +889,7 @@ public final class ApprovalService {
     Map<String, Object> v = new LinkedHashMap<>(g);
     v.remove("caller");
     v.remove("scope");
-    Long maxUses = JsonValues.integral(g.get("maxUses"));
-    if (maxUses != null) {
-      v.put("uses", (long) store.scan(GRANT_USE + g.get("id") + ":", (int) (maxUses + 1)).size());
-    }
+    v.put("uses", grantUses(g));
     return v;
   }
 
@@ -984,19 +1026,28 @@ public final class ApprovalService {
   }
 
   /**
-   * Stores a decided request and makes sure the decision stays stored. A preview or a kept receipt
-   * that the requester's call was writing at the same moment replaces the whole record, and would
-   * leave a decided request looking pending with nobody able to decide it again. The record is read
-   * back and written once more when that happened. Without a compare-and-set in the state store
-   * this narrows the interleaving; it cannot exclude it.
+   * Stores a decided request with compare-and-set so a concurrent preview or receipt write that
+   * still held the pending JSON cannot leave the request looking pending after the decision.
    */
   private void putDecided(String id, Map<String, Object> decided, Instant expiresAt) {
+    String key = REQ + id;
     String json = Json.write(decided);
-    store.put(REQ + id, json, expiresAt);
-    Optional<Map<String, Object>> stored = load(id);
-    if (stored.isPresent() && !decided.get("status").equals(stored.get().get("status"))) {
-      store.put(REQ + id, json, expiresAt);
+    for (int attempt = 0; attempt < CAS_ATTEMPTS; attempt++) {
+      Optional<String> current = store.get(key);
+      if (current.isEmpty()) {
+        store.put(key, json, expiresAt);
+        return;
+      }
+      if (store.compareAndSet(key, current.get(), json, expiresAt)) {
+        return;
+      }
+      Optional<Map<String, Object>> stored = load(id);
+      if (stored.isPresent() && decided.get("status").equals(stored.get().get("status"))) {
+        return;
+      }
     }
+    // Last resort: the decision marker already won; keep the decided body stored.
+    store.put(key, json, expiresAt);
   }
 
   /** Requester or approver view of one request; the token is shown only to the requester. */
@@ -1342,22 +1393,22 @@ public final class ApprovalService {
     if (id.isEmpty() || receipt == null) {
       return false;
     }
-    Optional<Map<String, Object>> rec = load(id.get());
-    if (rec.isEmpty()
-        || !Status.PENDING.name().equals(rec.get().get("status"))
-        || !caller.principalKey().equals(rec.get().get("caller"))) {
+    String key = REQ + id.get();
+    Optional<String> raw = store.get(key);
+    if (raw.isEmpty()) {
       return false;
     }
-    if (store.get(DECIDED + id.get()).isPresent()) {
-      // A decision is being made: writing the record read above would put it back to pending.
+    Map<String, Object> rec = Json.parseObject(raw.get());
+    if (!Status.PENDING.name().equals(rec.get("status"))
+        || !caller.principalKey().equals(rec.get("caller"))) {
       return false;
     }
-    Map<String, Object> updated = new LinkedHashMap<>(rec.get());
+    Map<String, Object> updated = new LinkedHashMap<>(rec);
     updated.put("receipt", receipt);
     updated.put("receiptOrigin", "gateway");
-    store.put(
-        REQ + id.get(), Json.write(updated), Instant.parse((String) updated.get("expiresAt")));
-    return true;
+    Instant expiresAt = Instant.parse((String) updated.get("expiresAt"));
+    // Compare-and-set: a decision that replaced the pending JSON keeps the decided record.
+    return store.compareAndSet(key, raw.get(), Json.write(updated), expiresAt);
   }
 
   /**

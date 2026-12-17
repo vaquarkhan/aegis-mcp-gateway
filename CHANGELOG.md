@@ -16,6 +16,10 @@
 # Changelog
 
 ## 2.0.0 (unreleased)
+- **StateStore compare-and-set (#177):** `StateStore.compareAndSet` on memory, Derby and
+  PostgreSQL. Grant use advances the grant's stored `uses` count in one CAS; preview/receipt
+  writes and decisions CAS the request record so a concurrent stale pending write cannot undo a
+  decision. See F61.
 - **Audit journal group commit (#175):** with `audit.fsync` on, concurrent appends share one
   `force` for records that join the gather window; each caller still returns only after its own
   record is durable (S7). See F59.

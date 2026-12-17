@@ -98,6 +98,25 @@ public final class InMemoryStateStore implements HighWaterStateStore {
   }
 
   @Override
+  public boolean compareAndSet(String key, String expected, String newValue, Instant expiresAt) {
+    if (expected == null || newValue == null) {
+      return false;
+    }
+    Instant now = clock.instant();
+    AtomicBoolean stored = new AtomicBoolean(false);
+    entries.compute(
+        key,
+        (k, cur) -> {
+          if (cur == null || !cur.live(now) || !expected.equals(cur.value())) {
+            return cur;
+          }
+          stored.set(true);
+          return new Entry(newValue, expiresAt);
+        });
+    return stored.get();
+  }
+
+  @Override
   public Optional<String> get(String key) {
     Entry e = entries.get(key);
     if (e == null) {

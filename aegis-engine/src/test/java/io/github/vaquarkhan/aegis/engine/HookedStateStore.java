@@ -31,7 +31,8 @@ final class HookedStateStore implements StateStore {
   enum Op {
     GET,
     PUT,
-    PUT_IF_ABSENT
+    PUT_IF_ABSENT,
+    COMPARE_AND_SET
   }
 
   private final StateStore delegate;
@@ -84,6 +85,14 @@ final class HookedStateStore implements StateStore {
     take(Op.PUT, key, true).run();
     delegate.put(key, value, expiresAt);
     take(Op.PUT, key, false).run();
+  }
+
+  @Override
+  public boolean compareAndSet(String key, String expected, String newValue, Instant expiresAt) {
+    take(Op.COMPARE_AND_SET, key, true).run();
+    boolean stored = delegate.compareAndSet(key, expected, newValue, expiresAt);
+    take(Op.COMPARE_AND_SET, key, false).run();
+    return stored;
   }
 
   @Override

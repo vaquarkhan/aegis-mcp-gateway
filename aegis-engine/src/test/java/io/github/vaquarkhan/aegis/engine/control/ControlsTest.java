@@ -142,6 +142,39 @@ class ControlsTest {
   }
 
   @Test
+  void compareAndSetIsSingleWinnerUnderConcurrency() throws Exception {
+    InMemoryStateStore s = new InMemoryStateStore();
+    Instant exp = Instant.now().plusSeconds(60);
+    assertTrue(s.putIfAbsent("k", "v0", exp));
+    AtomicInteger winners = new AtomicInteger();
+    Thread[] ts = new Thread[16];
+    CountDownLatch go = new CountDownLatch(1);
+    for (int i = 0; i < ts.length; i++) {
+      final int n = i;
+      ts[i] =
+          new Thread(
+              () -> {
+                try {
+                  go.await();
+                } catch (InterruptedException e) {
+                  return;
+                }
+                if (s.compareAndSet("k", "v0", "v" + n, exp)) {
+                  winners.incrementAndGet();
+                }
+              });
+      ts[i].start();
+    }
+    go.countDown();
+    for (Thread t : ts) {
+      t.join();
+    }
+    assertEquals(1, winners.get());
+    assertFalse(s.compareAndSet("k", "v0", "nope", exp));
+    assertTrue(s.get("k").orElseThrow().startsWith("v"));
+  }
+
+  @Test
   void ipv6TransitionPrefixesAreClassifiedByTheirEmbeddedIpv4() throws Exception {
     // NAT64 64:ff9b::a9fe:a9fe -> 169.254.169.254 (cloud metadata)
     assertEquals(

@@ -345,8 +345,9 @@ flowchart LR
 
 `StateStore` holds single-use approval and receipt nonces, pending approvals with their evidence,
 kept preview receipts and quorum votes, grants and their use counts, rate and budget windows,
-and, when supported, signed-file serial high-water marks. Each store operation is atomic, but a sequence
-of operations is not one transaction. TOFU tool and prompt pins are maintained by `CatalogIntegrity`
+and, when supported, signed-file serial high-water marks. Each store operation is atomic
+(`putIfAbsent`, `compareAndSet`, `take`, `tryAcquire`, and so on), but a sequence of operations is
+not one transaction. TOFU tool and prompt pins are maintained by `CatalogIntegrity`
 and optionally persisted to `catalog.pinFile`; they are not stored by `StateStore` or shared through
 PostgreSQL. `state.type` selects the store (see [CONFIGURATION.md](CONFIGURATION.md#state)):
 
