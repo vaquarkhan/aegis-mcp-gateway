@@ -153,6 +153,10 @@ public final class ApprovalService {
   private final String gatewayName;
   private volatile boolean promoteOnRetry;
   private volatile ApprovalNotifier notifier;
+
+  /** Base URL of the reference approver console; null when notifications carry no deep links. */
+  private volatile String consoleUrl;
+
   private volatile Map<ToolClass, Integer> quorum = Map.of();
   private volatile Map<String, Map<ToolClass, Integer>> quorumBySource = Map.of();
   private volatile GrantSettings grants;
@@ -1444,6 +1448,18 @@ public final class ApprovalService {
   }
 
   /**
+   * Sets the base URL of the reference approver console used to build deep links in notification
+   * events ({@code openUrl}, and for a new request {@code approveUrl} / {@code declineUrl}). Null
+   * or blank turns the links off. The URL must already be validated by the host: absolute http(s),
+   * no userinfo, no fragment. Links carry only the request id (and an optional intent hint); never
+   * a credential. The decision still needs the approver's own authenticated call.
+   */
+  public ApprovalService consoleUrl(String url) {
+    this.consoleUrl = url == null || url.isBlank() ? null : url.trim();
+    return this;
+  }
+
+  /**
    * Sets how many different approvers a request needs before it is approved (one by default).
    *
    * @param byClass tool class to the number of approvers, for every source
@@ -1564,10 +1580,33 @@ public final class ApprovalService {
         e.put("grantId", grant.get("id"));
         e.put("grantExpiresAt", grant.get("expiresAt"));
       }
+      // Deep links into the reference console: request id only, never a token or credential.
+      String base = consoleUrl;
+      Object id = request.get("id");
+      if (base != null && id instanceof String rid && !rid.isBlank()) {
+        e.put("openUrl", consoleLink(base, rid, null));
+        if (ApprovalNotifier.REQUESTED.equals(event)) {
+          e.put("approveUrl", consoleLink(base, rid, "approve"));
+          e.put("declineUrl", consoleLink(base, rid, "decline"));
+        }
+      }
       n.notify(e);
     } catch (RuntimeException ex) {
       LOG.log(System.Logger.Level.WARNING, "approval notifier failed for " + event, ex);
     }
+  }
+
+  /**
+   * Builds a console deep link. The fragment names the request and an optional intent; it never
+   * carries a credential. {@code intent} is {@code approve}, {@code decline}, or null to open only.
+   */
+  static String consoleLink(String base, String requestId, String intent) {
+    StringBuilder link = new StringBuilder(base);
+    link.append("#request=").append(requestId);
+    if (intent != null && !intent.isBlank()) {
+      link.append("&intent=").append(intent);
+    }
+    return link.toString();
   }
 
   /** True when the requester's repeat of an approved call uses the stored token. */

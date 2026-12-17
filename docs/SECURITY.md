@@ -146,6 +146,10 @@ These are documented limits, not vulnerabilities:
   to the caller and the action and is single use, but the first repeat runs whoever on the caller's
   side sends it, for example any agent behind a model gateway that names the same user. Leave it
   off where requesters can reach the admin API.
+- **Notification deep links are not credentials.** With `approval.notify.consoleUrl` (F62) the
+  event may carry `openUrl` / `approveUrl` / `declineUrl` that name only the approval request id.
+  Forwarding a link does not approve; the console still needs the approver's own authenticated call,
+  and separation of duties and quorum still apply.
 - **Approver notification is best effort.** `approval.notify` (F49) tries each event twice and then
   gives it up, so an event can be lost and the queue stays the source of truth. The event carries
   the requester and the resource names, as they are, to the configured URL. The receiver must check

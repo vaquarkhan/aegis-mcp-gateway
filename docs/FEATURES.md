@@ -856,7 +856,8 @@ Each entry has five parts:
   validation, a down receiver), `test_approval_notify_receiver.py`.
 - **Limit:** best effort: an event can be lost, and the queue stays the source of truth. One
   endpoint, a small bounded sending pool. Nothing can be decided from a notification. A receiver
-  has to refuse a `deliveryId` it has seen; the reference receiver does.
+  has to refuse a `deliveryId` it has seen; the reference receiver does. Deep links into the
+  console are optional (`approval.notify.consoleUrl`, F62).
 
 ## F50. Preview on hold
 
@@ -1042,6 +1043,23 @@ F48 to F55 were run end to end with a stock client in [responsible-ai/responcibl
   `DerbyStateStoreTest.compareAndSetWinsOnceAndMismatchesFail`, `ApprovalGrantTest`,
   `ApprovalRaceTest` (receipt during decision; stale CAS after decision).
 - **Limit:** one key at a time. Multi-key atomicity with the audit journal is out of scope.
+
+## F62. Approve or decline from chat and mail
+
+- **Issue:** approvers were told of a request by a signed notification, but still had to find the
+  queue themselves before deciding.
+- **Solution:** optional `approval.notify.consoleUrl` adds `openUrl` on every notification event,
+  and `approveUrl` / `declineUrl` on `APPROVAL_REQUESTED`. Each link opens the reference console on
+  that request (`#request=<id>`, with an optional `intent` that focuses Approve or Decline). The
+  link carries only the request id; never a token. The decision still needs the approver's own
+  authenticated call; separation of duties and quorum still hold. The reference receiver prints the
+  Approve / Decline URLs for a mail or chat bridge.
+- **Design:** `ApprovalService.consoleUrl` / `consoleLink`, `GatewayFactory` (`approval.notify.consoleUrl`),
+  `console.js` fragment `intent`, `adopters/hooks/approval_notify_receiver.py`.
+- **Tests:** `ApprovalNotifyTest`, `ApprovalNotifyConfigTest`, `console.test.js`,
+  `test_approval_notify_receiver.py`.
+- **Limit:** the gateway does not talk to Slack, Teams or a mail provider; the receiver (or another
+  bridge) turns the URLs into buttons. An intent never auto-submits a decision.
 
 ## F60. Tell a full approval queue apart from a normal hold
 

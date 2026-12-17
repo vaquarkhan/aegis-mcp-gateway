@@ -61,6 +61,26 @@ class VerifyTest(unittest.TestCase):
         decided = dict(EVENT, event="APPROVAL_DECIDED", status="APPROVED", decidedBy="fiona,gary")
         self.assertIn("APPROVED, decided by fiona,gary", receiver.summary(decided))
 
+    def test_the_summary_carries_console_deep_links_when_present(self):
+        linked = dict(
+            EVENT,
+            openUrl="https://approvals.example.org/#request=apr_0123",
+            approveUrl="https://approvals.example.org/#request=apr_0123&intent=approve",
+            declineUrl="https://approvals.example.org/#request=apr_0123&intent=decline",
+        )
+        line = receiver.summary(linked)
+        self.assertIn("Approve: https://approvals.example.org/#request=apr_0123&intent=approve", line)
+        self.assertIn("Decline: https://approvals.example.org/#request=apr_0123&intent=decline", line)
+        self.assertNotIn("token=", line)
+        decided = dict(
+            EVENT,
+            event="APPROVAL_DECIDED",
+            status="APPROVED",
+            decidedBy="fiona",
+            openUrl="https://approvals.example.org/#request=apr_0123",
+        )
+        self.assertIn("Open: https://approvals.example.org/#request=apr_0123", receiver.summary(decided))
+
     def test_a_resource_cannot_word_the_notice(self):
         # A resource is text the caller (or a backend) chose. It is quoted, made printable and
         # shortened, so it reads as a value and not as part of the sentence.
