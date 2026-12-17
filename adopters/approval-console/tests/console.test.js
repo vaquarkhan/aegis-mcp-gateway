@@ -310,20 +310,30 @@ test('checkSource() takes one path segment', function () {
 
 /* ---------- deep link ---------- */
 
-test('parseFragment() reads a request id and a source, and nothing else', function () {
+test('parseFragment() reads a request id, a source and an intent, and nothing else', function () {
   const id = 'apr_8a56e7babab7d7de1a53193f645fd08b';
-  assert.deepEqual(c.parseFragment('#request=' + id), {requestId: id, source: '', demo: null, ignored: false});
-  assert.deepEqual(c.parseFragment('#' + id), {requestId: id, source: '', demo: null, ignored: false});
-  assert.deepEqual(c.parseFragment('#source=demo&request=' + id), {requestId: id, source: 'demo', demo: null, ignored: false});
-  assert.deepEqual(c.parseFragment(''), {requestId: '', source: '', demo: null, ignored: false});
-  assert.deepEqual(c.parseFragment('#demo'), {requestId: '', source: '', demo: 'queue', ignored: false});
-  assert.deepEqual(c.parseFragment('#demo=grants'), {requestId: '', source: '', demo: 'grants', ignored: false});
+  assert.deepEqual(c.parseFragment('#request=' + id),
+    {requestId: id, source: '', intent: '', demo: null, ignored: false});
+  assert.deepEqual(c.parseFragment('#' + id),
+    {requestId: id, source: '', intent: '', demo: null, ignored: false});
+  assert.deepEqual(c.parseFragment('#source=demo&request=' + id),
+    {requestId: id, source: 'demo', intent: '', demo: null, ignored: false});
+  assert.deepEqual(c.parseFragment('#request=' + id + '&intent=approve'),
+    {requestId: id, source: '', intent: 'approve', demo: null, ignored: false});
+  assert.deepEqual(c.parseFragment('#request=' + id + '&intent=decline'),
+    {requestId: id, source: '', intent: 'decline', demo: null, ignored: false});
+  assert.deepEqual(c.parseFragment(''),
+    {requestId: '', source: '', intent: '', demo: null, ignored: false});
+  assert.deepEqual(c.parseFragment('#demo'),
+    {requestId: '', source: '', intent: '', demo: 'queue', ignored: false});
+  assert.deepEqual(c.parseFragment('#demo=grants'),
+    {requestId: '', source: '', intent: '', demo: 'grants', ignored: false});
 });
 
 test('parseFragment() ignores a token and anything malformed, and says so', function () {
   const id = 'apr_8a56e7babab7d7de1a53193f645fd08b';
   const got = c.parseFragment('#request=' + id + '&access_token=SECRETSECRET');
-  assert.deepEqual(got, {requestId: id, source: '', demo: null, ignored: true});
+  assert.deepEqual(got, {requestId: id, source: '', intent: '', demo: null, ignored: true});
   assert.ok(JSON.stringify(got).indexOf('SECRET') < 0);
   assert.equal(c.parseFragment('#token=SECRETSECRET').ignored, true);
   assert.equal(c.parseFragment('#request=apr_XYZ').requestId, '');
@@ -332,11 +342,18 @@ test('parseFragment() ignores a token and anything malformed, and says so', func
   assert.equal(c.parseFragment('#source=a%2Fb').source, '');
   assert.equal(c.parseFragment('#source=%E0%A4%A').source, '');
   assert.equal(c.parseFragment('#demo=<script>').demo, null);
+  assert.equal(c.parseFragment('#request=' + id + '&intent=approve&token=x').ignored, true);
+  assert.equal(c.parseFragment('#request=' + id + '&intent=approve&token=x').intent, 'approve');
+  assert.equal(c.parseFragment('#intent=approve').intent, 'approve');
+  assert.equal(c.parseFragment('#intent=other').intent, '');
+  assert.equal(c.parseFragment('#intent=other').ignored, true);
 });
 
-test('buildFragment() writes only ids', function () {
+test('buildFragment() writes only ids and an intent hint', function () {
   const id = 'apr_8a56e7babab7d7de1a53193f645fd08b';
   assert.equal(c.buildFragment({requestId: id, source: 'demo'}), '#request=' + id + '&source=demo');
+  assert.equal(c.buildFragment({requestId: id, intent: 'approve'}),
+    '#request=' + id + '&intent=approve');
   assert.equal(c.buildFragment({requestId: 'bad', source: 'a/b'}), '');
   assert.equal(c.buildFragment({demo: 'queue'}), '#demo');
   assert.equal(c.buildFragment({demo: 'grants', requestId: id}), '#demo=grants&request=' + id);

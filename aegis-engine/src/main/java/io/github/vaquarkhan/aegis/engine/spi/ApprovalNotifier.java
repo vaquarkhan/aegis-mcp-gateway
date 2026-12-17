@@ -24,9 +24,10 @@ import java.util.Map;
  * <p>A notifier is an observer. It cannot change a decision, and a notifier that fails or blocks
  * must never change the outcome of a tool call or of an approver's decision: implementations hand
  * the event off and return at once. The event carries what identifies the request (id, source,
- * tool, class, resources, requester, expiry, the request id of the originating call) and never the
- * arguments, the preview, the approval token or the dry-run receipt. A receiver that needs those
- * reads them from the admin API as the approver.
+ * tool, class, resources, requester, expiry, the request id of the originating call) and, when
+ * configured, deep links into the reference console that name only that request id. It never
+ * carries the arguments, the preview, the approval token or the dry-run receipt. A receiver that
+ * needs those reads them from the admin API as the approver.
  */
 @FunctionalInterface
 public interface ApprovalNotifier {

@@ -51,6 +51,7 @@ class ApprovalNotifyTest {
     EngineFixture f = new EngineFixture();
     List<Map<String, Object>> told = new ArrayList<>();
     f.approvals.notifier(told::add);
+    f.approvals.consoleUrl("https://approvals.example.org/");
     String id;
     try (CorrelationId.Scope ignored = CorrelationId.bind("req-opened-it")) {
       id = requestId(f.engine.call(OPERATOR, create("orders")));
@@ -62,12 +63,28 @@ class ApprovalNotifyTest {
     assertEquals("olga", told.get(0).get("requester"));
     assertEquals(List.of("kafka:topic:orders"), told.get(0).get("resources"));
     assertEquals("req-opened-it", told.get(0).get("correlationId"));
+    assertEquals(
+        "https://approvals.example.org/#request=" + id,
+        told.get(0).get("openUrl"),
+        String.valueOf(told.get(0)));
+    assertEquals(
+        "https://approvals.example.org/#request=" + id + "&intent=approve",
+        told.get(0).get("approveUrl"));
+    assertEquals(
+        "https://approvals.example.org/#request=" + id + "&intent=decline",
+        told.get(0).get("declineUrl"));
 
     f.approvals.decide(id, APPROVER, true);
     assertEquals(2, told.size());
     assertEquals("APPROVAL_DECIDED", told.get(1).get("event"));
     assertEquals("APPROVED", told.get(1).get("status"));
     assertEquals("bob", told.get(1).get("decidedBy"));
+    assertEquals(
+        "https://approvals.example.org/#request=" + id,
+        told.get(1).get("openUrl"),
+        String.valueOf(told.get(1)));
+    assertFalse(told.get(1).containsKey("approveUrl"), "a decided event has no approve action");
+    assertFalse(told.get(1).containsKey("declineUrl"), "a decided event has no decline action");
     // Each event has an id of its own, so a receiver can tell a repeat or a replay from a new one.
     for (Map<String, Object> event : told) {
       assertTrue(
@@ -79,6 +96,9 @@ class ApprovalNotifyTest {
           List.of("evidence", "token", "receipt", "binding", "caller", "arguments")) {
         assertFalse(event.containsKey(secret), secret + " must not be in " + event);
       }
+      String open = String.valueOf(event.get("openUrl"));
+      assertFalse(
+          open.contains("token") || open.contains("Token") || open.contains("Bearer"), open);
     }
 
     // A notifier that fails changes nothing.

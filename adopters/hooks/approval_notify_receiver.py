@@ -30,9 +30,12 @@ What the gateway sends:
     X-Aegis-Signature: sha256=<hex HMAC-SHA256 of "<timestamp>.<body>" with the shared key>
 
 The event names the request (id, source, tool, class, resources, requester, expiry, the request id
-of the originating call) and carries a deliveryId that is unique to the event. It holds no argument
-map and no preview. To show those, call the Aegis admin API as the approver:
-GET /aegis/v1/approvals/<approvalRequestId>.
+of the originating call) and carries a deliveryId that is unique to the event. When the gateway was
+configured with approval.notify.consoleUrl it also carries openUrl and, for a new request,
+approveUrl and declineUrl: deep links into the reference console that name only the request id
+(and an intent hint). They never carry a credential; the decision still needs the approver's own
+authenticated call. The event holds no argument map and no preview. To show those, call the Aegis
+admin API as the approver: GET /aegis/v1/approvals/<approvalRequestId>.
 
 The resources are values taken from the call's arguments (and from a backend lookup when one is
 configured). They are sent as they are, so the summary quotes and shortens them.
@@ -117,7 +120,7 @@ def summary(event):
     on = ", ".join('"%s"' % shown(r) for r in (event.get("resources") or [])) or "no named resource"
     if event.get("event") == "APPROVAL_REQUESTED":
         need = event.get("approvalsNeeded")
-        return "%s asks to run %s on %s. Request %s for source %s, open until %s%s." % (
+        line = "%s asks to run %s on %s. Request %s for source %s, open until %s%s." % (
             who,
             what,
             on,
@@ -126,7 +129,16 @@ def summary(event):
             event.get("expiresAt"),
             ", needs %s approvers" % need if need else "",
         )
-    return "Request %s by %s for %s on %s is %s, decided by %s." % (
+        # Deep links (request id only) for mail/chat: open, or focus Approve / Decline in the console.
+        approve = event.get("approveUrl")
+        decline = event.get("declineUrl")
+        open_url = event.get("openUrl")
+        if approve and decline:
+            line += " Approve: %s Decline: %s" % (approve, decline)
+        elif open_url:
+            line += " Open: %s" % open_url
+        return line
+    line = "Request %s by %s for %s on %s is %s, decided by %s." % (
         event.get("approvalRequestId"),
         who,
         what,
@@ -134,6 +146,9 @@ def summary(event):
         event.get("status"),
         event.get("decidedBy"),
     )
+    if event.get("openUrl"):
+        line += " Open: %s" % event.get("openUrl")
+    return line
 
 
 def make_handler(key, log_path, out=sys.stdout):

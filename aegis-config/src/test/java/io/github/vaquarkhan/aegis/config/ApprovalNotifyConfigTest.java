@@ -297,6 +297,27 @@ class ApprovalNotifyConfigTest {
           good.replace("\"keyEnv\": \"NOTIFY_KEY\"", "\"keyEnv\": \"NOTIFY_KEY\", \"extra\": true"),
           "unknown key");
       mistakes.put(good.replace("http://127.0.0.1:18092/hook", "not a uri"), "approval.notify.url");
+      mistakes.put(
+          good.replace(
+              "\"keyEnv\": \"NOTIFY_KEY\"",
+              "\"keyEnv\": \"NOTIFY_KEY\", \"consoleUrl\": \"https://user:pass@approvals.example.org/\""),
+          "approval.notify.consoleUrl must not carry a user or password");
+      mistakes.put(
+          good.replace(
+              "\"keyEnv\": \"NOTIFY_KEY\"",
+              "\"keyEnv\": \"NOTIFY_KEY\", \"consoleUrl\": \"https://approvals.example.org/#x\""),
+          "approval.notify.consoleUrl must not carry a fragment");
+      mistakes.put(
+          good.replace(
+              "\"keyEnv\": \"NOTIFY_KEY\"",
+              "\"keyEnv\": \"NOTIFY_KEY\", \"consoleUrl\": \"ftp://approvals.example.org/\""),
+          "approval.notify.consoleUrl must be an http or https URL");
+      mistakes.put(
+          good.replace("\"url\": \"http://127.0.0.1:18092/hook\", ", "")
+              .replace(
+                  "\"keyEnv\": \"NOTIFY_KEY\"",
+                  "\"consoleUrl\": \"https://approvals.example.org/\", \"keyEnv\": \"NOTIFY_KEY\""),
+          "approval.notify.url is required");
       for (Map.Entry<String, String> m : mistakes.entrySet()) {
         ConfigException e =
             assertThrows(

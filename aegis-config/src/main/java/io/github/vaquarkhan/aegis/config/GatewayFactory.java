@@ -552,6 +552,7 @@ public final class GatewayFactory {
     URI notifyUrl = null;
     byte[] notifyKey = null;
     Duration notifyTimeout = Duration.ofMillis(notifyNode.integer("timeoutMs", 2000));
+    String notifyConsoleUrl = null;
     if (notifyNode.has("url")) {
       try {
         notifyUrl = new URI(notifyNode.requiredString("url"));
@@ -580,7 +581,12 @@ public final class GatewayFactory {
       if (notifyTimeout.toMillis() < 100 || notifyTimeout.toMillis() > 30_000) {
         throw notifyNode.error("timeoutMs", "must be between 100 and 30000");
       }
-    } else if (notifyNode.has("keyEnv") || notifyNode.has("timeoutMs")) {
+      if (notifyNode.has("consoleUrl")) {
+        notifyConsoleUrl = parseNotifyConsoleUrl(notifyNode);
+      }
+    } else if (notifyNode.has("keyEnv")
+        || notifyNode.has("timeoutMs")
+        || notifyNode.has("consoleUrl")) {
       throw notifyNode.error("url", "is required when approval.notify is configured");
     }
     boolean checkArgumentUrls = egress.bool("checkArgumentUrls", true);
@@ -1234,6 +1240,9 @@ public final class GatewayFactory {
               new PinnedHttp(egressGuard::pin, notifyTimeout, null, egressProxy, reuseConnections),
               notifyMetrics == null ? null : notifyMetrics::approvalNotification,
               ctx.clock()));
+      if (notifyConsoleUrl != null) {
+        approvals.consoleUrl(notifyConsoleUrl);
+      }
     }
     for (SourceBuild sb : sources) {
       int needed = approvals.largestQuorum(sb.id);
@@ -2801,6 +2810,39 @@ public final class GatewayFactory {
    * digest (O-4 B). JVM property alternative: {@code aegis.requirePluginDigest}.
    */
   public static final String REQUIRED_PLUGIN_DIGEST = "AEGIS_REQUIRE_PLUGIN_DIGEST";
+
+  /**
+   * {@code approval.notify.consoleUrl}: absolute http(s) base of the reference approver console. No
+   * userinfo (credentials), no fragment (the gateway appends {@code #request=...}), and no query
+   * string. Not checked against egress: the link is for humans and mail/chat clients, not for an
+   * outbound call from the gateway.
+   */
+  private static String parseNotifyConsoleUrl(ConfigNode notifyNode) {
+    String raw = notifyNode.requiredString("consoleUrl").strip();
+    URI uri;
+    try {
+      uri = new URI(raw);
+    } catch (URISyntaxException e) {
+      throw notifyNode.error("consoleUrl", "must be a URI");
+    }
+    if (uri.getScheme() == null
+        || (!"https".equals(uri.getScheme()) && !"http".equals(uri.getScheme()))) {
+      throw notifyNode.error("consoleUrl", "must be an http or https URL");
+    }
+    if (uri.getRawUserInfo() != null) {
+      throw notifyNode.error("consoleUrl", "must not carry a user or password");
+    }
+    if (uri.getHost() == null || uri.getHost().isBlank()) {
+      throw notifyNode.error("consoleUrl", "must name a host");
+    }
+    if (uri.getRawFragment() != null) {
+      throw notifyNode.error("consoleUrl", "must not carry a fragment; the gateway adds #request=");
+    }
+    if (uri.getRawQuery() != null) {
+      throw notifyNode.error("consoleUrl", "must not carry a query string");
+    }
+    return uri.toString();
+  }
 
   /** Decodes a 32-byte AES-256 key from 64 hex characters or base64 (standard or URL). */
   private static byte[] decodeAes256(String value, ConfigNode where) {

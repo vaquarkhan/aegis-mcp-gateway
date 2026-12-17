@@ -16,6 +16,10 @@
 # Changelog
 
 ## 2.0.0 (unreleased)
+- **Approve or decline from chat and mail (#181):** optional `approval.notify.consoleUrl` puts
+  `openUrl` / `approveUrl` / `declineUrl` on notification events so a mail or chat bridge can open
+  the reference console on that request. Links carry only the request id (and an intent hint); never
+  a credential. See F62.
 - **Approver console coverage notes (#179):** the reference console README states that Safari and
   a real screen reader were not run on the maintainer matrix, and pins HTTP 500/503 handling in
   unit tests and the browser self-test (live broken-gateway 5xx remain out of e2e).

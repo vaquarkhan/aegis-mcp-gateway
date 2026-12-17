@@ -255,11 +255,13 @@
   }
 
   /**
-   * Reads the URL fragment. It may name an approval request and a source, which are not secrets.
-   * Every other key is ignored and reported, so the caller can remove it from the address bar.
+   * Reads the URL fragment. It may name an approval request, a source and an intent hint
+   * (approve or decline), which are not secrets. Every other key is ignored and reported, so the
+   * caller can remove it from the address bar. An intent never decides: it only focuses a button
+   * after the approver has signed in; the gateway still needs their authenticated call.
    */
   function parseFragment(hash) {
-    const out = {requestId: '', source: '', demo: null, ignored: false};
+    const out = {requestId: '', source: '', intent: '', demo: null, ignored: false};
     const body = String(hash || '').replace(/^#/, '');
     if (body === '') {
       return out;
@@ -281,6 +283,8 @@
         out.requestId = value;
       } else if (key === 'source' && SOURCE_ID.test(value)) {
         out.source = value;
+      } else if (key === 'intent' && (value === 'approve' || value === 'decline')) {
+        out.intent = value;
       } else if (key === 'demo' && (value === '' || DEMO_SCENES.indexOf(value) >= 0)) {
         out.demo = value === '' ? 'queue' : value;
       } else {
@@ -300,6 +304,9 @@
     }
     if (parts && SOURCE_ID.test(parts.source || '')) {
       out.push('source=' + encodeURIComponent(parts.source));
+    }
+    if (parts && (parts.intent === 'approve' || parts.intent === 'decline')) {
+      out.push('intent=' + parts.intent);
     }
     return out.length ? '#' + out.join('&') : '';
   }
@@ -1076,7 +1083,8 @@
       pollNotBefore: 0,
       who: null,                /* the caller, from GET /whoami; null when the gateway has no such route */
       approvedHere: [],         /* used only without who: requests approved in this session */
-      pendingLink: fragment.requestId
+      pendingLink: fragment.requestId,
+      pendingIntent: fragment.intent   /* 'approve' | 'decline' | ''; focuses a button, never decides */
     };
 
     /* ---------- the shell ---------- */
@@ -1267,7 +1275,8 @@
       const wanted = buildFragment({
         demo: state.demo ? (fragment.demo || 'queue') : null,
         requestId: state.selected ? state.selected.id : state.pendingLink,
-        source: state.source
+        source: state.source,
+        intent: state.selected || state.pendingLink ? state.pendingIntent : ''
       });
       if (win.location.hash !== wanted) {
         try {
@@ -1439,6 +1448,21 @@
         state.pendingLink = '';
         openRequest(id, null);
       }
+    }
+
+    /** After a deep link with intent=approve|decline, focus that button; never auto-submit. */
+    function applyPendingIntent() {
+      const intent = state.pendingIntent;
+      if (!intent || !state.selected) {
+        return;
+      }
+      const button = detailSection.querySelector(
+        intent === 'decline' ? '.ac-button-decline' : '.ac-button-approve');
+      if (button && !button.disabled) {
+        button.focus();
+      }
+      state.pendingIntent = '';
+      writeFragment();
     }
 
     function enterWorkspace(origin) {
@@ -1811,6 +1835,7 @@
       state.selected = null;
       state.outcome = null;
       state.notice = '';
+      state.pendingIntent = '';
       clearAlert(detailAlert);
       renderDetail();
       renderQueue();
@@ -2058,6 +2083,7 @@
         actions.appendChild(toggle);
         detailSection.appendChild(form);
       }
+      applyPendingIntent();
     }
 
     /* ---------- deciding ---------- */

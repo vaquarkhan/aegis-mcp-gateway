@@ -107,7 +107,7 @@ It is an identifier and no control reads it. Headers that carry credentials or p
 | `approval.requestTtlSeconds` / `tokenTtlSeconds` | 1800 / 600 | Lifetimes |
 | `approval.advertiseControlArguments` | `true` | Show `approvalToken` / `dryRun` / `dryRunReceipt` as optional properties on write tools |
 | `approval.promoteOnRetry` | `false` | When the same caller repeats the same call after its request was approved, use the stored approval token without the caller presenting it. See [Approval without carrying a token](#approval-without-carrying-a-token) |
-| `approval.notify.url` / `keyEnv` / `timeoutMs` | - / - / 2000 | Off unless `url` is set. Posts a signed event when a request opens and when it is decided. See [Telling the approvers](#telling-the-approvers) |
+| `approval.notify.url` / `keyEnv` / `timeoutMs` / `consoleUrl` | - / - / 2000 / - | Off unless `url` is set. Posts a signed event when a request opens and when it is decided. Optional `consoleUrl` adds deep links into the reference approver console. See [Telling the approvers](#telling-the-approvers) |
 | `approval.quorum` | `{}` | Tool class to the number of different approvers a request needs, for example `{DESTRUCTIVE: 2}`. 1 to 10; a class must be in `requiredFor`. See [Approver quorum](#approver-quorum) |
 | `approval.quorumBySource` | `{}` | Source id to the same class-to-number object. Wins over `approval.quorum` for that source. Each id must be a declared source |
 | `approval.grants.maxTtlSeconds` / `maxUses` / `classes` | 3600 / 10 / `[MUTATE]` | Off unless the `grants` section is present. Lets an approver answer a request with a time-boxed grant. Hard limits: 86400 seconds and 100 uses. See [Time-boxed grants](#time-boxed-grants) |
@@ -230,6 +230,7 @@ approval:
     url: https://portal.example.org/aegis/approvals
     keyEnv: AEGIS_NOTIFY_KEY          # shared HMAC key, at least 32 bytes
     timeoutMs: 2000
+    consoleUrl: https://approvals.example.org/   # optional: deep links for mail/chat
 ```
 
 Aegis posts one JSON event when a request opens (`APPROVAL_REQUESTED`) and one when it is approved,
@@ -247,6 +248,12 @@ message or a row in a portal.
   `correlationId`, and for a decision `status`, `decidedBy`, `decidedAt` (and, for a grant,
   `grantId` and `grantExpiresAt`). It never holds the argument map, a preview, a token or a receipt. A receiver that shows those reads them from the
   admin API as the approver.
+- With `consoleUrl` set (absolute `http` or `https`, no userinfo, query or fragment), each event
+  also carries `openUrl` (`{consoleUrl}#request=<id>`). An `APPROVAL_REQUESTED` event also carries
+  `approveUrl` and `declineUrl` with `&intent=approve` or `&intent=decline`. Those links open the
+  reference console on that request and may focus a button; they never carry a credential and never
+  decide. Separation of duties and quorum still hold on the authenticated call. The reference
+  receiver prints the Approve / Decline links so a mail or chat bridge can surface them.
 - `resources` are values taken from the arguments of the call. They are sent as they are, without
   redaction. A receiver quotes them when it shows them.
 - A decision still needs the approver's own authenticated call. Nothing can be approved by
