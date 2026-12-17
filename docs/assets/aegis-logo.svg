@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Copyright 2026 Viquar Khan and the Aegis MCP Gateway contributors
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="470" height="132" viewBox="0 0 470 132" role="img" aria-labelledby="t d">
+  <title id="t">Aegis Gateway</title>
+  <desc id="d">A shield with a check mark, beside the name Aegis Gateway. Aegis governs what AI agents do at the action boundary.</desc>
+  <defs>
+    <linearGradient id="shield" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0a2b45"/>
+      <stop offset="1" stop-color="#007f9d"/>
+    </linearGradient>
+  </defs>
+  <path d="M70 14 L122 33 V74 C122 105 98 120 70 130 C42 120 18 105 18 74 V33 Z" fill="url(#shield)"/>
+  <path d="M44 71 L63 90 L98 46" fill="none" stroke="#ffffff" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="152" y="72" font-family="Segoe UI, Arial, sans-serif" font-size="54" font-weight="800" fill="#0a2b45">Aegis</text>
+  <text x="154" y="104" font-family="Segoe UI, Arial, sans-serif" font-size="19" font-weight="700" letter-spacing="7" fill="#007f9d">GATEWAY</text>
+</svg>
