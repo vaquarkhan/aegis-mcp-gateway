@@ -153,7 +153,7 @@ fact.
 - No log parsing. The audit record is the data structure.
 - No agreement about vocabulary. The [deny codes](DENY-CODES.md) and step numbers are a fixed registry;
   a hook cannot invent a wire code.
-- No per-engine work. The current deployable adapter inventory is 29 configurations and 143 tools,
+- No per-engine work. The current deployable adapter inventory is 30 configurations and 153 tools,
   and all produce records in one shape because governance lives in the engine and adapters contribute
   capability only.
 - No sampling decisions. There is no sampling.
@@ -246,11 +246,11 @@ supports that decision.
 
 ### Seam 3: a new backend, without code
 
-The deployable adapter inventory is 29 configurations and 143 tools. Twenty-six configurations are
+The deployable adapter inventory is 30 configurations and 153 tools. Twenty-six configurations are
 HTTP-only; Calcite and Hive use `jdbc`; ZooKeeper combines HTTP AdminServer commands with the
 `zookeeper` client-protocol source. Additional typed sources such as `kafka-admin` and
-`spark-connect` are plugins outside that 29-folder adapter inventory. `AdapterConfigsTest` counts every
-configured tool. `IssueTriageProfileTest` and `SecurityScansProfileTest` drive the issue-triage and security-scans tools,
+`spark-connect` are plugins outside that 30-folder adapter inventory. `AdapterConfigsTest` counts every
+configured tool. `IssueTriageProfileTest`, `SecurityScansProfileTest` and `CiCdReviewProfileTest` drive the issue-triage, security-scans and ci-cd-review tools,
 because those profiles use their own roles. A backend using another protocol is a `ToolSource` discovered by `ServiceLoader`.
 
 ### Seam 4: a new audit destination
@@ -289,7 +289,7 @@ grant, or otherwise alter the enforcement result.
 
 **An adapter cannot contribute policy.** Adapters provide tool definitions, resources, egress hosts and
 backend calls. The moment an adapter could relax a control, every adapter becomes security-critical and
-the current 29-configuration inventory could not be reviewed as capability-only data.
+the current 30-configuration inventory could not be reviewed as capability-only data.
 
 ## Part 4: worked example, end to end
 

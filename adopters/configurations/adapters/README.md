@@ -15,7 +15,7 @@
 -->
 # Aegis 2.0 adopter catalog
 
-This directory contains **29 deployable adapter configurations and 143 tools**. Each configuration now has
+This directory contains **30 deployable adapter configurations and 153 tools**. Each configuration now has
 one named directory, one executable YAML profile and one developer README:
 
 ```text
@@ -117,8 +117,8 @@ inside the topology, set `gateway.port` to `8443` and `gateway.host` to `127.0.0
 
 Atlas, AsterixDB, Cassandra, Impala, Paimon, and SkyWalking have a profile in this catalog and no kept
 run, so they have no `HOW-TO-RUN.md` and no `ide/` folder. Do not invent a server for them. Their
-READMEs say why. The issue-triage and security-scans workload profiles have no kept run either. Their `HOW-TO-RUN.md` and
-`own-host.yaml` under `examples/adopters/issue-triage/` and `examples/adopters/security-scans/` are written by hand, not captured from a run,
+READMEs say why. The issue-triage, security-scans and ci-cd-review workload profiles have no kept run either. Their `HOW-TO-RUN.md` and
+`own-host.yaml` under `examples/adopters/issue-triage/`, `examples/adopters/security-scans/` and `examples/adopters/ci-cd-review/` are written by hand, not captured from a run,
 and they have no `ide/` folder.
 
 ## Inventory and developer entry points
@@ -133,6 +133,7 @@ and they have no `ide/` folder.
 | [Burr](burr/README.md) | [`burr.yaml`](burr/burr.yaml) | Apache Burr (incubating) tracking API | http | 10 | both doors passed against Burr 0.42.0 |
 | [Calcite](calcite/README.md) | [`calcite.yaml`](calcite/calcite.yaml) | Avatica JDBC | jdbc | 6 | both doors passed against Avatica |
 | [Cassandra](cassandra/README.md) | [`cassandra.yaml`](cassandra/cassandra.yaml) | Cassandra Sidecar | http | 4 | contract route test; profile paths are not the Sidecar API |
+| [CI/CD review](ci-cd-review/README.md) | [`ci-cd-review.yaml`](ci-cd-review/ci-cd-review.yaml) | GitHub Actions REST API | http | 10 | contract-tested by `CiCdReviewProfileTest`; real two-door run not yet done |
 | [CouchDB](couchdb/README.md) | [`couchdb.yaml`](couchdb/couchdb.yaml) | CouchDB API | http | 4 | both doors passed against CouchDB 3.4.2 |
 | [Doris](doris/README.md) | [`doris.yaml`](doris/doris.yaml) | Doris Frontend | http | 4 | both doors passed against Doris 4.1.3 |
 | [Druid](druid/README.md) | [`druid.yaml`](druid/druid.yaml) | Druid APIs | http | 4 | both doors passed against Druid 28.0.1 |
@@ -157,12 +158,12 @@ and they have no `ide/` folder.
 
 ## What the tests prove
 
-`AdapterConfigsTest` loads all **29 deployable adopter profiles and 143 tools**. It verifies the
+`AdapterConfigsTest` loads all **30 deployable adopter profiles and 153 tools**. It verifies the
 configuration surface, access classes, approval flow, dry-run flow, resource extraction, policy denials
 and audit-chain integrity. HTTP profiles run through a contract route harness. That proves Aegis renders
 and governs the configured operation; it does not establish that a target product release implements
-that route. The issue-triage and security-scans profiles are counted by `AdapterConfigsTest` and driven tool by tool by
-`IssueTriageProfileTest` and `SecurityScansProfileTest`, because their sample policies have three roles and their address is a public API host.
+that route. The issue-triage, security-scans and ci-cd-review profiles are counted by `AdapterConfigsTest` and driven tool by tool by
+`IssueTriageProfileTest`, `SecurityScansProfileTest` and `CiCdReviewProfileTest`, because their sample policies have three roles and their address is a public API host.
 
 The generic converter tests use actual Apache software rather than hand-written protocol fixtures:
 

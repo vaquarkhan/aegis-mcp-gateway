@@ -295,7 +295,7 @@ Things that go wrong in practice:
 - **Browser calls.** A page that calls the API from the browser needs its origin in
   `server.allowedOrigins`, and in `host.cors.allowedOrigins` for preflight.
 
-## 7. Workload profiles: issue triage and security scans
+## 7. Workload profiles: issue triage, security scans and CI/CD review
 
 The first Responsible AI workload profile governs an agent that reads, labels, comments on and closes
 issues through the GitHub Issues API. It has five read tools, four write tools that need an approval,
@@ -315,8 +315,19 @@ sees a leaked secret. Every tool is tied to the resource `github:repo:<owner>/<r
 
 The profile and its guide are in
 [`adopters/configurations/adapters/security-scans`](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/adopters/configurations/adapters/security-scans/README.md).
-It is contract-tested. No retained run against GitHub with write access exists yet. CI/CD review is not
-written.
+It is contract-tested. No retained run against GitHub with write access exists yet.
+
+The third profile governs an agent that reviews CI/CD through the GitHub Actions API. It has five read
+tools, four write tools that need an approval (re-run a workflow, re-run failed jobs, cancel a run,
+approve or reject pending deployments), and one destructive tool (delete a workflow run) that also needs
+a dry run. It has no tool that downloads workflow or job logs: those endpoints redirect to a binary
+archive and can carry secrets that leaked into the log. Every tool is tied to the resource
+`github:repo:<owner>/<repo>`.
+
+The profile and its guide are in
+[`adopters/configurations/adapters/ci-cd-review`](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/adopters/configurations/adapters/ci-cd-review/README.md).
+It is contract-tested. No retained run against GitHub with write access exists yet. With this profile,
+all three named Responsible AI workload profiles from issue #141 now ship.
 
 ## 8. Open points
 

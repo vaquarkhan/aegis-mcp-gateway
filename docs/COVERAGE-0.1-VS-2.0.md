@@ -59,9 +59,10 @@ in [evidence/ADOPTER-REAL-ENGINE-STATUS.md](evidence/ADOPTER-REAL-ENGINE-STATUS.
 | New SkyWalking tools | 0 | 3 | Apache SkyWalking is a 2.0 addition, not a 0.1 successor |
 | New issue-triage tools | 0 | 10 | The issue-triage workload profile (GitHub Issues API) is a 2.0 addition, not a 0.1 successor |
 | New security-scans tools | 0 | 10 | The security-scans workload profile (GitHub Code Scanning, Dependabot and Secret Scanning APIs) is a 2.0 addition, not a 0.1 successor |
-| Configuration files participating in the comparison | 33 Java adapter modules | 29 deployable adapter configurations plus shared reference configs | parsed from YAML |
-| Shipped tools participating in the comparison | 156 | **192** | `EXPECTED_SHIPPED_TOOLS` (155 0.1-successor + 10 Burr + 4 AsterixDB + 3 SkyWalking + 10 issue triage + 10 security scans) |
-| Adapter configurations | n/a | **29 deployable adapter configurations and 143 tools** | exact `AdapterConfigsTest` assertion |
+| New ci-cd-review tools | 0 | 10 | The ci-cd-review workload profile (GitHub Actions API) is a 2.0 addition, not a 0.1 successor |
+| Configuration files participating in the comparison | 33 Java adapter modules | 30 deployable adapter configurations plus shared reference configs | parsed from YAML |
+| Shipped tools participating in the comparison | 156 | **202** | `EXPECTED_SHIPPED_TOOLS` (155 0.1-successor + 10 Burr + 4 AsterixDB + 3 SkyWalking + 10 issue triage + 10 security scans + 10 ci-cd review) |
+| Adapter configurations | n/a | **30 deployable adapter configurations and 153 tools** | exact `AdapterConfigsTest` assertion |
 | Implemented tools that became less guarded | n/a | **0** | class-order assertion |
 
 How the 2.0 totals fit together:
@@ -76,16 +77,17 @@ How the 2.0 totals fit together:
 +  3  SkyWalking (2.0-only)
 + 10  issue triage (2.0-only)
 + 10  security scans (2.0-only)
-= 192  shipped comparison tools
++ 10  ci-cd review (2.0-only)
+= 202  shipped comparison tools
 ```
 
-Aegis 2.0 ships 152 successors of the 0.1 tool inventory, plus Kafka Admin reads, a Superset chart preview, Apache Burr (incubating), Apache AsterixDB, Apache SkyWalking, and the issue-triage and security-scans workload profiles for the GitHub REST API. Arrow, Beam, Hudi, Kudu, and Ozone are planned typed sources and are not part of this release.
+Aegis 2.0 ships 152 successors of the 0.1 tool inventory, plus Kafka Admin reads, a Superset chart preview, Apache Burr (incubating), Apache AsterixDB, Apache SkyWalking, and the issue-triage, security-scans and ci-cd-review workload profiles for the GitHub REST API. Arrow, Beam, Hudi, Kudu, and Ozone are planned typed sources and are not part of this release.
 
 ## Side-by-side: 0.1 engine surface versus Aegis 2.0
 
 The frozen 0.1 inventory is
 [`aegis-0.1-tool-inventory.tsv`](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/examples/aegis-examples/src/test/resources/aegis-0.1-tool-inventory.tsv)
-(one row per tool, 33 engines, 156 tools). Aegis 2.0 ships **29 deployable adapter configurations**
+(one row per tool, 33 engines, 156 tools). Aegis 2.0 ships **30 deployable adapter configurations**
 under `adopters/configurations/adapters/<engine>/`, plus shared reference profiles (Flink, Iceberg, Kafka,
 Spark) and typed sources (JDBC, ZooKeeper, Kafka Admin, Spark Connect, A2A, and others). The table below
 is a per-engine view of the same contract `Coverage01VsTwoTest` enforces; regenerate the skeleton with
@@ -189,8 +191,8 @@ The detailed source-by-source entry is [ROADMAP.md](ROADMAP.md).
 ## What this comparison proves, and what it does not
 
 It proves 0.1 capability accounting and guard-strength preservation. It does not prove every upstream
-endpoint exists in every deployed version. `AdapterConfigsTest`, `IssueTriageProfileTest` and `SecurityScansProfileTest` exercise the **29 deployable adapter
-configurations and 143 tools** through Aegis governance; many HTTP adapters currently use a contract
+endpoint exists in every deployed version. `AdapterConfigsTest`, `IssueTriageProfileTest`, `SecurityScansProfileTest` and `CiCdReviewProfileTest` exercise the **30 deployable adapter
+configurations and 153 tools** through Aegis governance; many HTTP adapters currently use a contract
 route harness. Arrow, Beam, Hudi, Kudu, and Ozone are planned typed sources and are not in this release. The authoritative state,
 including real, embedded-real, historical, contract and pending evidence, is
 [VALIDATION.md](VALIDATION.md) and [evidence/CLAIMS-MATRIX.md](evidence/CLAIMS-MATRIX.md).

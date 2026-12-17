@@ -18,7 +18,7 @@ configurations/
   kafka/                 Kafka Connect, Schema Registry and Kafka Admin profile
   yarn/                  reference Apache Hadoop YARN ResourceManager profile
   template/              teaching template, not a deployment profile
-  adapters/              29 project-specific adopter profiles
+  adapters/              30 project-specific adopter profiles
 ```
 
 ## Choose a configuration
@@ -34,7 +34,7 @@ configurations/
 | [kafka](kafka/README.md) | [kafka.yaml](kafka/kafka.yaml) | Governing Kafka Connect, Schema Registry and Kafka Admin | `http` + typed `kafka-admin` | broker and Connect endpoints required |
 | [yarn](yarn/README.md) | [yarn.yaml](yarn/yarn.yaml) | Governing Apache Hadoop YARN ResourceManager cluster and application operations | `http` | current local `MiniYARNCluster` front-door run (`HadoopYarnFrontDoorsTest`) |
 | [template](template/README.md) | [TEMPLATE.yaml](template/TEMPLATE.yaml) | Starting a new project profile | `http` example | replace every placeholder before use |
-| [adapters](adapters/README.md) | catalog of 29 named YAML profiles | Selecting a project-specific reference profile | HTTP, JDBC or typed source | evidence differs per adopter |
+| [adapters](adapters/README.md) | catalog of 30 named YAML profiles | Selecting a project-specific reference profile | HTTP, JDBC or typed source | evidence differs per adopter |
 
 If you use Cursor or Kiro, the profile YAML is not what the editor loads. Open that profile's README,
 start the engine and Aegis so the gateway stays listening, then copy `adopters/tutorials/<project>/ide/cursor/mcp.json`

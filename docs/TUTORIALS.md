@@ -88,7 +88,7 @@ IDEs themselves were not driven by a test.
 
 ## Projects without a tutorial
 
-Atlas, AsterixDB, Cassandra, Impala, Paimon and the issue-triage and security-scans workload profiles have a configuration profile that passes the
+Atlas, AsterixDB, Cassandra, Impala, Paimon and the issue-triage, security-scans and ci-cd-review workload profiles have a configuration profile that passes the
 contract test, which proves route rendering and governance order, not that the product answers. None has
 a real run on record, so none has a tutorial.
 
@@ -104,6 +104,7 @@ configuration with no kept run:
 | Apache Impala | [adapters/impala/README.md](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/adopters/configurations/adapters/impala/README.md) |
 | Issue triage (GitHub Issues API) | [adapters/issue-triage/README.md](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/adopters/configurations/adapters/issue-triage/README.md) |
 | Security scans (GitHub Code Scanning, Dependabot and Secret Scanning APIs) | [adapters/security-scans/README.md](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/adopters/configurations/adapters/security-scans/README.md) |
+| CI/CD review (GitHub Actions API) | [adapters/ci-cd-review/README.md](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/adopters/configurations/adapters/ci-cd-review/README.md) |
 | Apache Paimon | [adapters/paimon/README.md](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/adopters/configurations/adapters/paimon/README.md) |
 
 The status and blocker of each are in

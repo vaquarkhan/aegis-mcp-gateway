@@ -173,7 +173,9 @@ supported as configuration. The issue-triage workload profile (GitHub Issues API
 by `IssueTriageProfileTest`; a real two-door run needs a GitHub token with issues scope on a test
 repository. The security-scans workload profile (GitHub Code Scanning, Dependabot and Secret Scanning
 APIs) is contract-tested only by `SecurityScansProfileTest`; a real two-door run needs a GitHub token
-with the three alert permissions on a test repository. The service prerequisite for each is recorded in the same adopter index and on
+with the three alert permissions on a test repository. The ci-cd-review workload profile (GitHub
+Actions API) is contract-tested only by `CiCdReviewProfileTest`; a real two-door run needs a GitHub
+token with Actions read and write on a test repository. The service prerequisite for each is recorded in the same adopter index and on
 [ROADMAP.md](ROADMAP.md).
 
 ## Inventory contract
@@ -184,8 +186,8 @@ executable:
 | Claim | Current value | How it is checked |
 | --- | ---: | --- |
 | Shared reference configurations | **7 executable reference profiles** plus a separate teaching template | one executable YAML and developer README in each `adopters/configurations/<profile>/` directory; `DocumentationClaimsTest` rejects flat root YAML and missing catalog links |
-| Adapter configurations | **29 deployable adapter configurations** | one executable YAML in each `adopters/configurations/adapters/<adopter>/` directory |
-| Adapter tools | **143 tools** | summed from the same parsed YAML |
+| Adapter configurations | **30 deployable adapter configurations** | one executable YAML in each `adopters/configurations/adapters/<adopter>/` directory |
+| Adapter tools | **153 tools** | summed from the same parsed YAML |
 | 0.1 frozen inventory | 156 tools, 33 engines | checked against the shipped 2.0 configuration |
 | Implemented 0.1 successor surface | 152 tools | exact frozen verdict accounting |
 | New Kafka Admin capabilities | 2 tools | real AdminClient cluster and configuration reads |
@@ -193,7 +195,7 @@ executable:
 | Planned later | 5 engines | Arrow, Beam, Hudi, Kudu, and Ozone are typed sources for a later release |
 | Less-guarded implemented 0.1 tools | 0 | class-order assertion |
 
-The 29 deployable adapter configurations and 143 tools are governed in the current default build. Their external
+The 30 deployable adapter configurations and 153 tools are governed in the current default build. Their external
 compatibility state is below and in the claims matrix.
 
 ## Test boundaries: real software versus deterministic fixtures
@@ -203,7 +205,7 @@ No production configuration selects a test-double backend. Non-production fixtur
 | Fixture | Scope | What it proves | What it cannot prove |
 | --- | --- | --- | --- |
 | `TestMcpServer`, `TestStdioMcpServer` | test sources, published only in the Maven test jar | protocol negotiation, sessions, pagination, SSE, bounds, content governance and failure handling independent of the production handler | interoperability with every external MCP implementation |
-| `RestRouteContractHarness` | `examples/aegis-examples/src/test` | configured method/path/body rendering and governance order for the 29 shipped configurations | that a target product/version serves the route; a real-target run remains required |
+| `RestRouteContractHarness` | `examples/aegis-examples/src/test` | configured method/path/body rendering and governance order for the 30 shipped configurations | that a target product/version serves the route; a real-target run remains required |
 | local HTTP endpoints in OPA, JWKS, hook and OTLP tests | module test sources | exact request/response, timeout and fail-closed behavior | compatibility with a named external product unless a separate real-target row says so |
 
 Two in-memory classes are production code but are not backend simulations. `InMemoryStateStore` is the real,
