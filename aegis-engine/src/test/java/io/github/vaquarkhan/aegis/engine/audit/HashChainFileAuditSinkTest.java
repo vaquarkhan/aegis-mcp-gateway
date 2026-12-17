@@ -239,4 +239,69 @@ class HashChainFileAuditSinkTest {
     assertTrue(r.ok(), r.error());
     assertEquals(writers, r.records());
   }
+
+  /**
+   * Issue #175 / S7 fail-closed under concurrency: when a shared force fails while several
+   * appenders are in the group, every caller must be denied — none may hang or return on an
+   * undurable write — and a later append must recover.
+   */
+  @Test
+  void aForceFailureWithConcurrentWaitersDeniesEveryCallerAndRecovers() throws Exception {
+    Path f = dir.resolve("audit.jsonl");
+    int writers = 6;
+    try (HashChainFileAuditSink s = new HashChainFileAuditSink(f, true)) {
+      s.append(Map.of("event", "ALLOW_INTENT", "tool", "warm"));
+      String durableHead = s.head();
+      int forcesBefore = s.forceCount();
+
+      // Every force fails while the hook is installed.
+      s.forceHook(
+          () -> {
+            throw new IOException("simulated fsync failure");
+          });
+
+      CyclicBarrier ready = new CyclicBarrier(writers);
+      CountDownLatch done = new CountDownLatch(writers);
+      AtomicInteger denied = new AtomicInteger();
+      AtomicInteger wronglyReturned = new AtomicInteger();
+      ExecutorService pool = Executors.newFixedThreadPool(writers);
+      for (int i = 0; i < writers; i++) {
+        int n = i;
+        pool.submit(
+            () -> {
+              try {
+                ready.await(5, TimeUnit.SECONDS);
+                s.append(Map.of("event", "ALLOW_INTENT", "n", (long) n));
+                wronglyReturned.incrementAndGet(); // must not reach: the write was not durable
+              } catch (IOException expected) {
+                denied.incrementAndGet();
+              } catch (Exception ignored) {
+                // barrier timeout etc. — counted as neither denied nor wrongly returned
+              } finally {
+                done.countDown();
+              }
+            });
+      }
+      // No caller may hang on a failed concurrent fsync: all must finish quickly (fail closed).
+      assertTrue(done.await(15, TimeUnit.SECONDS), "a caller hung on a failed concurrent fsync");
+      pool.shutdownNow();
+      assertEquals(0, wronglyReturned.get(), "no caller may return on an undurable write");
+      assertEquals(writers, denied.get(), "every caller in a failed group must be denied");
+
+      // Nothing undurable was published; only the warm record is committed.
+      assertEquals(durableHead, s.head(), "failed forces must not advance the chain head");
+      AuditChainVerifier.Report live = s.verify();
+      assertTrue(live.ok(), live.error());
+      assertEquals(1, live.records());
+
+      // Recovery: once fsync works again, a new append succeeds and the chain extends.
+      s.forceHook(null);
+      s.append(Map.of("event", "ALLOW_INTENT", "tool", "recovered"));
+      assertTrue(s.forceCount() > forcesBefore);
+      assertEquals(2, s.verify().records());
+    }
+    AuditChainVerifier.Report r = AuditChainVerifier.verify(f);
+    assertTrue(r.ok(), r.error());
+    assertEquals(2, r.records());
+  }
 }

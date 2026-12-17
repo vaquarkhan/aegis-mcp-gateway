@@ -116,6 +116,10 @@ public final class HashChainFileAuditSink implements AuditSink {
   private Thread flushLeader;
   private int flushWaiters;
   private IOException flushError;
+
+  /** Bumped whenever a force fails, invalidating every record written for that cohort. */
+  private long flushEpoch;
+
   private int forceCount;
 
   /** Optional test hook invoked immediately before {@code channel.force}. */
@@ -394,14 +398,24 @@ public final class HashChainFileAuditSink implements AuditSink {
 
   /**
    * Blocks until {@code force} has covered {@code end}, sharing one force across concurrent
-   * waiters. Must hold the sink monitor. Returns only after the caller's record is durable (S7).
+   * waiters. Must hold the sink monitor. Returns only after the caller's record is durable (S7). If
+   * the force that would cover this record fails, the record's bytes are truncated and this caller
+   * throws rather than proceeding or spinning (fail closed under concurrency).
    */
   private void awaitDurable(long end) throws IOException {
+    // Captured under the monitor, after this record's bytes were written. A later force failure
+    // bumps flushEpoch past this value, which marks this record's cohort as undurable.
+    long myEpoch = flushEpoch;
     flushWaiters++;
     try {
       while (flushedThrough < end) {
         if (closed) {
           throw new IOException("audit journal " + file.toAbsolutePath() + " is closed");
+        }
+        // Fail closed: a force failed for my cohort, so my bytes were dropped. Do not re-lead or
+        // spin; every caller in the failed group throws so the engine denies AUDIT_UNAVAILABLE.
+        if (flushEpoch != myEpoch) {
+          throw new IOException("audit fsync failed; this record was not made durable", flushError);
         }
         if (flushLeader == null) {
           flushLeader = Thread.currentThread();
@@ -436,6 +450,9 @@ public final class HashChainFileAuditSink implements AuditSink {
             flushError = null;
           } catch (IOException e) {
             flushError = e;
+            // Invalidate this cohort: every waiter whose bytes are about to be dropped must fail,
+            // and no later leader may re-force the truncated tail.
+            flushEpoch++;
             // Drop undurable bytes and restore the last durable chain tip so a retry can continue.
             try {
               channel.truncate(committedBytes);
@@ -451,11 +468,6 @@ public final class HashChainFileAuditSink implements AuditSink {
             notifyAll();
           }
         } else {
-          if (flushError != null && flushedThrough < end) {
-            throw new IOException(
-                "audit fsync failed; no caller proceeds until the journal is durable again",
-                flushError);
-          }
           try {
             wait();
           } catch (InterruptedException e) {

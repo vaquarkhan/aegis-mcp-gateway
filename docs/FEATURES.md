@@ -1030,12 +1030,13 @@ F48 to F55 were run end to end with a stock client in [responsible-ai/responcibl
   concurrent allowed READs paid one fsync each and the loopback p50 rose with concurrency.
 - **Solution:** group commit on the fsync path. Callers still write under one writer lock and still
   return only after a `force` that covers their own record (S7). Concurrent waiters that arrive in
-  the gather window share that force. One writer per file, the hash chain, and fail-closed fsync
-  failures are unchanged.
-- **Design:** `HashChainFileAuditSink.awaitDurable`, `flushedThrough` / `committedBytes` advance
-  only after a successful `force`.
+  the gather window share that force. A failed force denies every caller in the group (no hang, no
+  undurable return) and truncates the undurable bytes so a later append can recover.
+- **Design:** `HashChainFileAuditSink.awaitDurable`, `flushEpoch` invalidates a failed cohort,
+  `flushedThrough` / `committedBytes` advance only after a successful `force`.
 - **Tests:** `HashChainFileAuditSinkTest.aCrashBetweenAppendAndFsyncDoesNotReturnAndLeavesTheChainUnadvanced`,
-  `HashChainFileAuditSinkTest.concurrentAppendsShareOneFsyncGroupAndTheChainStillVerifies`.
+  `HashChainFileAuditSinkTest.concurrentAppendsShareOneFsyncGroupAndTheChainStillVerifies`,
+  `HashChainFileAuditSinkTest.aForceFailureWithConcurrentWaitersDeniesEveryCallerAndRecovers`.
 - **Limit:** the gather window is one millisecond. Single-threaded appends still pay one fsync per
   record. Checkpoints keep their own force.
 
