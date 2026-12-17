@@ -15,7 +15,7 @@
 -->
 # Validation report
 
-This report records the builds, target versions, and adopter runs for Aegis Gateway 2.0. Individual claims are in [evidence/CLAIMS-MATRIX.md](evidence/CLAIMS-MATRIX.md). Each adopter page names the target version that was exercised.
+This report records the builds, target versions, and adopter runs for Aegis Gateway. Individual claims are in [evidence/CLAIMS-MATRIX.md](evidence/CLAIMS-MATRIX.md). Each adopter page names the target version that was exercised.
 
 ## Tested environments
 
