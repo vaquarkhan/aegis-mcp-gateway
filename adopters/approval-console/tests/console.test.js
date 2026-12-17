@@ -167,6 +167,30 @@ test('answers that section 3 does not list still get words, never a status numbe
   assert.equal(c.messageFor(401, 'something else', 'list', null).signOut, true);
 });
 
+test('listed and unlisted 5xx answers keep the documented words and retry advice', function () {
+  const gatewayFailed = 'Something went wrong on the gateway.';
+  assert.equal(c.messageFor(500, 'internal error', 'list', null).message, gatewayFailed);
+  assert.equal(c.messageFor(500, 'internal error', 'list', null).retry, 'once');
+  assert.equal(c.messageFor(500, 'internal error', 'list', null).listed, true);
+  assert.equal(
+    c.messageFor(503, 'the audit journal could not record this decision, so it was not made', 'decide', null)
+      .message,
+    'The decision could not be recorded, so it was not made. Try again.');
+  assert.equal(c.messageFor(503, 'approval is not configured', 'list', null).message,
+    'Approvals are not set up on this gateway.');
+  assert.equal(c.messageFor(503, 'approval is not configured', 'list', null).retry, 'none');
+  // Unlisted 5xx: same words, no status number; 503 retries, other 5xx try once.
+  const unlisted503 = c.messageFor(503, '', 'list', null);
+  assert.equal(unlisted503.message, gatewayFailed);
+  assert.equal(unlisted503.retry, 'again');
+  assert.equal(unlisted503.listed, false);
+  assert.ok(!/[0-9]{3}/.test(unlisted503.message));
+  const unlisted502 = c.messageFor(502, '', 'list', null);
+  assert.equal(unlisted502.message, gatewayFailed);
+  assert.equal(unlisted502.retry, 'once');
+  assert.equal(unlisted502.listed, false);
+});
+
 test('the gateway text is passed on as detail, made visible and cut, and never for a 401', function () {
   const hostile = '<img src=x onerror=alert(1)>\u202Egnp.exe';
   const got = c.messageFor(403, hostile, 'decide', null);
@@ -1002,7 +1026,8 @@ test('the shipped JavaScript and HTML use no markup sink, no storage and no inli
 test('the example configuration allows the console origin on the admin route only', function () {
   const yaml = fs.readFileSync(path.join(ROOT, 'demo', 'aegis-console-demo.yaml'), 'utf8');
   const page = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
-  const lines = yaml.split('\n').filter(function (line) { return !/^\s*#/.test(line); });
+  // Split on CRLF or LF so Windows checkouts still match exact keys like "host:".
+  const lines = yaml.split(/\r?\n/).filter(function (line) { return !/^\s*#/.test(line); });
   const host = lines.slice(lines.indexOf('host:'));
   const cors = host.slice(host.indexOf('  cors:') + 1);
   const block = cors.slice(0, cors.findIndex(function (line) { return !/^ {4}/.test(line); })).map(function (line) { return line.trim(); });

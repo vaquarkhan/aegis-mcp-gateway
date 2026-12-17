@@ -785,7 +785,8 @@
       [409, 'this approver has already approved this request', 'You have already approved this request. It needs another approver.'],
       [410, 'approval request has expired', 'This request expired before it was decided. The requester has to ask again.'],
       [404, 'approval request not found or expired', 'This request no longer exists, or it belongs to another project.'],
-      [503, 'the audit journal could not record this decision, so it was not made', 'The decision could not be recorded, so it was not made. Try again.']
+      [503, 'the audit journal could not record this decision, so it was not made', 'The decision could not be recorded, so it was not made. Try again.'],
+      [500, 'internal error', 'Something went wrong on the gateway.']
     ];
     for (let i = 0; i < decisions.length; i++) {
       ctx = start();
@@ -803,14 +804,15 @@
 
     const table2 = [
       [404, 'not found', 'The gateway has no such page. Check the gateway address this portal uses.'],
-      [500, 'internal error', 'Something went wrong on the gateway.']
+      [500, 'internal error', 'Something went wrong on the gateway.'],
+      [503, '', 'Something went wrong on the gateway.']
     ];
     for (let i = 0; i < table2.length; i++) {
       ctx = start();
       await connect(ctx);
       ctx.intercept = refuse(table2[i][0], table2[i][1]);
       await press(ctx.root, 'Refresh');
-      check(name + ': list answer ' + table2[i][1], textOf(ctx.root, '.ac-queue .ac-alert-message') === table2[i][2]
+      check(name + ': list answer ' + (table2[i][1] || 'unlisted 503'), textOf(ctx.root, '.ac-queue .ac-alert-message') === table2[i][2]
         && noNumber(textOf(ctx.root, '.ac-queue .ac-alert-message')));
       ctx.app.destroy();
     }

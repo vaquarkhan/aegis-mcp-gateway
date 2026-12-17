@@ -372,7 +372,9 @@ below. Both are optional.
 
 Two answers are not produced against a live gateway, because a gateway has to be broken to give
 them: a 500, and the 503 of a journal that cannot be written. The unit tests and the browser
-self-test cover what the console does with them.
+self-test cover what the console does with them. Closing the Safari / screen-reader / live-5xx
+coverage gap without a Mac relies on that unit and self-test coverage, together with the browser
+and accessibility limitations stated below.
 
 **In a real browser.** Two pages, served by `serve.py` so that they run under the policy:
 
@@ -407,13 +409,15 @@ transpiling. That means current Chromium browsers, Firefox and Safari 15.4 or ne
 | Microsoft Edge 159 (Chromium), headless | The self-test, the cross-origin check, and signed-in sessions against two live gateways |
 | Google Chrome (Chromium), headless | The self-test and the cross-origin check |
 | Mozilla Firefox 153, headless | The self-test and the cross-origin check |
-| Safari | Not run. It does not exist for the system these checks were made on |
+| Safari 15.4+ (WebKit) | Not run on the systems that ran these checks (no Mac in the maintainer test matrix). Supported by API surface (`fetch`, `<dialog>`, `replaceChildren`); a maintainer with Safari should run `tests/selftest.html` and `tests/corscheck.html` before treating Safari as verified |
 
 ## Accessibility
 
-No screen reader was available, so the console was not tried with one. These checks were made by
-script in a real browser, with real key presses, on every view at 1400 px and on the queue and a
-request at 390 px:
+No real screen reader (VoiceOver, NVDA, or JAWS) was available on the systems that ran these
+checks, so the console has not been confirmed with one. Until a maintainer confirms that pass,
+treat screen-reader support as scripted-check only. These checks were made by script in a real
+browser, with real key presses, on every view at 1400 px and on the queue and a request at
+390 px:
 
 | Check | Result |
 | --- | --- |
