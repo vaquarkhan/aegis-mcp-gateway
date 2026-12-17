@@ -23,6 +23,10 @@ page says what the files are and does not repeat the commands.
 Aegis is not an Apache project. Nothing here is a statement by, or an endorsement from, the Apache
 Software Foundation, the LLMAO project or LiteLLM.
 
+This tutorial uses the **asserted-header** path so the setup stays small. For verified identity
+(LiteLLM signs, Aegis verifies JWKS), use the
+[`signed-quickstart`](../../integrations/litellm/signed-quickstart/README.md) instead.
+
 ## Files
 
 | File | What it is |

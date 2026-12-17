@@ -41,7 +41,7 @@ gateway is a caller in front of the own host:
 | Piece | What Aegis does | Checked by |
 | --- | --- | --- |
 | ASF identity bridge | Maps `uid`, `projects`, `pmcs`, `isMember`, `isChair` in a verified token to a caller and groups (F42) | `AsfIdentityBridgeTest` |
-| Registration in LiteLLM | A recipe and two conformance tests, one for forwarded headers and one for the signed token. The reference version is `litellm[proxy]==1.105.0`, and the [compatibility matrix](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/adopters/integrations/litellm/COMPATIBILITY.md) lists the releases both were run against | [`conformance.py`](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/adopters/integrations/litellm/conformance.py) and [`signed_conformance.py`](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/adopters/integrations/litellm/signed_conformance.py), run against the real proxy |
+| Registration in LiteLLM | A recipe and two conformance tests, one for forwarded headers and one for the signed token, plus a [signed-identity quickstart](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/adopters/integrations/litellm/signed-quickstart/README.md) that leaves the verified path running locally. The reference version is `litellm[proxy]==1.105.0`, and the [compatibility matrix](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/adopters/integrations/litellm/COMPATIBILITY.md) lists the releases both were run against | [`conformance.py`](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/adopters/integrations/litellm/conformance.py) and [`signed_conformance.py`](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/adopters/integrations/litellm/signed_conformance.py), run against the real proxy |
 | Caller identity from the agent | A named, authenticated client states which user a call is for (F43) | `IdentityAssertionTest`, `ResponsibleAiIntegrationTest` |
 | One request id | The model gateway's request id is on the audit record and the span (F45), and on the approval records of a request that call opened (F48) | `CorrelationIdTest`, `CorrelationHeaderTest`, `ApprovalRequestIdTest`, `ResponsibleAiIntegrationTest` |
 | Workload profile | Issue triage against the GitHub Issues API, 10 typed tools | `IssueTriageProfileTest` |
@@ -186,6 +186,11 @@ What Aegis guarantees about such a call:
 What it does not guarantee: that `janedoe` is really the person at the other end. The client is
 believed. Details are in
 [Identity asserted by a trusted client](CONFIGURATION.md#identity-asserted-by-a-trusted-client).
+
+For verified identity instead of asserted headers, use the signed path: LiteLLM's `mcp_jwt_signer`
+issues a short-lived JWT per MCP request, and Aegis verifies it against the proxy JWKS and maps
+`act.sub` to a project group. A ready configuration and one-command local bring-up are in
+[`adopters/integrations/litellm/signed-quickstart`](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/adopters/integrations/litellm/signed-quickstart/README.md).
 
 People who approve can arrive with a token from another issuer. `identity.secondary.jwt` is tried
 only when the primary identity does not accept the request. Each issuer checks its own signing
