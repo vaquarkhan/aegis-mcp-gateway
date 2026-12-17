@@ -1,0 +1,58 @@
+# Copyright 2026 Viquar Khan and the Aegis MCP Gateway contributors
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# Open-source LLM default for the Responsible AI story: Ollama + LiteLLM.
+# No Amazon Bedrock / cloud API keys required.
+#
+#   docker compose -f docs/responsible-ai/docker/docker-compose.yml up -d
+#   ./docs/responsible-ai/docker/validate.ps1
+#
+# Then: $env:AEGIS_RAI_MODEL = 'oss-llama'   # also the harness default
+
+services:
+  ollama:
+    image: ollama/ollama:0.11.4
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama-data:/root/.ollama
+    healthcheck:
+      test: ["CMD-SHELL", "ollama list >/dev/null 2>&1 || exit 1"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+      start_period: 10s
+
+  litellm:
+    # Pin matches the RAI docs reference (litellm[proxy]==1.105.0). Tag is v1.105.0 on GHCR.
+    image: ghcr.io/berriai/litellm:v1.105.0
+    depends_on:
+      ollama:
+        condition: service_started
+    ports:
+      - "4000:4000"
+    volumes:
+      - ./litellm.yaml:/app/config.yaml:ro
+    command: ["--config", "/app/config.yaml", "--host", "0.0.0.0", "--port", "4000"]
+    environment:
+      LITELLM_MASTER_KEY: sk-local-rai-oss
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:4000/health/liveliness', timeout=3)\""]
+      interval: 5s
+      timeout: 10s
+      retries: 36
+      start_period: 20s
+
+volumes:
+  ollama-data:

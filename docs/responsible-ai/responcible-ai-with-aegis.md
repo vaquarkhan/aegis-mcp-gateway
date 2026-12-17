@@ -23,7 +23,7 @@ This page tells one story twice. An agent is asked to stop a Flink job. In Part 
 
 ## The short version
 
-- I ran the proxy half of LLMAO ([apache/tooling-llmao](https://github.com/apache/tooling-llmao), commit `e61ad2f`): LiteLLM 1.105.0 with LLMAO's own hooks, PostgreSQL, project keys. The model was Claude Haiku 4.5 on Amazon Bedrock. The backend was a local Apache Flink 1.20.1 MiniCluster with two running jobs.
+- I ran the proxy half of LLMAO ([apache/tooling-llmao](https://github.com/apache/tooling-llmao), commit `e61ad2f`): LiteLLM 1.105.0 with LLMAO's own hooks, PostgreSQL, project keys. The agent called a model **through that proxy** (OpenAI-compatible); the retained evidence for this page happened to use Claude Haiku 4.5 via a Bedrock deployment registered in LiteLLM. **Bedrock is not required** — any model the proxy serves works; see [PROVIDERS.md](PROVIDERS.md). The backend was a local Apache Flink 1.20.1 MiniCluster with two running jobs.
 - **Without Aegis**, the sentence "Stop the Flink job clickstream-sessionize with a savepoint." stopped the job. LLMAO checked the key, the project and the server access group, and logged the request. Nothing looked at which job it was, and nobody else was asked.
 - **With Aegis**, the same sentence from the same agent was denied by a rule that names that job, and the job kept running. The rule still held after the job was resubmitted and came back with a new id.
 - A stop of another job was held. Aegis told the approvers with a signed event. The requester and a test name from another PMC group were refused. Two test approvers in the Flink PMC group approved. The agent repeated the call and it ran, once.
@@ -36,7 +36,7 @@ This page tells one story twice. An agent is asked to stop a Flink job. In Part 
 |---|---|
 | Model gateway | LiteLLM 1.105.0 proxy started with LLMAO's `litellm_hooks.py` callbacks (`empty_completion_guard`, `gemini_tool_turns`, `prompt_log`) and LLMAO's `litellm.yaml.example` with my local key, database URL and prompt log folder, on PostgreSQL 17.6 |
 | Projects and keys | Two teams and two keys, created with LLMAO's own code: `janedoe` in project `flink`, `bobsmith` in project `kafka` |
-| Model | `us.anthropic.claude-haiku-4-5-20251001-v1:0` on Amazon Bedrock, registered in the proxy as `claude-haiku-4-5` |
+| Model | Whatever LiteLLM served as `claude-haiku-4-5` in that run (deployment string in the prompt log was a Bedrock id). Today set `AEGIS_RAI_MODEL` to any registered id — [PROVIDERS.md](PROVIDERS.md) |
 | Backend | Apache Flink 1.20.1, a local MiniCluster (one JVM, REST on 127.0.0.1) with two streaming jobs: `orders-enrichment` and `clickstream-sessionize` |
 | Tool path, Part 1 | A plain MCP server in front of the Flink REST API ([harness/flink_mcp_plain.py](harness/flink_mcp_plain.py)) |
 | Tool path, Part 2 | Aegis 2.0.0-SNAPSHOT, built from my working tree, with [config/aegis.yaml](config/aegis.yaml) |
@@ -348,7 +348,7 @@ OK records=33 head=sha256:112dc1788f0bf46f41fcd699d3d16bc4efa04140323b73423576d0
 | Evidence for one request | the prompt log records | plus 17 journal records from one command |
 | Record integrity | not in this run | `OK records=33` |
 | Agent client | a stock client | the same stock client |
-| Model calls on Bedrock | 4 | 10 |
+| Model calls (via LiteLLM) | 4 | 10 |
 
 ## What I built for this
 
@@ -388,7 +388,7 @@ The scripts expect the LLMAO work folder at `../llmao`, the Flink work folder at
 What you need:
 
 1. A clone of `apache/tooling-llmao`, a Python environment with LiteLLM 1.105.0 and LLMAO's requirements, and PostgreSQL. Two teams and two keys created the LLMAO way.
-2. A Bedrock model the proxy can call. I used Claude Haiku 4.5 through an inference profile in `us-east-1`.
+2. **Any model registered in that proxy**, and `AEGIS_RAI_MODEL` set to its id. No cloud is required. Recipes for OpenAI, OpenRouter, xAI, vLLM, Anthropic, Azure, and optional Bedrock: [PROVIDERS.md](PROVIDERS.md). If the variable is unset or the proxy has no models, `run_story.py` exits with a clear message and does not start the agent.
 3. Flink 1.20.1 with two long running jobs named `orders-enrichment` and `clickstream-sessionize`.
 4. Aegis built from source: `mvn -B -DskipTests install`, which produces `aegis-gateway/target/aegis-gateway-2.0.0-SNAPSHOT-all.jar`.
 5. An RSA key for the signer, given to the proxy as `MCP_JWT_SIGNING_KEY=file:///path/to/key.pem`.
@@ -397,6 +397,7 @@ Then:
 
 ```text
 python stack.py up-base        # Flink, PostgreSQL, the proxy, the plain MCP server, team grants
+# set AEGIS_RAI_MODEL to a model id from GET /v1/models  (see PROVIDERS.md)
 python run_story.py baseline   # Part 1, writes evidence/01-without-aegis.json
 python stack.py up-aegis       # resubmits stopped jobs, builds the team map, starts the receiver and Aegis
 python run_story.py governed   # Part 2, writes evidence/02-with-aegis.json
@@ -409,6 +410,7 @@ On my Windows machine the proxy needed `PYTHONUTF8=1` to start on a console that
 
 | File | What it is |
 |---|---|
+| [PROVIDERS.md](PROVIDERS.md) | How to point the harness at any LiteLLM provider; Bedrock only as an optional appendix |
 | [evidence/01-without-aegis.json](evidence/01-without-aegis.json) | Part 1: the transcript, Flink's state, LLMAO's prompt log records for the request id |
 | [evidence/02-with-aegis.json](evidence/02-with-aegis.json) | Part 2: every scenario with its transcript, the approval steps and its journal records |
 | [evidence/aegis-audit.jsonl](evidence/aegis-audit.jsonl) | The Aegis journal of Part 2, unchanged, 33 records |

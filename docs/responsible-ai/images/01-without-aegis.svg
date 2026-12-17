@@ -43,8 +43,8 @@
   <text x="60" y="98" class="sub">Real run, request id 8a9daea7. One sentence to the agent stopped a running Flink job. Nobody else was asked.</text>
 
   <g filter="url(#shadow)"><rect x="400" y="146" width="190" height="66" rx="14" fill="#fff" stroke="#c6d6dc"/></g>
-  <text x="495" y="174" class="label" text-anchor="middle" style="font-size:16px">Amazon Bedrock</text>
-  <text x="495" y="196" class="small" text-anchor="middle">Claude Haiku 4.5</text>
+  <text x="495" y="174" class="label" text-anchor="middle" style="font-size:16px">LiteLLM model</text>
+  <text x="495" y="196" class="small" text-anchor="middle">any registered provider</text>
 
   <g filter="url(#shadow)"><rect x="40" y="262" width="215" height="150" rx="18" fill="#fff" stroke="#9bc4cf"/></g>
   <text x="62" y="298" class="label">Agent</text>

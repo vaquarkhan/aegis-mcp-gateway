@@ -1,0 +1,33 @@
+# Copyright 2026 Viquar Khan and the Aegis MCP Gateway contributors
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# Local OpenAI-compatible proxy in front of Ollama. Default model id is oss-llama
+# (open-source). Swap litellm_params.model for any other Ollama / vLLM / OpenAI-
+# compatible server — Aegis and the RAI harness only need the model_name alias.
+#
+# LOCAL TEST MATERIAL. No cloud credentials.
+
+model_list:
+  - model_name: oss-llama
+    litellm_params:
+      # Small open-source default for Docker smoke tests. Change to any Ollama tag
+      # you have pulled (llama3.2, qwen2.5:7b, mistral, …).
+      model: ollama/llama3.2:1b
+      api_base: http://ollama:11434
+
+general_settings:
+  master_key: sk-local-rai-oss
+
+litellm_settings:
+  drop_params: true

@@ -56,9 +56,10 @@ gateway is a caller in front of the own host:
 
 The end-to-end run is written up, with its evidence, in
 [Responsible AI with Aegis](responsible-ai/responcible-ai-with-aegis.md): a local proxy started from
-LLMAO's code (LiteLLM 1.105.0 with LLMAO's hooks and database-backed project keys), a model on
-Amazon Bedrock, Aegis and a local Apache Flink 1.20.1 MiniCluster (one JVM, REST on 127.0.0.1), once
-without Aegis and once with it.
+LLMAO's code (LiteLLM 1.105.0 with LLMAO's hooks and database-backed project keys), **any model that
+proxy serves** (`AEGIS_RAI_MODEL`; no Bedrock dependency — see
+[PROVIDERS.md](responsible-ai/PROVIDERS.md)), Aegis and a local Apache Flink 1.20.1 MiniCluster
+(one JVM, REST on 127.0.0.1), once without Aegis and once with it.
 
 What has not been run: LLMAO's portal, a real ASF-issued token, RAI Governor as the client, and any
 of this behind Knox. The run was made once, on one machine. The requester and the approvers are test
