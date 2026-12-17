@@ -134,6 +134,42 @@ class DerbyStateStoreTest {
   }
 
   @Test
+  void compareAndSetWinsOnceAndMismatchesFail() throws Exception {
+    try (DerbyStateStore store = open()) {
+      Instant exp = NOW.plusSeconds(60);
+      assertTrue(store.putIfAbsent("cas/k", "v0", exp));
+      assertTrue(store.compareAndSet("cas/k", "v0", "v1", exp));
+      assertFalse(store.compareAndSet("cas/k", "v0", "nope", exp));
+      assertEquals("v1", store.get("cas/k").orElseThrow());
+      CountDownLatch start = new CountDownLatch(1);
+      AtomicInteger winners = new AtomicInteger();
+      Thread[] threads = new Thread[16];
+      for (int i = 0; i < threads.length; i++) {
+        final int n = i;
+        threads[i] =
+            new Thread(
+                () -> {
+                  try {
+                    start.await();
+                    if (store.compareAndSet("cas/k", "v1", "w" + n, exp)) {
+                      winners.incrementAndGet();
+                    }
+                  } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                  }
+                });
+        threads[i].start();
+      }
+      start.countDown();
+      for (Thread thread : threads) {
+        thread.join();
+      }
+      assertEquals(1, winners.get());
+      assertTrue(store.get("cas/k").orElseThrow().startsWith("w"));
+    }
+  }
+
+  @Test
   void rejectedRateCostIsNotChargedAndWindowRollsOver() throws Exception {
     try (DerbyStateStore store = open()) {
       store.put("value", "one", null);

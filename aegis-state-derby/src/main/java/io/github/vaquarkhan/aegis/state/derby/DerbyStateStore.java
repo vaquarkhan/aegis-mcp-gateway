@@ -44,8 +44,9 @@ import java.util.Optional;
  * embedded database.
  *
  * <p>All public operations synchronize one JDBC connection and use a database transaction. That
- * makes {@code putIfAbsent}, {@code take}, and {@code tryAcquire} atomic with respect to every
- * Aegis request in the owning process. The database lock makes that process the only writer.
+ * makes {@code putIfAbsent}, {@code compareAndSet}, {@code take}, and {@code tryAcquire} atomic
+ * with respect to every Aegis request in the owning process. The database lock makes that process
+ * the only writer.
  */
 public final class DerbyStateStore implements HighWaterStateStore, AutoCloseable {
 
@@ -154,6 +155,31 @@ public final class DerbyStateStore implements HighWaterStateStore, AutoCloseable
             }
           }
           return null;
+        });
+  }
+
+  @Override
+  public synchronized boolean compareAndSet(
+      String key, String expected, String newValue, Instant expiresAt) {
+    if (expected == null || newValue == null) {
+      return false;
+    }
+    return transaction(
+        () -> {
+          Entry current = entryForUpdate(key);
+          long now = clock.instant().toEpochMilli();
+          if (current == null || !current.live(now) || !expected.equals(current.value())) {
+            return false;
+          }
+          try (PreparedStatement s =
+              connection.prepareStatement(
+                  "UPDATE " + STATE_TABLE + " SET STATE_VALUE=?, EXPIRES_AT=? WHERE STATE_KEY=?")) {
+            s.setString(1, newValue);
+            expires(s, 2, expiresAt);
+            s.setString(3, key);
+            s.executeUpdate();
+          }
+          return true;
         });
   }
 

@@ -176,8 +176,8 @@ class ApprovalGrantTest {
     // The grant is in force when step 4 checks it. Its end time passes just before the use is
     // taken, as it does for a call in flight across the expiry instant.
     hooked[0].before(
-        HookedStateStore.Op.PUT_IF_ABSENT,
-        "approval-grant-use:",
+        HookedStateStore.Op.COMPARE_AND_SET,
+        "approval-grant:",
         () -> f.clock.advance(Duration.ofSeconds(61)));
     CallOutcome late = f.engine.call(OPERATOR, create("orders", 2));
 
