@@ -159,6 +159,36 @@ public final class PostgresStateStore implements HighWaterStateStore, AutoClosea
   }
 
   @Override
+  public boolean compareAndSet(String key, String expected, String newValue, Instant expiresAt) {
+    if (expected == null || newValue == null) {
+      return false;
+    }
+    long now = clock.instant().toEpochMilli();
+    Long expiry = expiresAt == null ? null : expiresAt.toEpochMilli();
+    return transaction(
+        connection -> {
+          String sql =
+              "UPDATE "
+                  + STATE_TABLE
+                  + " SET state_value = ?, expires_at_ms = ? "
+                  + "WHERE namespace = ? AND state_key = ? AND state_value = ? "
+                  + "AND (expires_at_ms IS NULL OR expires_at_ms > ?) "
+                  + "RETURNING state_key";
+          try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setString(1, newValue);
+            nullableLong(statement, 2, expiry);
+            statement.setString(3, namespace);
+            statement.setString(4, key);
+            statement.setString(5, expected);
+            statement.setLong(6, now);
+            try (ResultSet result = statement.executeQuery()) {
+              return result.next();
+            }
+          }
+        });
+  }
+
+  @Override
   public Optional<String> get(String key) {
     long now = clock.instant().toEpochMilli();
     return transaction(

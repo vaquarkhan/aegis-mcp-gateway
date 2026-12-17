@@ -16,6 +16,11 @@
 # Changelog
 
 ## 2.0.0 (unreleased)
+- **StateStore compare-and-set (#177):** `StateStore.compareAndSet` on memory, Derby and
+  PostgreSQL. Grant use advances the grant's stored `uses` count in one CAS; preview/receipt
+  writes and decisions CAS the request record so a concurrent stale pending write cannot undo a
+  decision. In-memory conditional entry writes take one monitor so the read and write are one
+  critical section. See F61.
 - **Full approval queue is `RATE_LIMITED` (#176):** when a caller has already opened 100 new
   approval requests in an hour, the tool call is denied with `RATE_LIMITED` (step 6), not
   `APPROVAL_REQUIRED`, so clients can back off without parsing the reason. See F60 and

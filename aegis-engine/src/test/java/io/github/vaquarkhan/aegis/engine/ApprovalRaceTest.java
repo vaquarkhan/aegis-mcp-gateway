@@ -31,6 +31,7 @@ import io.github.vaquarkhan.aegis.engine.spi.AuditSink;
 import io.github.vaquarkhan.aegis.engine.state.InMemoryStateStore;
 import java.io.IOException;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -147,17 +148,20 @@ class ApprovalRaceTest {
     ApprovalService approvals = service(r -> {});
     String id = (String) approvals.request(OPERATOR, ACTION, BINDING, Map.of()).get("id");
     String pendingRecord = backing.get("approval-req:" + id).orElseThrow();
+    Instant exp = clock.instant().plus(Duration.ofMinutes(30));
 
-    // A requester-side write that was already past its own check lands right after the decision.
+    // A stale compare-and-set with the pending JSON, as a late receipt or preview would send,
+    // cannot replace the decided record.
     store.after(
-        HookedStateStore.Op.PUT,
+        HookedStateStore.Op.COMPARE_AND_SET,
         "approval-req:",
         () ->
-            backing.put(
-                "approval-req:" + id, pendingRecord, clock.instant().plus(Duration.ofMinutes(30))));
+            assertFalse(
+                backing.compareAndSet("approval-req:" + id, pendingRecord, pendingRecord, exp)));
     approvals.decide(id, APPROVER, true);
 
     assertEquals("APPROVED", approvals.get(id, OPERATOR).get("status"));
+    assertFalse(approvals.attachReceipt(OPERATOR, BINDING, "receipt-after-decision"));
     assertEquals(409, status(() -> approvals.decide(id, SECOND_APPROVER, true)));
   }
 }

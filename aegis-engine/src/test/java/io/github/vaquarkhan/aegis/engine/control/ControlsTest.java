@@ -42,6 +42,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
 
 class ControlsTest {
@@ -139,6 +140,41 @@ class ControlsTest {
       t.join();
     }
     assertEquals(1, winners.get());
+  }
+
+  @RepeatedTest(200)
+  void compareAndSetIsSingleWinnerUnderConcurrency() throws Exception {
+    InMemoryStateStore s = new InMemoryStateStore();
+    Instant exp = Instant.now().plusSeconds(60);
+    assertTrue(s.putIfAbsent("k", "v0", exp));
+    AtomicInteger winners = new AtomicInteger();
+    Thread[] ts = new Thread[16];
+    CountDownLatch go = new CountDownLatch(1);
+    for (int i = 0; i < ts.length; i++) {
+      // New values must not equal the expected "v0": a CAS of v0→v0 would leave the key
+      // unchanged and a second thread could also "win".
+      final String next = "win-" + i;
+      ts[i] =
+          new Thread(
+              () -> {
+                try {
+                  go.await();
+                } catch (InterruptedException e) {
+                  return;
+                }
+                if (s.compareAndSet("k", "v0", next, exp)) {
+                  winners.incrementAndGet();
+                }
+              });
+      ts[i].start();
+    }
+    go.countDown();
+    for (Thread t : ts) {
+      t.join();
+    }
+    assertEquals(1, winners.get());
+    assertFalse(s.compareAndSet("k", "v0", "nope", exp));
+    assertTrue(s.get("k").orElseThrow().startsWith("win-"));
   }
 
   @Test

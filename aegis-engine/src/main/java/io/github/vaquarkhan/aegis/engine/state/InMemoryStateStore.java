@@ -30,14 +30,29 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * Single-replica {@link StateStore}. All mutations use {@link ConcurrentHashMap#compute} so each is
- * atomic. Bounded: when {@code maxEntries} is reached, expired entries are evicted and, if still
- * full, new keys are refused (put-if-absent returns false, which callers treat as a denial), so an
- * attacker cannot grow memory without bound.
+ * Single-replica {@link StateStore}. Entry mutations that must be single-winner ({@link
+ * #putIfAbsent}, {@link #compareAndSet}, {@link #put}, {@link #take}) take {@link #entryLock} so a
+ * conditional write cannot report success twice under contention. Rate windows still use {@link
+ * ConcurrentHashMap#compute}. Bounded: when {@code maxEntries} is reached, expired entries are
+ * evicted and, if still full, new keys are refused (put-if-absent returns false, which callers
+ * treat as a denial), so an attacker cannot grow memory without bound.
  */
 public final class InMemoryStateStore implements HighWaterStateStore {
 
-  private record Entry(String value, Instant expiresAt) {
+  /** Identity-based so map CAS/replace never confuses two entries that only agree on value. */
+  private static final class Entry {
+    private final String value;
+    private final Instant expiresAt;
+
+    Entry(String value, Instant expiresAt) {
+      this.value = value;
+      this.expiresAt = expiresAt;
+    }
+
+    String value() {
+      return value;
+    }
+
     boolean live(Instant now) {
       return expiresAt == null || now.isBefore(expiresAt);
     }
@@ -56,6 +71,10 @@ public final class InMemoryStateStore implements HighWaterStateStore {
 
   private final ConcurrentHashMap<String, Entry> entries = new ConcurrentHashMap<>();
   private final ConcurrentHashMap<String, Window> windows = new ConcurrentHashMap<>();
+
+  /** Guards entry create / conditional replace / take against a double success under contention. */
+  private final Object entryLock = new Object();
+
   private final Clock clock;
   private final int maxEntries;
   private final AtomicInteger writesSinceSweep = new AtomicInteger();
@@ -75,17 +94,14 @@ public final class InMemoryStateStore implements HighWaterStateStore {
     if (!capacityFor(key, now)) {
       return false;
     }
-    AtomicBoolean stored = new AtomicBoolean(false);
-    entries.compute(
-        key,
-        (k, cur) -> {
-          if (cur != null && cur.live(now)) {
-            return cur;
-          }
-          stored.set(true);
-          return new Entry(value, expiresAt);
-        });
-    return stored.get();
+    synchronized (entryLock) {
+      Entry cur = entries.get(key);
+      if (cur != null && cur.live(now)) {
+        return false;
+      }
+      entries.put(key, new Entry(value, expiresAt));
+      return true;
+    }
   }
 
   @Override
@@ -94,29 +110,55 @@ public final class InMemoryStateStore implements HighWaterStateStore {
     if (!capacityFor(key, now)) {
       throw new IllegalStateException("state store is full");
     }
-    entries.put(key, new Entry(value, expiresAt));
+    synchronized (entryLock) {
+      entries.put(key, new Entry(value, expiresAt));
+    }
+  }
+
+  @Override
+  public boolean compareAndSet(String key, String expected, String newValue, Instant expiresAt) {
+    if (expected == null || newValue == null) {
+      return false;
+    }
+    Instant now = clock.instant();
+    // One monitor for the read and conditional write (same idea as DerbyStateStore). Do not use a
+    // side-effect flag inside ConcurrentHashMap.compute: a remapping retry can leave that flag
+    // true after a discarded attempt.
+    synchronized (entryLock) {
+      Entry cur = entries.get(key);
+      if (cur == null || !cur.live(now) || !expected.equals(cur.value())) {
+        return false;
+      }
+      entries.put(key, new Entry(newValue, expiresAt));
+      return true;
+    }
   }
 
   @Override
   public Optional<String> get(String key) {
-    Entry e = entries.get(key);
-    if (e == null) {
-      return Optional.empty();
-    }
-    if (!e.live(clock.instant())) {
-      entries.remove(key, e);
-      return Optional.empty();
+    Entry e;
+    synchronized (entryLock) {
+      e = entries.get(key);
+      if (e == null) {
+        return Optional.empty();
+      }
+      if (!e.live(clock.instant())) {
+        entries.remove(key, e);
+        return Optional.empty();
+      }
     }
     return Optional.of(e.value());
   }
 
   @Override
   public Optional<String> take(String key) {
-    Entry e = entries.remove(key);
-    if (e == null || !e.live(clock.instant())) {
-      return Optional.empty();
+    synchronized (entryLock) {
+      Entry e = entries.remove(key);
+      if (e == null || !e.live(clock.instant())) {
+        return Optional.empty();
+      }
+      return Optional.of(e.value());
     }
-    return Optional.of(e.value());
   }
 
   @Override

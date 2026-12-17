@@ -71,6 +71,8 @@ key; the store only records that a token was spent. The full background is in
      existing.expires_at_ms IS NOT NULL AND existing.expires_at_ms <= now RETURNING state_key`. A row
      comes back only if the key was absent or expired, so one caller on one replica gets `true`.
    - `put`: unconditional `INSERT ... ON CONFLICT ... DO UPDATE`.
+   - `compareAndSet`: `UPDATE ... WHERE state_value = expected AND (expires null or live)
+     RETURNING state_key`. True only when this call stored the new value.
    - `get`: `SELECT ... FOR UPDATE`; an expired row is deleted and treated as absent.
    - `take`: `DELETE ... RETURNING`; only the caller whose delete removed the row gets the value, and
      only if it was live.
