@@ -36,8 +36,8 @@ import org.junit.jupiter.api.Test;
  */
 class DocumentationClaimsTest {
 
-  private static final int ADAPTER_CONFIGS = 28;
-  private static final int ADAPTER_TOOLS = 133;
+  private static final int ADAPTER_CONFIGS = 29;
+  private static final int ADAPTER_TOOLS = 143;
 
   private static String document(String relative) throws Exception {
     Path file = Path.of("..", "..", relative).normalize();
@@ -66,11 +66,11 @@ class DocumentationClaimsTest {
             "adopters/configurations/adapters/README.md")) {
       String text = document(relative);
       assertTrue(
-          text.contains("28 deployable adapter configurations")
-              || text.contains("28 configurations"),
+          text.contains("29 deployable adapter configurations")
+              || text.contains("29 configurations"),
           relative + ": must state the current deployable adapter-config count");
       assertTrue(
-          text.contains("133 tools"), relative + ": must state the current adapter-tool count");
+          text.contains("143 tools"), relative + ": must state the current adapter-tool count");
       assertFalse(text.contains("29 config-driven adapters"), relative + ": stale adapter count");
       assertFalse(text.contains("29 engines"), relative + ": stale adapter count");
     }

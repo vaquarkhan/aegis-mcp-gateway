@@ -16,6 +16,13 @@
 # Changelog
 
 ## 2.0.0 (unreleased)
+- A security-scans workload profile for the GitHub Code Scanning, Dependabot and Secret Scanning
+  APIs ships as contract-tested configuration (Refs #141). Ten tools: five reads, four approved writes
+  (update a code scanning alert, dismiss or reopen a Dependabot alert, resolve a secret scanning
+  alert), and one analysis delete that also needs a dry-run receipt. No tool reads a secret scanning
+  alert, and the secret scanning write returns only the new state. `SecurityScansProfileTest` drives
+  every tool. The deployable adapter inventory is now 29 configurations and 143 tools. A real
+  two-door run against GitHub is not in this tree, and CI/CD review is not written.
 - **Signed-identity quickstart (#182):** `adopters/integrations/litellm/signed-quickstart/` ships
   ready Aegis and LiteLLM configs plus `quickstart.py up` so the JWT/JWKS claim-to-group path comes
   up locally in one command. The model gateway tutorial and Responsible AI integration guide point

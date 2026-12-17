@@ -397,7 +397,7 @@ Each entry has five parts:
 - **Design:** `config.http.HttpToolExecutor`, `HttpToolSpec`.
 - **Tests:** `GatewayFactoryTest.httpTemplatesAreInjectionSafe`,
   `GatewayFactoryTest.pathTypedPlaceholderAcceptsDepthButNotTraversal`, `ExampleConfigsTest` (Flink,
-  Spark, Iceberg, Kafka Connect), `AdapterConfigsTest` (**28 deployable adapter configurations and 133 tools**),
+  Spark, Iceberg, Kafka Connect), `AdapterConfigsTest` (**29 deployable adapter configurations and 143 tools**),
   `RealFlinkTest`, `RealIcebergRestCatalogTest`, `RealKafkaTest`, `RealSparkTest`.
 
 ## F22a. The 0.1 Java adapter modules become configuration
@@ -405,8 +405,8 @@ Each entry has five parts:
 - **Issue:** 0.1 shipped one Maven module per engine: 33 modules, each with a Java class that built
   URLs by string concatenation, its own `tools.yaml`, its own test and its own release surface. Every
   new engine meant new code to review, and every adapter was a place a governance mistake could hide.
-- **Solution:** Twenty-four usable 0.1 adapter surfaces plus four 2.0 additions (Apache Burr (incubating), Apache AsterixDB, Apache SkyWalking and the issue-triage workload profile) are now **28
-  deployable adapter configurations and 133 tools** under `adopters/configurations/adapters/`. REST surfaces use
+- **Solution:** Twenty-four usable 0.1 adapter surfaces plus four 2.0 additions (Apache Burr (incubating), Apache AsterixDB, Apache SkyWalking and the issue-triage and security-scans workload profiles) are now **29
+  deployable adapter configurations and 143 tools** under `adopters/configurations/adapters/`. REST surfaces use
   declarative `http` tools. Hive and Calcite use the JDBC converter. ZooKeeper uses its client-protocol converter for znodes and HTTP for AdminServer commands. Arrow, Beam, Hudi, Kudu, and Ozone are planned typed sources for a later release. The shared governance engine remains the sole policy owner: arguments are
   schema-validated; named objects become typed resources; writes need approval; destructive calls need a
   dry-run receipt.
@@ -424,8 +424,8 @@ Each entry has five parts:
     ZooKeeper sources demonstrate the typed converter seam.
 - **Design:** `adopters/configurations/adapters/*/*.yaml`, `aegis-source-jdbc` and
   `aegis-source-zookeeper`.
-- **Tests:** `AdapterConfigsTest` loads all **28 deployable adapter configurations and 133 tools** and exercises
-  their governance flow; `IssueTriageProfileTest` drives the issue-triage profile, which has its own
+- **Tests:** `AdapterConfigsTest` loads all **29 deployable adapter configurations and 143 tools** and exercises
+  their governance flow; `IssueTriageProfileTest` and `SecurityScansProfileTest` drive the issue-triage and security-scans profiles, which have their own
   roles. `DocumentationClaimsTest` binds the published inventory to those files.
   `JdbcToolSourceTest` and `ZooKeeperToolSourceTest` exercise converter behavior against actual Apache
   software. `ZooKeeperAdminCommandsTest` checks command names against ZooKeeper's own registry.

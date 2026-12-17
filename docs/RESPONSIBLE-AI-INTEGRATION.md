@@ -44,7 +44,7 @@ gateway is a caller in front of the own host:
 | Registration in LiteLLM | A recipe and two conformance tests, one for forwarded headers and one for the signed token, plus a [signed-identity quickstart](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/adopters/integrations/litellm/signed-quickstart/README.md) that leaves the verified path running locally. The reference version is `litellm[proxy]==1.105.0`, and the [compatibility matrix](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/adopters/integrations/litellm/COMPATIBILITY.md) lists the releases both were run against | [`conformance.py`](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/adopters/integrations/litellm/conformance.py) and [`signed_conformance.py`](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/adopters/integrations/litellm/signed_conformance.py), run against the real proxy |
 | Caller identity from the agent | A named, authenticated client states which user a call is for (F43) | `IdentityAssertionTest`, `ResponsibleAiIntegrationTest` |
 | One request id | The model gateway's request id is on the audit record and the span (F45), and on the approval records of a request that call opened (F48) | `CorrelationIdTest`, `CorrelationHeaderTest`, `ApprovalRequestIdTest`, `ResponsibleAiIntegrationTest` |
-| Workload profile | Issue triage against the GitHub Issues API, 10 typed tools | `IssueTriageProfileTest` |
+| Workload profiles | Issue triage against the GitHub Issues API, and security scans against the GitHub Code Scanning, Dependabot and Secret Scanning APIs, 10 typed tools each | `IssueTriageProfileTest`, `SecurityScansProfileTest` |
 | Approvals in a portal | One project's queue, and that project's committee as its approvers (F44) | `SourceApproversTest`, `PortalApprovalsApiTest`, `ResponsibleAiIntegrationTest` |
 | People on a second issuer | Approvers sign in elsewhere and reach the admin API with that issuer's token (F46) | `AsfIdentityBridgeTest`, `GatewayHostTest` |
 | Approval without carrying a token | The repeated call uses the stored approval (F47) | `PromoteOnRetryTest` |
@@ -295,7 +295,7 @@ Things that go wrong in practice:
 - **Browser calls.** A page that calls the API from the browser needs its origin in
   `server.allowedOrigins`, and in `host.cors.allowedOrigins` for preflight.
 
-## 7. Workload profile: issue triage
+## 7. Workload profiles: issue triage and security scans
 
 The first Responsible AI workload profile governs an agent that reads, labels, comments on and closes
 issues through the GitHub Issues API. It has five read tools, four write tools that need an approval,
@@ -304,8 +304,19 @@ resource `github:repo:<owner>/<repo>`, so policy limits the agent to the reposit
 
 The profile and its guide are in
 [`adopters/configurations/adapters/issue-triage`](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/adopters/configurations/adapters/issue-triage/README.md).
-It is contract-tested. No retained run against GitHub with write access exists yet. Security scans
-and CI/CD review are not written.
+It is contract-tested. No retained run against GitHub with write access exists yet.
+
+The second profile governs an agent that triages security alerts through the GitHub Code Scanning,
+Dependabot and Secret Scanning APIs. It has five read tools, four write tools that need an approval
+(update a code scanning alert, dismiss or reopen a Dependabot alert, resolve a secret scanning alert),
+and one destructive tool (delete a code scanning analysis) that also needs a dry run. It has no tool that
+reads a secret scanning alert, and the secret scanning write returns only the new state, so the agent never
+sees a leaked secret. Every tool is tied to the resource `github:repo:<owner>/<repo>`.
+
+The profile and its guide are in
+[`adopters/configurations/adapters/security-scans`](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/adopters/configurations/adapters/security-scans/README.md).
+It is contract-tested. No retained run against GitHub with write access exists yet. CI/CD review is not
+written.
 
 ## 8. Open points
 
