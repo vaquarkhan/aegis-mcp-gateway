@@ -1,0 +1,395 @@
+# Copyright 2026 Viquar Khan and the Aegis MCP Gateway contributors
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# HAND-WRITTEN, NOT CAPTURED FROM A RUN. This is the shipped profile with a host section added at
+# the end, as a starting point for running the profile by hand. See ../HOW-TO-RUN.md.
+#
+# Security scans: governed MCP tools over the GitHub Code Scanning, Dependabot and Secret Scanning
+# REST APIs, configuration only. A Responsible AI workload profile for an agent that reads security
+# alerts, dismisses or reopens them, and deletes a code scanning analysis.
+# New in Aegis 2.0. There was no Aegis 0.1 adapter for it.
+#
+# ENDPOINTS
+# GitHub REST API, version 2022-11-28, host api.github.com. Every tool is one of these and nothing
+# else; there is no generic passthrough.
+#   GET    /repos/{owner}/{repo}/code-scanning/alerts                            list alerts
+#   GET    /repos/{owner}/{repo}/code-scanning/alerts/{alert_number}             one alert
+#   GET    /repos/{owner}/{repo}/code-scanning/alerts/{alert_number}/instances   instances of one alert
+#   GET    /repos/{owner}/{repo}/dependabot/alerts                               list Dependabot alerts
+#   GET    /repos/{owner}/{repo}/code-scanning/analyses/{analysis_id}            one analysis (delete preview)
+#   PATCH  /repos/{owner}/{repo}/code-scanning/alerts/{alert_number}             dismiss or reopen
+#   PATCH  /repos/{owner}/{repo}/dependabot/alerts/{alert_number}                dismiss
+#   PATCH  /repos/{owner}/{repo}/dependabot/alerts/{alert_number}                reopen
+#   PATCH  /repos/{owner}/{repo}/secret-scanning/alerts/{alert_number}           resolve
+#   DELETE /repos/{owner}/{repo}/code-scanning/analyses/{analysis_id}            delete an analysis
+#
+# CLASSES
+#   READ         the five GET tools.
+#   MUTATE       update a code scanning alert, dismiss a Dependabot alert, reopen a Dependabot
+#                alert, resolve a secret scanning alert. A person can undo each of these on GitHub.
+#                Every call needs an approval from someone else.
+#   DESTRUCTIVE  delete a code scanning analysis. GitHub cannot restore a deleted analysis, and the
+#                alerts that came from it can change, so the call needs an approval and a dry-run
+#                receipt, and the dry run reads that exact analysis first.
+#
+# RESOURCE
+# Every tool turns its owner and repo arguments into the typed resource github:repo:<owner>/<repo>.
+# Policy decides on that resource, so a caller reaches the repositories you list and no others,
+# whatever the GitHub token itself could reach.
+#
+# WHAT THE GATEWAY CHECKS IN THE ARGUMENTS
+# Type, required, additionalProperties, enum, string length, numeric range and array size are
+# enforced. The gateway does not evaluate "pattern": the patterns below tell a client which shape
+# is accepted, and they are not a control. What stops a hostile owner or repo is the HTTP source,
+# which refuses a path argument that is empty or contains a slash, a backslash, a percent sign or
+# "..", and the resource rule, which refuses a part that contains a slash, "..", "*" or "?".
+# The gateway cannot express "a reason is required when the state is dismissed", because it has no
+# conditional schema. The code scanning update tool therefore takes the state and an optional
+# reason, and GitHub itself answers 422 when an alert is dismissed without one.
+#
+# NOT EXPOSED ON PURPOSE
+# Listing or reading secret scanning alerts: GitHub returns the leaked secret itself, and a model
+# that can read it can repeat it. The secret scanning tool takes an alert number from a person and
+# returns only the new state of the alert, not the secret. Also not exposed: creating or uploading
+# analyses, code scanning autofix, default setup and configuration, Dependabot secrets and
+# repository settings, and editing a dismissal comment. The reopen tool sends the literal state
+# "open", and the Dependabot and secret scanning dismiss tools send literal states, so no tool here
+# can set a state other than the one it names. Analyses are deleted without the confirm_delete
+# query parameter, so GitHub refuses to delete the last analysis of a set.
+
+gateway:
+  name: aegis-security-scans
+
+# Example groups. project:<name> (the committers of one project) and pmc:<name> (its PMC members)
+# are group shapes an ASF sign-in mapping can issue. security-scans-readers and
+# security-scans-maintainers are plain local groups. None of these names is ASF policy. Replace all
+# four with the groups your identity provider issues.
+access:
+  writeGroups: ["project:example", security-scans-maintainers]   # triagers: may call MUTATE tools
+  destructiveGroups: [security-scans-maintainers]                 # may call the DESTRUCTIVE tool
+  approverGroups: ["pmc:example"]                                 # decide approvals, never their own
+
+approval:
+  keyEnv: AEGIS_SIGNING_KEY          # >= 32 bytes; shared by every replica
+
+policy:
+  rules:
+    # One project's repositories and nothing else: apache/example itself and its example-* family
+    # (example-site, example-docs). A whole organisation would be github:repo:apache/*.
+    # GitHub compares owner and repository names without regard to case and these globs are case
+    # sensitive, so an ALLOW rule fails closed for another spelling. Do not add a DENY rule that
+    # names a repository: another spelling of the same repository would not match it.
+    - id: read
+      groups: [security-scans-readers, "project:example", security-scans-maintainers]
+      classes: [READ]
+      resources: ["github:repo:apache/example", "github:repo:apache/example-*"]
+    - id: triage
+      groups: ["project:example", security-scans-maintainers]
+      classes: [MUTATE]
+      resources: ["github:repo:apache/example", "github:repo:apache/example-*"]
+    - id: moderate
+      groups: [security-scans-maintainers]
+      classes: [DESTRUCTIVE]
+      resources: ["github:repo:apache/example", "github:repo:apache/example-*"]
+
+# Per caller. A READ costs 1 unit of the hourly budget, a MUTATE 5 and a DESTRUCTIVE 20. All
+# callers share one GitHub token and GitHub limits that token as a whole, so size these for the
+# number of callers you expect.
+rateLimits:
+  perCallerPerMinute: 60
+  perCallerPerToolPerMinute: 30
+  budgetPerHour: 1000
+
+egress:
+  # The only destination, over TLS only. No private network range is allowed, so an answer for
+  # this host that points at a private, loopback or link-local address is refused.
+  allowHosts: [api.github.com]
+  schemes: [https]
+  # Argument URL checking stays on (the default). No argument here carries free text, so a link to
+  # any other host is refused as well.
+
+audit:
+  file: audit/aegis-security-scans.jsonl
+
+sources:
+  - id: security-scans
+    type: http
+    baseUrl: https://api.github.com
+    # The gateway holds the GitHub token and callers never see it. Use a fine-grained personal
+    # access token or a GitHub App installation token that is limited to the repositories in the
+    # policy above, with the Code scanning alerts, Dependabot alerts and Secret scanning alerts
+    # permissions set to read and write and no other permission. The variable name belongs to this
+    # profile, so a GITHUB_TOKEN that happens to be in the environment is never picked up.
+    credentials: {type: bearer, tokenEnv: SECURITY_SCANS_GITHUB_TOKEN}
+    # Headers on every tool: the GitHub media type, the pinned API version, and a User-Agent.
+    # GitHub rejects a request without a User-Agent, and the gateway sends only the headers named
+    # here plus its own Accept, Content-Type, credential and trace headers.
+    tools:
+      - name: security_scans_list_code_scanning_alerts
+        description: "List the code scanning alerts of one repository."
+        class: READ
+        inputSchema:
+          type: object
+          properties:
+            owner: {type: string, minLength: 1, maxLength: 39, pattern: "^[A-Za-z0-9._-]+$"}
+            repo: {type: string, minLength: 1, maxLength: 100, pattern: "^[A-Za-z0-9._-]+$"}
+            state: {type: string, enum: [open, closed, dismissed, fixed]}
+            severity: {type: string, enum: [critical, high, medium, low, warning, note, error]}
+            # A Git reference such as refs/heads/main.
+            ref: {type: string, minLength: 1, maxLength: 255}
+            # The name of the analysis tool, for example CodeQL.
+            toolName: {type: string, minLength: 1, maxLength: 100}
+            # GitHub allows 100 per page. 50 keeps a page inside the default 1 MiB response bound
+            # for ordinary alerts; raise response.maxBytes if you raise this.
+            perPage: {type: integer, minimum: 1, maximum: 50}
+            page: {type: integer, minimum: 1, maximum: 1000}
+          required: [owner, repo]
+          additionalProperties: false
+        request:
+          method: GET
+          path: "/repos/{owner}/{repo}/code-scanning/alerts"
+          query: {state: "{state}", severity: "{severity}", ref: "{ref}", tool_name: "{toolName}", per_page: "{perPage}", page: "{page}"}
+          headers:
+            Accept: application/vnd.github+json
+            User-Agent: aegis-security-scans
+            X-GitHub-Api-Version: "2022-11-28"
+        resources: [{type: "github:repo", pointers: [/owner, /repo], join: "/"}]
+
+      - name: security_scans_get_code_scanning_alert
+        description: "One code scanning alert: rule, severity, state, location and the most recent instance."
+        class: READ
+        inputSchema:
+          type: object
+          properties:
+            owner: {type: string, minLength: 1, maxLength: 39, pattern: "^[A-Za-z0-9._-]+$"}
+            repo: {type: string, minLength: 1, maxLength: 100, pattern: "^[A-Za-z0-9._-]+$"}
+            alertNumber: {type: integer, minimum: 1, maximum: 2147483647}
+          required: [owner, repo, alertNumber]
+          additionalProperties: false
+        request:
+          method: GET
+          path: "/repos/{owner}/{repo}/code-scanning/alerts/{alertNumber}"
+          headers:
+            Accept: application/vnd.github+json
+            User-Agent: aegis-security-scans
+            X-GitHub-Api-Version: "2022-11-28"
+        resources: [{type: "github:repo", pointers: [/owner, /repo], join: "/"}]
+
+      - name: security_scans_list_alert_instances
+        description: "List the instances of one code scanning alert: the branches and files where it occurs."
+        class: READ
+        inputSchema:
+          type: object
+          properties:
+            owner: {type: string, minLength: 1, maxLength: 39, pattern: "^[A-Za-z0-9._-]+$"}
+            repo: {type: string, minLength: 1, maxLength: 100, pattern: "^[A-Za-z0-9._-]+$"}
+            alertNumber: {type: integer, minimum: 1, maximum: 2147483647}
+            ref: {type: string, minLength: 1, maxLength: 255}
+            perPage: {type: integer, minimum: 1, maximum: 50}
+            page: {type: integer, minimum: 1, maximum: 1000}
+          required: [owner, repo, alertNumber]
+          additionalProperties: false
+        request:
+          method: GET
+          path: "/repos/{owner}/{repo}/code-scanning/alerts/{alertNumber}/instances"
+          query: {ref: "{ref}", per_page: "{perPage}", page: "{page}"}
+          headers:
+            Accept: application/vnd.github+json
+            User-Agent: aegis-security-scans
+            X-GitHub-Api-Version: "2022-11-28"
+        resources: [{type: "github:repo", pointers: [/owner, /repo], join: "/"}]
+
+      - name: security_scans_list_dependabot_alerts
+        description: "List the Dependabot alerts of one repository."
+        class: READ
+        inputSchema:
+          type: object
+          properties:
+            owner: {type: string, minLength: 1, maxLength: 39, pattern: "^[A-Za-z0-9._-]+$"}
+            repo: {type: string, minLength: 1, maxLength: 100, pattern: "^[A-Za-z0-9._-]+$"}
+            state: {type: string, enum: [open, dismissed, fixed, auto_dismissed]}
+            severity: {type: string, enum: [critical, high, medium, low]}
+            # An ecosystem such as maven or npm, and a package name such as log4j-core.
+            ecosystem: {type: string, minLength: 1, maxLength: 50}
+            package: {type: string, minLength: 1, maxLength: 214}
+            perPage: {type: integer, minimum: 1, maximum: 50}
+            page: {type: integer, minimum: 1, maximum: 1000}
+          required: [owner, repo]
+          additionalProperties: false
+        request:
+          method: GET
+          path: "/repos/{owner}/{repo}/dependabot/alerts"
+          query: {state: "{state}", severity: "{severity}", ecosystem: "{ecosystem}", package: "{package}", per_page: "{perPage}", page: "{page}"}
+          headers:
+            Accept: application/vnd.github+json
+            User-Agent: aegis-security-scans
+            X-GitHub-Api-Version: "2022-11-28"
+        resources: [{type: "github:repo", pointers: [/owner, /repo], join: "/"}]
+
+      - name: security_scans_get_analysis
+        description: "One code scanning analysis by id. Also the dry-run preview for deleting that analysis."
+        class: READ
+        inputSchema:
+          type: object
+          properties:
+            owner: {type: string, minLength: 1, maxLength: 39, pattern: "^[A-Za-z0-9._-]+$"}
+            repo: {type: string, minLength: 1, maxLength: 100, pattern: "^[A-Za-z0-9._-]+$"}
+            analysisId: {type: integer, minimum: 1, maximum: 9007199254740991}
+          required: [owner, repo, analysisId]
+          additionalProperties: false
+        request:
+          method: GET
+          path: "/repos/{owner}/{repo}/code-scanning/analyses/{analysisId}"
+          headers:
+            Accept: application/vnd.github+json
+            User-Agent: aegis-security-scans
+            X-GitHub-Api-Version: "2022-11-28"
+        resources: [{type: "github:repo", pointers: [/owner, /repo], join: "/"}]
+
+      - name: security_scans_update_code_scanning_alert
+        description: "Dismiss or reopen one code scanning alert. A dismissal needs a reason; GitHub refuses one without it."
+        class: MUTATE
+        inputSchema:
+          type: object
+          properties:
+            owner: {type: string, minLength: 1, maxLength: 39, pattern: "^[A-Za-z0-9._-]+$"}
+            repo: {type: string, minLength: 1, maxLength: 100, pattern: "^[A-Za-z0-9._-]+$"}
+            alertNumber: {type: integer, minimum: 1, maximum: 2147483647}
+            state: {type: string, enum: [open, dismissed]}
+            # GitHub's documented reasons. Send one when the state is dismissed.
+            dismissedReason: {type: string, enum: ["false positive", "won't fix", "used in tests"]}
+          required: [owner, repo, alertNumber, state]
+          additionalProperties: false
+        request:
+          method: PATCH
+          path: "/repos/{owner}/{repo}/code-scanning/alerts/{alertNumber}"
+          body: {state: "{state}", dismissed_reason: "{dismissedReason}"}
+          headers:
+            Accept: application/vnd.github+json
+            User-Agent: aegis-security-scans
+            X-GitHub-Api-Version: "2022-11-28"
+        resources: [{type: "github:repo", pointers: [/owner, /repo], join: "/"}]
+
+      - name: security_scans_dismiss_dependabot_alert
+        description: "Dismiss one Dependabot alert with a reason. This tool cannot reopen an alert."
+        class: MUTATE
+        inputSchema:
+          type: object
+          properties:
+            owner: {type: string, minLength: 1, maxLength: 39, pattern: "^[A-Za-z0-9._-]+$"}
+            repo: {type: string, minLength: 1, maxLength: 100, pattern: "^[A-Za-z0-9._-]+$"}
+            alertNumber: {type: integer, minimum: 1, maximum: 2147483647}
+            dismissedReason:
+              type: string
+              enum: [fix_started, inaccurate, no_bandwidth, not_used, tolerable_risk]
+          required: [owner, repo, alertNumber, dismissedReason]
+          additionalProperties: false
+        request:
+          method: PATCH
+          path: "/repos/{owner}/{repo}/dependabot/alerts/{alertNumber}"
+          # "dismissed" is a literal, not an argument: the only state this tool can set.
+          body: {state: dismissed, dismissed_reason: "{dismissedReason}"}
+          headers:
+            Accept: application/vnd.github+json
+            User-Agent: aegis-security-scans
+            X-GitHub-Api-Version: "2022-11-28"
+        resources: [{type: "github:repo", pointers: [/owner, /repo], join: "/"}]
+
+      - name: security_scans_reopen_dependabot_alert
+        description: "Reopen one dismissed Dependabot alert. This tool cannot dismiss an alert."
+        class: MUTATE
+        inputSchema:
+          type: object
+          properties:
+            owner: {type: string, minLength: 1, maxLength: 39, pattern: "^[A-Za-z0-9._-]+$"}
+            repo: {type: string, minLength: 1, maxLength: 100, pattern: "^[A-Za-z0-9._-]+$"}
+            alertNumber: {type: integer, minimum: 1, maximum: 2147483647}
+          required: [owner, repo, alertNumber]
+          additionalProperties: false
+        request:
+          method: PATCH
+          path: "/repos/{owner}/{repo}/dependabot/alerts/{alertNumber}"
+          # "open" is a literal, not an argument: the only state this tool can set.
+          body: {state: open}
+          headers:
+            Accept: application/vnd.github+json
+            User-Agent: aegis-security-scans
+            X-GitHub-Api-Version: "2022-11-28"
+        resources: [{type: "github:repo", pointers: [/owner, /repo], join: "/"}]
+
+      - name: security_scans_dismiss_secret_scanning_alert
+        description: "Resolve one secret scanning alert with a resolution. The response is cut down to the new state, so the secret is never returned."
+        class: MUTATE
+        inputSchema:
+          type: object
+          properties:
+            owner: {type: string, minLength: 1, maxLength: 39, pattern: "^[A-Za-z0-9._-]+$"}
+            repo: {type: string, minLength: 1, maxLength: 100, pattern: "^[A-Za-z0-9._-]+$"}
+            alertNumber: {type: integer, minimum: 1, maximum: 2147483647}
+            resolution:
+              type: string
+              enum: [false_positive, wont_fix, revoked, used_in_tests]
+          required: [owner, repo, alertNumber, resolution]
+          additionalProperties: false
+        request:
+          method: PATCH
+          path: "/repos/{owner}/{repo}/secret-scanning/alerts/{alertNumber}"
+          # "resolved" is a literal, not an argument: the only state this tool can set.
+          body: {state: resolved, resolution: "{resolution}"}
+          headers:
+            Accept: application/vnd.github+json
+            User-Agent: aegis-security-scans
+            X-GitHub-Api-Version: "2022-11-28"
+        # GitHub answers with the whole alert, including the leaked secret. Only the state is returned.
+        response: {pointer: /state}
+        resources: [{type: "github:repo", pointers: [/owner, /repo], join: "/"}]
+
+      - name: security_scans_delete_analysis
+        description: "Delete one code scanning analysis. GitHub cannot restore a deleted analysis."
+        class: DESTRUCTIVE
+        inputSchema:
+          type: object
+          properties:
+            owner: {type: string, minLength: 1, maxLength: 39, pattern: "^[A-Za-z0-9._-]+$"}
+            repo: {type: string, minLength: 1, maxLength: 100, pattern: "^[A-Za-z0-9._-]+$"}
+            analysisId: {type: integer, minimum: 1, maximum: 9007199254740991}
+          required: [owner, repo, analysisId]
+          additionalProperties: false
+        request:
+          method: DELETE
+          path: "/repos/{owner}/{repo}/code-scanning/analyses/{analysisId}"
+          headers:
+            Accept: application/vnd.github+json
+            User-Agent: aegis-security-scans
+            X-GitHub-Api-Version: "2022-11-28"
+        resources: [{type: "github:repo", pointers: [/owner, /repo], join: "/"}]
+        # The dry run reads the exact analysis, so the approver sees what would be deleted.
+        dryRun: {mode: TOOL, previewTool: security_scans_get_analysis}
+
+# Appended by hand for the own-host front door. This file was NOT captured from a run: no run of
+# this profile has been kept. Apart from the note at the top, everything above this line is the
+# shipped profile, unchanged.
+# Loopback listener and one static token per person, each read from the environment. The first
+# four variable names are the ones the other adopter examples use. The maintainer token is
+# specific to this profile, because it has a role the other profiles do not have.
+host:
+  listen: {host: 127.0.0.1, port: 8080}
+  identity:
+    type: static
+    static:
+      tokens:
+        - {tokenEnv: AEGIS_VALIDATION_TOKEN_READER, actor: guest, groups: [security-scans-readers]}
+        - {tokenEnv: AEGIS_VALIDATION_TOKEN_OPERATOR, actor: sam, groups: ["project:example"]}
+        - {tokenEnv: AEGIS_VALIDATION_TOKEN_MAINTAINER, actor: maya, groups: [security-scans-maintainers]}
+        - {tokenEnv: AEGIS_VALIDATION_TOKEN_APPROVER, actor: tom, groups: ["pmc:example"]}
+        - {tokenEnv: AEGIS_VALIDATION_TOKEN_OUTSIDER, actor: admin, groups: []}

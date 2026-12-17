@@ -78,7 +78,7 @@ helm install aegis charts/aegis -f my-values.yaml          # StatefulSet, one au
     <section id="configure">
       <p class="eyebrow">2. WRITE A CONFIGURATION</p>
       <h2>Start from the closest profile; unknown keys stop start-up.</h2>
-      <p>Shared profiles live in <code>adopters/configurations/&lt;name&gt;/&lt;name&gt;.yaml</code> (Spark, Spark Connect, Flink, Iceberg, Kafka, an A2A agent, an existing MCP server, and the teaching template <code>template/TEMPLATE.yaml</code>), and 28 adapter profiles in <code>adopters/configurations/adapters/</code>. The minimum file has <code>sources</code>, <code>policy</code>, <code>audit.file</code> and a host section. Every key is in the <a href="../CONFIGURATION.html">configuration reference</a>.</p>
+      <p>Shared profiles live in <code>adopters/configurations/&lt;name&gt;/&lt;name&gt;.yaml</code> (Spark, Spark Connect, Flink, Iceberg, Kafka, an A2A agent, an existing MCP server, and the teaching template <code>template/TEMPLATE.yaml</code>), and 29 adapter profiles in <code>adopters/configurations/adapters/</code>. The minimum file has <code>sources</code>, <code>policy</code>, <code>audit.file</code> and a host section. Every key is in the <a href="../CONFIGURATION.html">configuration reference</a>.</p>
       <div class="table-wrap"><table class="ref-table">
         <thead><tr><th>Step</th><th>Why</th></tr></thead>
         <tbody>
@@ -243,7 +243,7 @@ helm install aegis charts/aegis -f my-values.yaml          # StatefulSet, one au
     <section id="tutorials">
       <p class="eyebrow">10. TUTORIALS</p>
       <h2>One per project with a kept real run.</h2>
-      <p>The <a href="../TUTORIALS.html">tutorial index</a> lists the deep-dive tutorials (Spark and Iceberg, Spark and Spark Connect, Iceberg, Kafka, Flink) and one IDE-ready tutorial per verified project, built by <code>tools/build-project-tutorials.py</code> from that project's kept two-door run. Twenty-eight generated tutorials cover the Keep-verified engines, including Airflow, CouchDB, Doris, Druid, Hadoop, HBase, Hive, NiFi, Pinot, Ranger, Storm, and Superset. Projects with a configuration but no real run (Atlas, AsterixDB, Cassandra, Impala, Paimon) have no tutorial; they are on the <a href="../ROADMAP.html#future-roadmap-remaining-target-verification">future roadmap</a>. The issue-triage workload profile is contract-tested only.</p>
+      <p>The <a href="../TUTORIALS.html">tutorial index</a> lists the deep-dive tutorials (Spark and Iceberg, Spark and Spark Connect, Iceberg, Kafka, Flink) and one IDE-ready tutorial per verified project, built by <code>tools/build-project-tutorials.py</code> from that project's kept two-door run. Twenty-eight generated tutorials cover the Keep-verified engines, including Airflow, CouchDB, Doris, Druid, Hadoop, HBase, Hive, NiFi, Pinot, Ranger, Storm, and Superset. Projects with a configuration but no real run (Atlas, AsterixDB, Cassandra, Impala, Paimon) have no tutorial; they are on the <a href="../ROADMAP.html#future-roadmap-remaining-target-verification">future roadmap</a>. The issue-triage and security-scans workload profiles are contract-tested only.</p>
       <p>Security reviewers should start with the <a href="security.html">HTML security guide</a> (threat zones, TM01 to TM10, OWASP MCP handling, S1 to S31, and dated control-suite records with their attestation status) before reading <a href="../THREAT-MODEL.html">THREAT-MODEL</a> and <a href="../SECURITY.html">SECURITY</a>.</p>
     </section>
 

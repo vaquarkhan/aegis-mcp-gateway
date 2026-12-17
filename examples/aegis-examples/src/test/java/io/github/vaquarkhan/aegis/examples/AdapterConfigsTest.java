@@ -66,13 +66,17 @@ class AdapterConfigsTest {
    * Hudi, Kudu and Ozone files were removed because their declared HTTP routes do not exist.
    * Keeping them as product-named configuration made a contract harness look like an integration.
    */
-  static final int EXPECTED_ADAPTERS = 28;
+  static final int EXPECTED_ADAPTERS = 29;
 
-  /** The 133 tools are only those remaining in deployable configuration files. */
-  static final int EXPECTED_TOOLS = 133;
+  /** The 143 tools are only those remaining in deployable configuration files. */
+  static final int EXPECTED_TOOLS = 143;
 
-  /** Profiles counted here and driven tool by tool in their own class: IssueTriageProfileTest. */
-  static final java.util.Set<String> OWN_TEST_CLASS = java.util.Set.of("issue-triage");
+  /**
+   * Profiles counted here and driven tool by tool in their own class: IssueTriageProfileTest and
+   * SecurityScansProfileTest.
+   */
+  static final java.util.Set<String> OWN_TEST_CLASS =
+      java.util.Set.of("issue-triage", "security-scans");
 
   @TempDir Path dir;
 
