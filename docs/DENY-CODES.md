@@ -30,7 +30,7 @@ codes that need maintainer review before they become part of the registry.
 | `POLICY_DENIED` | 3 | yes | Policy denies or fails. Hook denials use it at step 8, including any hook that returns an unregistered code. At step 10 it withholds a tool result with binary parts when `output.allowBinary` is false |
 | `APPROVAL_REQUIRED` | 4 | yes | No, invalid, expired, mismatched or already-used approval token; approval not configured |
 | `EGRESS_DENIED` | 5 | yes | Destination not allowed, or any DNS answer in a denied class, or the target cannot be determined |
-| `RATE_LIMITED` | 6 | yes | Per-caller or per-caller-per-tool rate |
+| `RATE_LIMITED` | 6 | yes | Per-caller or per-caller-per-tool rate. Also when one caller has already opened 100 new approval requests in an hour (the new-request window is full; back off — this is not a normal approval hold) |
 | `BUDGET_EXCEEDED` | 6 | yes | Weighted hourly budget |
 | `BREAKER_OPEN` | 7 | yes | Source circuit open |
 | `PROMPT_INJECTION` | 8 | yes | Screening in ENFORCE mode matched (hooks may also use it) |
@@ -45,8 +45,9 @@ Notes:
 - The optional approval features do not change a code or a step. A call without a token is not
   denied with `APPROVAL_REQUIRED` when a stored approval (`approval.promoteOnRetry`) or a grant in
   force (`approval.grants`) covers that exact call. `APPROVAL_REQUIRED` is also the answer while a
-  quorum (`approval.quorum`) is not yet reached, and when one caller opens more than 100 new approval
-  requests in an hour.
+  quorum (`approval.quorum`) is not yet reached. When one caller opens more than 100 new approval
+  requests in an hour, the deny code is `RATE_LIMITED` (step 6), not `APPROVAL_REQUIRED`, so a client
+  can back off without parsing the reason string and without treating it as a normal hold.
 - With `resources[].lookup`, `SCOPE_DENIED` also covers a lookup that cannot be made or that returns
   no usable value. With `vrp.previewOnHold`, the receipt checked at step 9 can be the one the gateway
   kept when it held the call; a missing or invalid one is still `VRP_FAILED`.

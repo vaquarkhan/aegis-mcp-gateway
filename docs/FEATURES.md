@@ -267,7 +267,8 @@ Each entry has five parts:
   - Every approve or deny is journaled (`APPROVAL_DECISION`) before it takes effect; if the journal
     cannot record it, the decision is not made (503).
   - The approver never receives the token; the requester fetches it.
-  - Each caller may open at most 100 new approval requests per hour.
+  - Each caller may open at most 100 new approval requests per hour; beyond that the deny code is
+    `RATE_LIMITED` (see F60), not a normal `APPROVAL_REQUIRED` hold.
   - The HMAC token is bound to the caller and the full action: gateway name, tool, class, source,
     typed resources, argument digest and the pinned tool-definition digest. It expires and is
     single-use, so it cannot be replayed on another gateway sharing the key or after the tool changed.
@@ -1041,6 +1042,20 @@ F48 to F55 were run end to end with a stock client in [responsible-ai/responcibl
   `DerbyStateStoreTest.compareAndSetWinsOnceAndMismatchesFail`, `ApprovalGrantTest`,
   `ApprovalRaceTest` (receipt during decision; stale CAS after decision).
 - **Limit:** one key at a time. Multi-key atomicity with the audit journal is out of scope.
+
+## F60. Tell a full approval queue apart from a normal hold
+
+- **Issue:** when a caller opened more than 100 new approval requests in an hour, the tool call
+  came back as `APPROVAL_REQUIRED` with a reason to retry later and no `approvalRequestId`. A
+  client that keys only on the deny code treated it like a normal hold and could loop.
+- **Solution:** that case is now `RATE_LIMITED` at step 6 (the existing rate-limit code). A normal
+  hold stays `APPROVAL_REQUIRED` with an `approvalRequestId`. No new wire code.
+- **Design:** `GovernanceEngine.holdForApproval` maps `ApprovalException` status 429 to
+  `DenyCodes.RATE_LIMITED` / `STEP_RATE`.
+- **Tests:** `GovernanceEngineTest.newApprovalRequestsPerCallerAreBounded`.
+- **Limit:** other `ApprovalException` statuses from opening a request still become
+  `APPROVAL_REQUIRED`. Documented in [DENY-CODES.md](DENY-CODES.md) and
+  [APPROVALS-API.md](APPROVALS-API.md).
 
 ## F59. Group-commit the audit journal under concurrency
 

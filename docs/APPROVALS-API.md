@@ -474,7 +474,10 @@ the same text (see [ApprovalRequest](#approvalrequest)).
 - **Requests are deduplicated.** Repeating the same call while its request is pending or approved
   returns the same `id`, so an agent that retries does not fill the queue.
 - **One caller can open 100 new requests an hour.** Beyond that the tool call is denied with
-  `APPROVAL_REQUIRED` and a message to retry later.
+  `RATE_LIMITED` (step 6) and a message to retry later, with no `approvalRequestId`. That is
+  distinct from a normal hold (`APPROVAL_REQUIRED` with an `approvalRequestId`): clients that key on
+  the deny code should back off rather than poll for an approval. See
+  [DENY-CODES.md](DENY-CODES.md).
 
 ## 5. What is not here
 

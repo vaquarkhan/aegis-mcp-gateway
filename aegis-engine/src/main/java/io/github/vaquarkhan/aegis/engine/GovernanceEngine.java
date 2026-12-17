@@ -894,6 +894,11 @@ public final class GovernanceEngine implements AutoCloseable {
               approverEvidence(t.backendArgs, t.call.roundTrip(), null),
               requestContext(t));
     } catch (ApprovalService.ApprovalException e) {
+      // A full new-request window is a rate limit (HTTP 429 from ApprovalService), not a hold:
+      // clients must back off. Keep APPROVAL_REQUIRED for every other open-request failure.
+      if (e.status() == 429) {
+        return deny(t, Decision.deny(DenyCodes.RATE_LIMITED, DenyCodes.STEP_RATE, e.getMessage()));
+      }
       return deny(
           t, Decision.deny(DenyCodes.APPROVAL_REQUIRED, DenyCodes.STEP_APPROVAL, e.getMessage()));
     }

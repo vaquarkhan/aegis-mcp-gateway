@@ -21,6 +21,10 @@
   writes and decisions CAS the request record so a concurrent stale pending write cannot undo a
   decision. In-memory conditional entry writes take one monitor so the read and write are one
   critical section. See F61.
+- **Full approval queue is `RATE_LIMITED` (#176):** when a caller has already opened 100 new
+  approval requests in an hour, the tool call is denied with `RATE_LIMITED` (step 6), not
+  `APPROVAL_REQUIRED`, so clients can back off without parsing the reason. See F60 and
+  `docs/DENY-CODES.md`.
 - **Audit journal group commit (#175):** with `audit.fsync` on, concurrent appends share one
   `force` for records that join the gather window; each caller still returns only after its own
   record is durable (S7). See F59.
