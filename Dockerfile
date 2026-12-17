@@ -30,13 +30,13 @@ FROM maven:3.9.11-eclipse-temurin-21-noble@sha256:6fdc855a6ed81d288ca7ca37ac6ff5
 WORKDIR /src
 COPY . .
 # Normalize CRLF → LF for text sources (no-op when already LF). Keeps Spotless green from Windows.
+# Use find -exec (no pipe) so hadolint DL4006 stays clean in CI.
 RUN find . -type f \( \
       -name '*.java' -o -name '*.xml' -o -name '*.md' -o -name '*.html' \
       -o -name '*.yml' -o -name '*.yaml' -o -name '*.properties' \
       -o -name '*.sh' -o -name '*.ps1' -o -name '*.py' -o -name '*.json' \
       -o -name '*.svg' -o -name 'Dockerfile' -o -name '.gitattributes' -o -name '.gitignore' \
-    \) ! -path '*/target/*' ! -path '*/.git/*' -print0 \
-  | xargs -0 -r sed -i 's/\r$//'
+    \) ! -path '*/target/*' ! -path '*/.git/*' -exec sed -i 's/\r$//' {} +
 RUN mvn -B -q -DskipTests -Djacoco.skip=true \
       -pl aegis-gateway,aegis-source-a2a -am package \
  && mkdir -p /out/plugins \
