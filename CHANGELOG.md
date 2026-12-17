@@ -16,6 +16,9 @@
 # Changelog
 
 ## 2.0.0 (unreleased)
+- **Approver console coverage notes (#179):** the reference console README states that Safari and
+  a real screen reader were not run on the maintainer matrix, and pins HTTP 500/503 handling in
+  unit tests and the browser self-test (live broken-gateway 5xx remain out of e2e).
 - **Approval notification worker pool (#178):** `approval.notify` delivers events on a small
   bounded background pool instead of a single thread, so a slow receiver does not delay later
   events. Still best effort, two attempts, one endpoint. See F49.
