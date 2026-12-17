@@ -17,3 +17,28 @@
 /LICENSE text eol=lf
 /NOTICE text eol=lf
 /tools/binary-legal/** text eol=lf
+
+# Source and docs stay LF on Windows and Linux so Spotless, RAT and `docker build` (Linux containers
+# on Docker Desktop) see the same endings. Binary formats stay untouched.
+* text=auto eol=lf
+*.java text eol=lf
+*.xml text eol=lf
+*.md text eol=lf
+*.html text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.properties text eol=lf
+*.sh text eol=lf
+*.ps1 text eol=lf
+*.py text eol=lf
+*.json text eol=lf
+*.svg text eol=lf
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.jar binary
+*.zip binary
+*.pptx binary
+*.pdf binary

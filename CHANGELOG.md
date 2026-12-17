@@ -16,6 +16,9 @@
 # Changelog
 
 ## 2.0.0 (unreleased)
+- `docker build` works from a Windows checkout: the image Maven stage skips Spotless (formatting
+  stays in CI), and `.gitattributes` keeps source files LF on every OS so Linux containers on Docker
+  Desktop are not tripped by CRLF.
 - A ci-cd-review workload profile for the GitHub Actions API ships as contract-tested configuration
   (Closes #141). Ten tools: five reads, four approved writes (re-run a workflow, re-run failed jobs,
   cancel a run, approve or reject pending deployments), and one workflow-run delete that also needs a

@@ -21,11 +21,17 @@
 # audit journal under /var/lib/aegis, the only writable directory. Source plugins go in
 # /opt/aegis/plugins (the a2a source is included); their dependencies go there too.
 # Base images are pinned by digest; update the digest and the tag together.
+#
+# Cross-platform note: Docker Desktop on Windows still runs a Linux build. A Windows checkout may
+# copy CRLF sources into that Linux Maven stage. Spotless then fails on line endings even though the
+# code is fine. The image build skips Spotless (formatting stays enforced in CI / local `mvn
+# spotless:check` on the developer machine). .gitattributes keeps source files LF in new checkouts.
 
 FROM maven:3.9.11-eclipse-temurin-21-noble@sha256:6fdc855a6ed81d288ca7ca37ac6ff5e9308b612485c0801d70b25a858c83d237 AS build
 WORKDIR /src
 COPY . .
-RUN mvn -B -q -DskipTests -Djacoco.skip=true -pl aegis-gateway,aegis-source-a2a -am package \
+RUN mvn -B -q -DskipTests -Djacoco.skip=true -Dspotless.check.skip=true \
+      -pl aegis-gateway,aegis-source-a2a -am package \
  && mkdir -p /out/plugins \
  && cp aegis-gateway/target/aegis-gateway-*-all.jar /out/aegis-gateway.jar \
  && cp aegis-source-a2a/target/aegis-source-a2a-*.jar /out/plugins/
