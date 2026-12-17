@@ -16,6 +16,9 @@
 # Changelog
 
 ## 2.0.0 (unreleased)
+- **Approval notification worker pool (#178):** `approval.notify` delivers events on a small
+  bounded background pool instead of a single thread, so a slow receiver does not delay later
+  events. Still best effort, two attempts, one endpoint. See F49.
 - **StateStore compare-and-set (#177):** `StateStore.compareAndSet` on memory, Derby and
   PostgreSQL. Grant use advances the grant's stored `uses` count in one CAS; preview/receipt
   writes and decisions CAS the request record so a concurrent stale pending write cannot undo a

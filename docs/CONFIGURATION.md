@@ -251,9 +251,10 @@ message or a row in a portal.
   redaction. A receiver quotes them when it shows them.
 - A decision still needs the approver's own authenticated call. Nothing can be approved by
   answering a notification.
-- Delivery is best effort and off the request path: one background thread, two attempts, then the
-  event is given up. A slow or broken receiver never changes the outcome of a tool call or of a
-  decision. Results are counted in `aegis_approval_notifications_total{result="sent|failed|dropped"}`.
+- Delivery is best effort and off the request path: a small bounded worker pool, two attempts, then
+  the event is given up. A slow receiver does not block later events while a worker is free, and a
+  broken receiver never changes the outcome of a tool call or of a decision. Results are counted in
+  `aegis_approval_notifications_total{result="sent|failed|dropped"}`.
 - `url` must be https (http only for a loopback address) and must pass `egress`, like every other
   destination. Otherwise startup stops.
 - A reference receiver that checks the signature and the age of the event, and hands on each
