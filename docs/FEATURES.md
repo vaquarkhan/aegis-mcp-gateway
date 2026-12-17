@@ -1024,6 +1024,22 @@ F48 to F55 were run end to end with a stock client in [responsible-ai/responcibl
   of origins serves all listed routes; there is no list per route. See
   [CONFIGURATION.md](CONFIGURATION.md#cross-origin-access-for-the-admin-api-only).
 
+## F59. Group-commit the audit journal under concurrency
+
+- **Issue:** with `audit.fsync` on, each append forced the journal under the single-writer lock, so
+  concurrent allowed READs paid one fsync each and the loopback p50 rose with concurrency.
+- **Solution:** group commit on the fsync path. Callers still write under one writer lock and still
+  return only after a `force` that covers their own record (S7). Concurrent waiters that arrive in
+  the gather window share that force. A failed force denies every caller in the group (no hang, no
+  undurable return) and truncates the undurable bytes so a later append can recover.
+- **Design:** `HashChainFileAuditSink.awaitDurable`, `flushEpoch` invalidates a failed cohort,
+  `flushedThrough` / `committedBytes` advance only after a successful `force`.
+- **Tests:** `HashChainFileAuditSinkTest.aCrashBetweenAppendAndFsyncDoesNotReturnAndLeavesTheChainUnadvanced`,
+  `HashChainFileAuditSinkTest.concurrentAppendsShareOneFsyncGroupAndTheChainStillVerifies`,
+  `HashChainFileAuditSinkTest.aForceFailureWithConcurrentWaitersDeniesEveryCallerAndRecovers`.
+- **Limit:** the gather window is one millisecond. Single-threaded appends still pay one fsync per
+  record. Checkpoints keep their own force.
+
 ## F58. Reuse backend connections where the egress model allows it
 
 - **Issue:** every pinned HTTP exchange used `Connection: close`, so each call paid a fresh TCP
