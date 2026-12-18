@@ -93,6 +93,13 @@ public final class AegisServer implements AutoCloseable {
    * half-sent header. These are JDK-wide properties read when the server implementation
    * initialises, so they are set before the first server is created and never override an
    * operator's value.
+   *
+   * <p>{@code sun.net.httpserver.nodelay} is set for latency, not for protection. The JDK server
+   * writes the response head and the response body as two segments. Without TCP_NODELAY, on a
+   * connection that stays open, Nagle's algorithm holds the second segment until the client
+   * acknowledges the first, and a client that delays its acknowledgements (Linux does, by about 40
+   * ms) adds that delay to every call. Measured on Linux: about 50 ms per call on a kept-open
+   * connection without the property, under 1 ms with it.
    */
   static void applyServerTimeLimits() {
     setIfAbsent("sun.net.httpserver.maxReqTime", "30");
@@ -100,6 +107,7 @@ public final class AegisServer implements AutoCloseable {
     setIfAbsent("sun.net.httpserver.maxReqHeaders", "100");
     setIfAbsent("sun.net.httpserver.maxReqHeaderSize", "16384");
     setIfAbsent("jdk.httpserver.maxConnections", "1024");
+    setIfAbsent("sun.net.httpserver.nodelay", "true");
   }
 
   private static void setIfAbsent(String key, String value) {
