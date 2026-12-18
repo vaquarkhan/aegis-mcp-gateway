@@ -16,6 +16,11 @@
 # Changelog
 
 ## 2.0.0 (unreleased)
+- **Keep-alive latency on Linux (#225):** the own-host server now sets the JDK property
+  `sun.net.httpserver.nodelay` unless the operator set it. Without it, every call on a kept-open
+  connection waited about 50 ms on Linux for a delayed acknowledgement, whatever the call did.
+  `KeepAliveLatencyTest` starts the gateway in a JVM of its own and fails when the median call on
+  one kept-open connection is 20 ms or more.
 - Responsible AI agent harness defaults to open-source `oss-llama` (Ollama + LiteLLM in
   `docs/responsible-ai/docker/`). Override with `AEGIS_RAI_MODEL`. No Amazon Bedrock dependency.
   Docker smoke: `docs/responsible-ai/docker/validate.ps1`. Provider recipes:
