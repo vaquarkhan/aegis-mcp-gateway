@@ -86,6 +86,15 @@ NEW_CALLERS = 5
 NEW_PER_CALLER = 90
 NEW_WARMUP = 50
 
+# A JVM compiles the code it runs most while it is running, on threads of its own. On a small
+# machine those threads take a processor from the thread that answers a request, and that call
+# is slow by several milliseconds. After the warm-up calls the benchmark therefore keeps sending
+# rounds of SETTLE_CALLS calls of each kind until the compiler threads of the gateway used less
+# than SETTLE_QUIET of one processor in SETTLE_ROUNDS rounds in a row.
+SETTLE_CALLS = 1000
+SETTLE_QUIET = 0.01
+SETTLE_ROUNDS = 3
+
 SECRET_NAMES = (
     ["BENCH_APPROVAL_KEY", "BENCH_READER_TOKEN", "BENCH_OUTSIDER_TOKEN", "BENCH_WRITER_TOKEN"]
     + ["BENCH_WRITER_NEW_%d_TOKEN" % n for n in range(1, NEW_CALLERS + 1)]
@@ -692,6 +701,31 @@ def cpu_busy_percent(seconds=1.0):
         return None
 
 
+def jit_cpu_ns(pid):
+    """Processor time, in nanoseconds, that the JIT compiler threads of a JVM have used so far.
+
+    Read from /proc, so Linux only. None where it cannot be told: another operating system, a
+    --java that is a wrapper which does not become the JVM, a JVM that names its threads another
+    way.
+    """
+    total, found = 0, False
+    try:
+        threads = os.listdir("/proc/%d/task" % pid)
+    except OSError:
+        return None
+    for thread in threads:
+        try:
+            with open("/proc/%d/task/%s/comm" % (pid, thread), encoding="ascii", errors="replace") as f:
+                if "CompilerThre" not in f.read():
+                    continue
+            with open("/proc/%d/task/%s/schedstat" % (pid, thread), encoding="ascii") as f:
+                total += int(f.read().split()[0])
+            found = True
+        except (OSError, ValueError, IndexError):
+            continue
+    return total if found else None
+
+
 WINDOWS_FACTS = (
     "$ErrorActionPreference='SilentlyContinue';"
     "$cpu=Get-CimInstance Win32_Processor|Select-Object -First 1 Name,NumberOfCores,NumberOfLogicalProcessors;"
@@ -866,9 +900,11 @@ def litellm_version(launcher):
 class GatewayRun:
     """Everything measured against one gateway process (one run, one audit.fsync setting)."""
 
-    def __init__(self, args, ctx, ports, tokens, folder, fsync, env, register):
+    def __init__(self, args, ctx, ports, tokens, folder, fsync, env, register, pid=None):
         self.args, self.ctx, self.ports, self.tokens = args, ctx, ports, tokens
         self.folder, self.fsync, self.env, self.register = folder, fsync, env, register
+        self.pid = pid
+        self.settled = {"measured": False, "rounds": 0, "seconds": 0.0, "quiet": None}
         self.proxy_key = "sk-" + secrets.token_hex(32)
         self.sent = {"allowed": 0, "denied": 0, "held": 0}
         self.cases = {}
@@ -930,7 +966,9 @@ class GatewayRun:
         """Runs one block and checks it against the backend's counters. Returns the leg records."""
         legs = self.legs_for(case)
         before = backend_counters(self.ports["backend"])
+        compiling, clock = self.jit(), time.perf_counter_ns()
         reports, problem = run_block(self.ctx, legs, concurrency, warmup, samples, self.args.block_timeout)
+        jit_share = self.jit_share(compiling, clock)
         after = backend_counters(self.ports["backend"])
         seen = {k: after[k] - before[k] for k in after}
         records = []
@@ -946,6 +984,9 @@ class GatewayRun:
                 "connections_opened_by_client": sum(p["connects"] for p in parts),
                 "samples": [s for p in parts for s in p["samples"]],
                 "drift_last_third_over_first_third": drift(parts[0]["samples"]) if parts else None,
+                # Processor time of the gateway's JIT compiler threads during the block, as a
+                # share of one processor. None where it cannot be told, and for a direct case.
+                "jit_cpu_share": None if leg["kind"] in ("baseline", "direct_keepalive") else jit_share,
                 "problems": [problem] if problem else [],
             }
             if leg["kind"] in ("allowed", "allowed_via_litellm"):
@@ -979,6 +1020,42 @@ class GatewayRun:
                     % (seen["get_jobs"], seen["other"], to_backend))
         return records
 
+    def jit(self):
+        return jit_cpu_ns(self.pid) if self.pid else None
+
+    def jit_share(self, compiling_before, clock_before):
+        """Share of one processor the gateway's JIT compiler threads used since the two readings."""
+        compiling, elapsed = self.jit(), time.perf_counter_ns() - clock_before
+        if compiling is None or compiling_before is None or elapsed <= 0:
+            return None
+        return round((compiling - compiling_before) / elapsed, 4)
+
+    def settle(self):
+        """Keeps warming the gateway until its JIT compiler has gone quiet, or the time is up.
+
+        The warm-up calls sent one kind after the other, and the compiler starts again when a new
+        kind begins. A round here sends all three kinds, so a quiet round means quiet for all of
+        them. The calls are journaled and counted like every other call and are in no figure.
+        """
+        limit = self.args.settle_seconds
+        self.settled["measured"] = self.jit() is not None
+        if not self.settled["measured"] or limit <= 0:
+            return
+        began, quiet, rounds = time.perf_counter(), 0, 0
+        while quiet < SETTLE_ROUNDS and time.perf_counter() - began < limit:
+            compiling, clock = self.jit(), time.perf_counter_ns()
+            for case in ("allowed", "denied", "held_repeat"):
+                record = self.block(case, 1, 0, SETTLE_CALLS)[0]
+                if record["errors"] or record["problems"]:
+                    raise SetupError("warm-up of %s failed: %s %s" % (case, record["error_examples"], record["problems"]))
+            share = self.jit_share(compiling, clock)
+            rounds += 1
+            quiet = quiet + 1 if share is not None and share < SETTLE_QUIET else 0
+        self.settled.update({"rounds": rounds, "seconds": round(time.perf_counter() - began, 1),
+                             "quiet": quiet >= SETTLE_ROUNDS})
+        print("    warm-up went on for %d rounds, %.0f s; JIT compiler quiet at the end: %s" % (
+            rounds, self.settled["seconds"], "yes" if self.settled["quiet"] else "NO"), flush=True)
+
     def record_case(self, name, concurrency, record):
         samples = record.pop("samples")
         record["valid"] = record["errors"] == 0 and not record["problems"] and len(samples) > 0
@@ -1011,6 +1088,7 @@ class GatewayRun:
                 if status != 200 or not head.startswith(b"GET /jobs HTTP/1.1\r\n"):
                     raise SetupError("could not read back the gateway's backend request: %r" % head[:200])
                 self.captured = head + b"\r\n\r\n"
+        self.settle()
         for concurrency in args.levels:
             each_warmup = max(50, args.block_warmup // concurrency)
             each_samples = math.ceil(args.samples / concurrency)
@@ -1509,6 +1587,29 @@ def build_report(result):
     add("  of every block (split over the workers, at least 50 each), were discarded. Median of the last")
     add("  third of a block over the median of its first third, lowest and highest over all gateway")
     add("  blocks: %s and %s." % (checks["drift_min"], checks["drift_max"]))
+    jit = checks.get("jit")
+    if jit and jit["measured"]:
+        add("- **Was the JVM still compiling.** The JIT compiler runs on threads of its own and, on a small")
+        add("  machine, takes a processor from the thread that answers a request. After the warm-up calls,")
+        add("  rounds of %d calls of each kind were sent until those threads used less than %g %% of one"
+            % (SETTLE_CALLS, 100 * SETTLE_QUIET))
+        add("  processor in %d rounds in a row, for at most %s s: %s to %s rounds per gateway start, at most"
+            % (SETTLE_ROUNDS, args.get("settle_seconds"), jit["settle_rounds_min"], jit["settle_rounds_max"]))
+        add("  %s s, quiet at the end in %d of %d starts. In the measured blocks the compiler threads used at"
+            % (jit["settle_seconds_max"], jit["quiet_at_end_of_warmup"], jit["gateway_starts"]))
+        add("  most %s %% of one processor, and %d of %d blocks were at or above %g %%. The busiest block:"
+            % (two(100 * jit["cpu_share_max_in_a_block"]) if jit["cpu_share_max_in_a_block"] is not None else "n/a",
+               jit["blocks_above_quiet"], jit["blocks"], 100 * SETTLE_QUIET))
+        add("  %s. The share of every block is in the result file as `jit_cpu_share`."
+            % jit["cpu_share_max_block"])
+        add("  A block with a high share has a longer tail (p99, max) than the same gateway has once it")
+        add("  has run for a while. The warm-up cannot reach every block: a new approval request per call")
+        add("  is limited to %d calls per gateway start, and a higher concurrency runs other code."
+            % (NEW_CALLERS * NEW_PER_CALLER))
+    elif jit:
+        add("- **Was the JVM still compiling.** Not measured here: the processor time of the JIT compiler")
+        add("  threads is read from `/proc`, on Linux. The JVM may still have been compiling during the")
+        add("  measured blocks, which lengthens the tail (p99, max) on a machine with few processors.")
     add("- **Ports and processes.** Ports %s were free before the start and free again at the end: %s."
         % (", ".join(str(p) for p in result["ports"].values()), "yes" if checks["ports_free_at_end"] else "NO"))
     add("  Every process was stopped by the process id recorded in the result file. Processes tied to")
@@ -1561,6 +1662,9 @@ def parse_arguments():
     parser.add_argument("--warmup", type=int, default=5000,
                         help="calls of each kind (allowed, denied, held) sent and discarded after every "
                              "gateway start, to warm the JVM")
+    parser.add_argument("--settle-seconds", type=int, default=180,
+                        help="after the warm-up calls, the longest time to go on warming until the JIT "
+                             "compiler of the gateway is quiet (read from /proc, Linux only); 0 turns it off")
     parser.add_argument("--block-warmup", type=int, default=200,
                         help="requests discarded at the start of every block, split over the workers "
                              "(at least 50 each)")
@@ -1589,6 +1693,8 @@ def parse_arguments():
         parser.error("--samples, --warmup, --block-warmup, --runs and --litellm-samples must be at least 1")
     if args.warmup < 100:
         parser.error("--warmup must be at least 100")
+    if args.settle_seconds < 0:
+        parser.error("--settle-seconds must not be negative")
     return args
 
 
@@ -1621,6 +1727,7 @@ def main():
         "started_utc": utc_now(),
         "command_line": [pathlib.Path(sys.argv[0]).name] + sys.argv[1:],
         "arguments": {"samples": args.samples, "warmup": args.warmup, "block_warmup": args.block_warmup,
+                      "settle_seconds": args.settle_seconds,
                       "levels": args.levels, "runs": args.runs, "port_base": args.port_base,
                       "litellm_samples": args.litellm_samples if args.litellm else None},
         "ports": ports,
@@ -1662,7 +1769,9 @@ def main():
             "Client connections to the gateway": "one per worker, kept open for a whole block",
             "Samples per case": "%d, split over the workers; %d for a new approval request" % (
                 args.samples, min(args.samples, NEW_CALLERS * NEW_PER_CALLER - NEW_WARMUP)),
-            "Warm-up": "%d calls of each kind after a gateway start, %d requests per block" % (args.warmup, args.block_warmup),
+            "Warm-up": "%d calls of each kind after a gateway start, then rounds of %d of each kind until the "
+                       "gateway's JIT compiler is quiet (at most %d s, Linux only), %d requests per block" % (
+                           args.warmup, SETTLE_CALLS, args.settle_seconds, args.block_warmup),
             "Percentiles": "nearest rank",
             "LiteLLM proxy": ("version %s, one block per gateway start, %d samples" % (
                 result["litellm"]["version"], min(args.samples, args.litellm_samples))) if args.litellm else "not used",
@@ -1697,7 +1806,7 @@ def main():
                 began = utc_now()
                 wait_ready(ports["gateway"], "/healthz", gateway, "the gateway", folder / "aegis.log", 120)
                 one = GatewayRun(args, ctx, ports, tokens, folder, fsync, gateway_env,
-                                 lambda what, process, n=run_number: register(what, process, n))
+                                 lambda what, process, n=run_number: register(what, process, n), gateway.pid)
                 one.measure()
                 stop_process(gateway)
                 if not wait_free([ports["gateway"]]):
@@ -1710,6 +1819,7 @@ def main():
                     "finished_utc": utc_now(),
                     "backend_request_replayed": one.captured.decode("iso-8859-1"),
                     "after_start": one.after_start,
+                    "jit_settle": one.settled,
                     "cases": one.cases,
                     "journal": journal,
                     "notes": one.notes,
@@ -1746,6 +1856,14 @@ def main():
     drifts = [r["drift_last_third_over_first_third"] for name, r in records_all
               if name not in ("baseline", "direct_keepalive")
               and r.get("drift_last_third_over_first_third") is not None]
+    # Was the JVM still compiling while it was measured? Per gateway start: how long the warm-up
+    # went on. Per measured block: the share of one processor the compiler threads used.
+    settles = [g["jit_settle"] for g in gateway_runs]
+    shares = [(record["jit_cpu_share"], "run %d, %s, %s, %s" % (run["run"], name, level, case))
+              for run in runs for name in ("fsync_on", "fsync_off")
+              for level, cases in run[name]["cases"].items() for case, record in cases.items()
+              if record.get("jit_cpu_share") is not None]
+    busiest = max(shares) if shares else (None, None)
     problems = []
     jar_facts = result["environment"]["jar"]
     jar_unchanged = jar_facts.get("sha256_at_end") == jar_facts["sha256"]
@@ -1779,6 +1897,18 @@ def main():
         "connect_probe_p50_ms": spread(connect_probes),
         "drift_min": min(drifts) if drifts else None,
         "drift_max": max(drifts) if drifts else None,
+        "jit": {
+            "measured": bool(settles) and all(s["measured"] for s in settles),
+            "gateway_starts": len(settles),
+            "quiet_at_end_of_warmup": sum(1 for s in settles if s["quiet"]),
+            "settle_rounds_min": min(s["rounds"] for s in settles) if settles else None,
+            "settle_rounds_max": max(s["rounds"] for s in settles) if settles else None,
+            "settle_seconds_max": max(s["seconds"] for s in settles) if settles else None,
+            "cpu_share_max_in_a_block": busiest[0],
+            "cpu_share_max_block": busiest[1],
+            "blocks_above_quiet": sum(1 for share, _ in shares if share >= SETTLE_QUIET),
+            "blocks": len(shares),
+        },
         "ports_free_at_end": free,
         "processes_end_with_benchmark": tied,
         "jar_unchanged": jar_unchanged,
