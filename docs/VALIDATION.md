@@ -28,7 +28,7 @@ The local runs in this report and in [adopter status](evidence/ADOPTER-REAL-ENGI
 | JDK | 21.0.11 to 21.0.12 | Keycloak only ([token-exchange evidence](evidence/TOKEN-EXCHANGE-KEYCLOAK.md)) |
 | Maven | 3.9.11 | the build |
 | LiteLLM | 1.105.0, started with LLMAO's hooks | the 2026-12-11 model gateway run, own host only |
-| Amazon Bedrock | hosted model | the 2026-12-11 model gateway run |
+| LiteLLM-registered model (any provider) | e.g. OpenAI-compatible, vLLM, OpenRouter; retained 2026-12-11 evidence used a Bedrock deployment id | the 2026-12-11 model gateway run; harness uses `AEGIS_RAI_MODEL` ([PROVIDERS.md](responsible-ai/PROVIDERS.md)) |
 | Python | 3.13 | Python clients, Python engines and tools |
 | Node.js | 24.14.0 | the stdio MCP filesystem server |
 | Apache Knox | 3.0.0 | the Knox front door |
@@ -113,13 +113,16 @@ built with the library API (`SignedServerCatalog`, `SignedCatalogManifest`), not
 on the own host by `ServerCatalogFlowTest`. Spark Connect and Spark with Iceberg (module
 `aegis-validation-spark-connect`) were not run with a catalog.
 
-### Model gateway, Amazon Bedrock and Flink run (2026-12-11, local working tree)
+### Model gateway and Flink run (2026-12-11, local working tree)
 
 One stock MCP agent was run twice against a local Apache Flink 1.20.1 MiniCluster through a LiteLLM
-1.105.0 proxy started with LLMAO's hooks and project keys, with a model on Amazon Bedrock: once with
-a plain MCP server on the tool path, and once with Aegis 2.0.0-SNAPSHOT built from the working tree.
-The write-up is [Responsible AI with Aegis](responsible-ai/responcible-ai-with-aegis.md), and the
-transcripts, the journal and the configuration are kept beside it under `docs/responsible-ai/`.
+1.105.0 proxy started with LLMAO's hooks and project keys, with a model registered in that proxy
+(the retained prompt log records a Bedrock deployment id for that day; **the harness does not
+require Bedrock** — set `AEGIS_RAI_MODEL` to any served id, see
+[PROVIDERS.md](responsible-ai/PROVIDERS.md)): once with a plain MCP server on the tool path, and once
+with Aegis 2.0.0-SNAPSHOT built from the working tree. The write-up is
+[Responsible AI with Aegis](responsible-ai/responcible-ai-with-aegis.md), and the transcripts, the
+journal and the configuration are kept beside it under `docs/responsible-ai/`.
 
 | Check | Result | Evidence |
 | --- | --- | --- |

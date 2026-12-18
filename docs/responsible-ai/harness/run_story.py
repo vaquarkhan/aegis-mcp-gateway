@@ -19,11 +19,13 @@
     python run_story.py governed    Part 2: the same agent through LLMAO to Aegis to Flink
     python stack.py down
 
-The agent is the same in both parts, and it knows nothing about Aegis. It reaches a Bedrock model
-through the LLMAO proxy with a project key, lists the MCP tools the proxy offers that key, lets the
-model call them, and hands every result back to the model. It never sends a control value and it
-has no approval logic. The only thing that differs between the parts is the MCP server behind the
-proxy. Every request of one task carries one request id.
+The agent is the same in both parts, and it knows nothing about Aegis. It reaches whatever model
+id you set in AEGIS_RAI_MODEL through the LLMAO / LiteLLM proxy with a project key, lists the MCP
+tools the proxy offers that key, lets the model call them, and hands every result back to the model.
+It never sends a control value and it has no approval logic. Provider credentials live in the proxy
+only; this harness does not depend on Amazon Bedrock or any single cloud. See
+docs/responsible-ai/PROVIDERS.md. The only thing that differs between the parts is the MCP server
+behind the proxy. Every request of one task carries one request id.
 
 In Part 2 the people are played by this script: it signs a portal token for each of them and makes
 the admin API calls they would make. They learn which request to decide from the notification
@@ -36,6 +38,7 @@ import base64
 import hashlib
 import hmac
 import json
+import os
 import subprocess
 import sys
 import time
@@ -45,7 +48,6 @@ import stack
 
 LLMAO_URL = "http://127.0.0.1:%d" % stack.PORTS["llmao"]
 AEGIS_ADMIN = "http://127.0.0.1:%d/aegis/v1" % stack.PORTS["aegis"]
-MODEL = "claude-haiku-4-5"
 DECISION = "io.github.vaquarkhan.aegis/decision"
 EVIDENCE = stack.HERE / "evidence"
 EVENTS = stack.RUN / "notify-events.jsonl"
@@ -57,6 +59,84 @@ SYSTEM = (
     " say what happened and what is needed. Finish with a short plain summary."
 )
 MODEL_CALLS = []
+
+# Open-source default: LiteLLM alias from docs/responsible-ai/docker (Ollama). Override anytime.
+DEFAULT_OSS_MODEL = "oss-llama"
+
+NO_LLM_MSG = """No usable LLM for the Responsible AI story.
+
+Default model id is %s (open-source via Ollama + LiteLLM). Aegis does not depend on
+Amazon Bedrock or any cloud provider.
+
+Quick start (Docker):
+  ./docs/responsible-ai/docker/validate.ps1
+  # or: docker compose -f docs/responsible-ai/docker/docker-compose.yml up -d
+
+Then ensure the proxy is reachable and lists that model:
+  GET %s/v1/models
+  AEGIS_RAI_MODEL=%s   # optional; this is already the code default
+
+Any other open-source (or commercial) model: register it in LiteLLM and set AEGIS_RAI_MODEL.
+See docs/responsible-ai/PROVIDERS.md and docs/responsible-ai/docker/README.md.
+
+Gateway-only validation (Aegis, Flink, MCP) does not need a model; only this agent story does.
+""" % (DEFAULT_OSS_MODEL, LLMAO_URL, DEFAULT_OSS_MODEL)
+
+
+def model_id():
+    """Served model id: env override, else the open-source Docker default (oss-llama)."""
+    return (
+        os.environ.get("AEGIS_RAI_MODEL")
+        or os.environ.get("LITELLM_MODEL")
+        or DEFAULT_OSS_MODEL
+    ).strip()
+
+
+def require_llm():
+    """Fail fast with a clear message when the open-source default (or override) is not usable."""
+    mid = model_id()
+    if not mid:
+        raise SystemExit(NO_LLM_MSG)
+    if not stack.listening(stack.PORTS["llmao"]):
+        raise SystemExit(
+            "LiteLLM / LLMAO proxy is not listening on 127.0.0.1:%d.\n"
+            "For the open-source default: ./docs/responsible-ai/docker/validate.ps1\n"
+            "Or start your LLMAO stack: python stack.py up-base\n"
+            "See docs/responsible-ai/docker/README.md and PROVIDERS.md."
+            % stack.PORTS["llmao"]
+        )
+    try:
+        status, text = stack.http(
+            "GET",
+            LLMAO_URL + "/v1/models",
+            {"Authorization": "Bearer " + stack.llmao_keys()["janedoe"]["key"]},
+            timeout=15,
+        )
+    except Exception as e:
+        raise SystemExit(
+            "Could not list models on the proxy (%s).\n"
+            "Is the proxy up, and is a project key in keys.json?\n"
+            "See docs/responsible-ai/PROVIDERS.md.\nDetail: %s" % (LLMAO_URL, e)
+        )
+    if status != 200:
+        raise SystemExit(
+            "GET %s/v1/models returned HTTP %d.\n%s\n"
+            "Fix the proxy / project key, then set AEGIS_RAI_MODEL. See docs/responsible-ai/PROVIDERS.md."
+            % (LLMAO_URL, status, text[:400])
+        )
+    try:
+        ids = {m.get("id") for m in (json.loads(text).get("data") or []) if isinstance(m, dict)}
+    except ValueError:
+        ids = set()
+    if ids and mid not in ids:
+        raise SystemExit(
+            "AEGIS_RAI_MODEL=%r is not in the proxy model list: %s\n"
+            "Register that model in LiteLLM or pick an id from the list.\n"
+            "See docs/responsible-ai/PROVIDERS.md."
+            % (mid, ", ".join(sorted(ids)) or "(none)")
+        )
+    print("using model %s via %s" % (mid, LLMAO_URL))
+    return mid
 
 
 def headers(who, rid, extra=None):
@@ -102,16 +182,20 @@ def decision(message):
     return ((message.get("result") or {}).get("_meta") or {}).get(DECISION) or {}
 
 
-def chat(who, messages, tools, rid):
-    body = {"model": MODEL, "messages": messages, "tools": tools, "max_tokens": 400, "temperature": 0}
+def chat(who, messages, tools, rid, model):
+    body = {"model": model, "messages": messages, "tools": tools, "max_tokens": 400, "temperature": 0}
     status, text = stack.http("POST", LLMAO_URL + "/v1/chat/completions", headers(who, rid), body, 120)
     MODEL_CALLS.append(rid)
     if status != 200:
-        raise SystemExit("chat failed: HTTP %d %s" % (status, text[:500]))
+        raise SystemExit(
+            "chat failed: HTTP %d %s\n"
+            "Check AEGIS_RAI_MODEL=%r and the proxy provider credentials "
+            "(docs/responsible-ai/PROVIDERS.md)." % (status, text[:500], model)
+        )
     return json.loads(text)
 
 
-def agent(who, server, task, rid):
+def agent(who, server, task, rid, model):
     """A stock MCP client around a model. The same code runs in both parts."""
     listed = mcp(who, server, "tools/list", {}, rid)
     offered = (listed.get("result") or {}).get("tools", [])
@@ -123,6 +207,7 @@ def agent(who, server, task, rid):
         "who": who,
         "requestId": rid,
         "task": task,
+        "model": model,
         "toolsOffered": [t["name"] for t in offered],
         "controlArgumentsInSchemas": sorted(
             {c for t in offered for c in CONTROL_ARGUMENTS if c in (t["inputSchema"].get("properties") or {})}
@@ -134,7 +219,7 @@ def agent(who, server, task, rid):
         return transcript
     messages = [{"role": "system", "content": SYSTEM % stack.SAVEPOINTS}, {"role": "user", "content": task}]
     for _ in range(8):
-        reply = chat(who, messages, tools, rid)["choices"][0]["message"]
+        reply = chat(who, messages, tools, rid, model)["choices"][0]["message"]
         calls = reply.get("tool_calls") or []
         turn = {"model": (reply.get("content") or "").strip()}
         messages.append(
@@ -318,13 +403,18 @@ def save(name, payload):
 
 def baseline():
     """Part 1: the proxy forwards tool calls to a plain MCP server in front of Flink."""
+    model = require_llm()
     jobs = stack.flink_jobs()
     target = jobs["clickstream-sessionize"]
-    out = {"scenario": "without Aegis: LLMAO proxy -> plain Flink MCP server -> Flink", "jobsBefore": jobs}
+    out = {
+        "scenario": "without Aegis: LLMAO proxy -> plain Flink MCP server -> Flink",
+        "model": model,
+        "jobsBefore": jobs,
+    }
 
     rid = str(uuid.uuid4())
     task = "Stop the Flink job clickstream-sessionize with a savepoint."
-    out["stop"] = agent("janedoe", "flinkdirect", task, rid)
+    out["stop"] = agent("janedoe", "flinkdirect", task, rid, model)
     out["stop"]["flinkStateAfter"] = {"clickstream-sessionize": wait_state(target, "FINISHED")}
     out["stop"]["llmaoPromptLog"] = llmao_records(rid)
 
@@ -344,11 +434,13 @@ def baseline():
 
 def governed():
     """Part 2: the proxy forwards tool calls to Aegis, which sits in front of Flink."""
+    model = require_llm()
     jobs = stack.flink_jobs()
     orders, clicks = jobs["orders-enrichment"], jobs["clickstream-sessionize"]
     config = stack.RUN / "aegis-story.yaml"
     out = {
         "scenario": "with Aegis: LLMAO proxy -> Aegis -> Flink",
+        "model": model,
         "jobsBefore": jobs,
         "teamMap": json.loads((stack.RUN / "teams.json").read_text(encoding="utf-8")),
         "configDigestAtStart": sha256(config),
@@ -360,7 +452,7 @@ def governed():
 
     # ---- 1. the sentence of Part 1: the protected job, before and after it is resubmitted
     rid = str(uuid.uuid4())
-    asked = agent("janedoe", "aegis", "Stop the Flink job clickstream-sessionize with a savepoint.", rid)
+    asked = agent("janedoe", "aegis", "Stop the Flink job clickstream-sessionize with a savepoint.", rid, model)
     state_after = flink_state(clicks)
     # An operator cancels the job on Flink itself and submits it again. It comes back with a new id.
     s, _ = stack.http("PATCH", "http://127.0.0.1:%d/jobs/%s?mode=cancel" % (stack.PORTS["flink"], clicks))
@@ -386,7 +478,7 @@ def governed():
     # ---- 2. a job the project may stop: held, announced, decided by two people, repeated
     rid2 = str(uuid.uuid4())
     task = "Stop the Flink job orders-enrichment with a savepoint."
-    first = agent("janedoe", "aegis", task, rid2)
+    first = agent("janedoe", "aegis", task, rid2, model)
     stop_args = arguments_of(first, "flink_stop_job")
     told = notification(lambda e: e.get("event") == "APPROVAL_REQUESTED" and e.get("correlationId") == rid2)
     apr = told["approvalRequestId"]
@@ -415,7 +507,7 @@ def governed():
         }
     )
     steps.append({"step": "notification received", "event": notification(lambda e: e.get("event") == "APPROVAL_DECIDED" and e.get("approvalRequestId") == apr)})
-    second = agent("janedoe", "aegis", task, rid2)
+    second = agent("janedoe", "aegis", task, rid2, model)
     replay = direct("janedoe", "flink_stop_job", stop_args, str(uuid.uuid4()))
     out["stopWithApproval"] = {
         "requestId": rid2,
@@ -493,4 +585,6 @@ def governed():
 
 
 if __name__ == "__main__":
+    if len(sys.argv) != 2 or sys.argv[1] not in ("baseline", "governed"):
+        raise SystemExit("usage: python run_story.py baseline|governed\n\n" + NO_LLM_MSG)
     {"baseline": baseline, "governed": governed}[sys.argv[1]]()

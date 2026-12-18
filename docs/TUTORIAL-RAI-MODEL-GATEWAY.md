@@ -1268,23 +1268,26 @@ To give the same setup a model, add a `model_list` to the proxy's configuration,
 
 ```yaml
 model_list:
-  - model_name: my-model                  # the name an agent asks for
+  - model_name: my-model                  # the name an agent asks for (AEGIS_RAI_MODEL)
     litellm_params:
-      model: bedrock/<model id>           # the provider and the model, in LiteLLM's notation
-      aws_region_name: us-east-1
+      model: openai/gpt-4o-mini           # any LiteLLM provider string — not Bedrock-specific
+      api_key: os.environ/OPENAI_API_KEY
 ```
 
-The provider credentials go into the environment of the proxy, where the agents cannot read them.
+Provider credentials go into the environment of the proxy, where the agents cannot read them.
+Recipes for OpenAI, OpenRouter, xAI, vLLM, Anthropic, Azure, and **optional** Bedrock:
+[PROVIDERS.md](responsible-ai/PROVIDERS.md). Aegis and this tutorial do not depend on AWS.
+
 An agent then does two things with one LiteLLM key. It sends the conversation and the tool list to
 the proxy's chat endpoint, and when the model picks a tool, the agent's MCP client sends the
 `tools/call` to the proxy's MCP endpoint, as you did in step 2. Aegis sees the tool call and never
 the prompt, and it decides the same way whether a person or a model chose the call.
 
 A complete run with a model is retained in
-[Responsible AI with Aegis](responsible-ai/responcible-ai-with-aegis.md): a model on Amazon Bedrock
-behind a local LiteLLM proxy started with LLMAO's hooks, a local Apache Flink 1.20.1 MiniCluster,
-the signed identity path, two approvers and the evidence bundle. That page has the transcripts and
-the journal. This page does not repeat it.
+[Responsible AI with Aegis](responsible-ai/responcible-ai-with-aegis.md): a LiteLLM proxy started with
+LLMAO's hooks, a proxy-registered model, a local Apache Flink 1.20.1 MiniCluster, the signed
+identity path, two approvers and the evidence bundle. That page has the transcripts and the journal.
+This page does not repeat it.
 
 ## Where this goes in production
 

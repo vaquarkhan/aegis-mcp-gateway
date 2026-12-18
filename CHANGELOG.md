@@ -16,6 +16,10 @@
 # Changelog
 
 ## 2.0.0 (unreleased)
+- Responsible AI agent harness defaults to open-source `oss-llama` (Ollama + LiteLLM in
+  `docs/responsible-ai/docker/`). Override with `AEGIS_RAI_MODEL`. No Amazon Bedrock dependency.
+  Docker smoke: `docs/responsible-ai/docker/validate.ps1`. Provider recipes:
+  `docs/responsible-ai/PROVIDERS.md`.
 - `docker build` works from Windows and Linux checkouts: the image build strips CRLF from text
   sources before Maven/Spotless, and `.gitattributes` keeps source files LF on every OS so Docker
   Desktop (Linux containers) is not tripped by Windows line endings.

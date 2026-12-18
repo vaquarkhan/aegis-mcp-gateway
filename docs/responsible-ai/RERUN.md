@@ -27,7 +27,10 @@ After the run of 11 December 2026 I changed the gateway: security fixes and smal
 
 - **Harness.** The same scripts as on 11 December, unchanged, with the same generated Aegis configuration. Both transcripts record its digest as `sha256:a453e65dcfb4b460f1e98f9473260681180250b684b70f5d80ad9f0086dfd54f`.
 - **Model gateway.** As before, a local LiteLLM 1.105.0 proxy started with LLMAO's hooks ([apache/tooling-llmao](https://github.com/apache/tooling-llmao), commit `e61ad2f`), on PostgreSQL 17.6.
-- **Model.** A model on Amazon Bedrock: Claude Haiku 4.5, `us.anthropic.claude-haiku-4-5-20251001-v1:0`. These were real model calls, 3 in Part 1 and 12 in Part 2.
+- **Model.** A model registered in the LiteLLM proxy (that day's prompt log recorded deployment
+  `bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0`). Real model calls: 3 in Part 1 and 12 in
+  Part 2. **Bedrock was incidental to that re-run**, not a product dependency; today's harness uses
+  `AEGIS_RAI_MODEL` for any provider ([PROVIDERS.md](PROVIDERS.md)).
 - **Backend.** As before, a local Apache Flink 1.20.1 MiniCluster (one JVM, REST on 127.0.0.1) with the jobs `orders-enrichment` and `clickstream-sessionize`.
 - **Tool path.** Part 1: the plain MCP server of the first run. Part 2: Aegis 2.0.0-SNAPSHOT, rebuilt from my working tree (the jar is dated 2026-12-12T05:55:17Z), with the reference notification receiver from the same tree.
 - **Where and who.** One Windows machine, everything on the loopback address 127.0.0.1. `janedoe`, `bobsmith`, `kofi`, `fiona` and `gary` are test names played by a script. No real committer or PMC member took part.

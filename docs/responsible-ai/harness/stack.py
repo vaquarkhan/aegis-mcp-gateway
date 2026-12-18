@@ -19,6 +19,10 @@
     python stack.py down
 
 Everything binds to 127.0.0.1. Secrets created here are local test values kept under run/.
+
+The agent story (run_story.py) needs AEGIS_RAI_MODEL set to a model id already registered in the
+proxy. This stack does not configure Amazon Bedrock or any other provider; see
+docs/responsible-ai/PROVIDERS.md.
 """
 
 import json
