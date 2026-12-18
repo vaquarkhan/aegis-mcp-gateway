@@ -42,6 +42,7 @@ Python standard library only (Python 3.10 or newer):
 
 import argparse
 import json
+import os
 import re
 import socket
 import threading
@@ -172,6 +173,12 @@ def main():
     )
     args = parser.parse_args()
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    if os.name != "nt":
+        # bench.py starts a new backend on the same port for every run. Outside Windows the port
+        # cannot be bound again while closed connections of the previous backend are still in
+        # TIME_WAIT, unless the listener asks for it. On Windows the option means something else
+        # (two listeners on one port), so it is left out there.
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     listener.bind(("127.0.0.1", args.port))
     listener.listen(256)
     counters = Counters()
