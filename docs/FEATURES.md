@@ -1087,9 +1087,14 @@ F48 to F55 were run end to end with a stock client in [responsible-ai/responcibl
   `flushedThrough` / `committedBytes` advance only after a successful `force`.
 - **Tests:** `HashChainFileAuditSinkTest.aCrashBetweenAppendAndFsyncDoesNotReturnAndLeavesTheChainUnadvanced`,
   `HashChainFileAuditSinkTest.concurrentAppendsShareOneFsyncGroupAndTheChainStillVerifies`,
-  `HashChainFileAuditSinkTest.aForceFailureWithConcurrentWaitersDeniesEveryCallerAndRecovers`.
-- **Limit:** the gather window is one millisecond. Single-threaded appends still pay one fsync per
-  record. Checkpoints keep their own force.
+  `HashChainFileAuditSinkTest.aForceFailureWithConcurrentWaitersDeniesEveryCallerAndRecovers`,
+  `HashChainFileAuditSinkTest.aLoneCallerForcesAtOnceAndOpensNoGatherWindow`,
+  `HashChainFileAuditSinkTest.theGatherWindowClosesAgainOnceCallersStopOverlapping`,
+  `HashChainFileAuditSinkTest.aFailedForceDeniesEveryCallerThatQueuedBehindASuccessfulOne`.
+- **Limit:** the gather window is one millisecond. It opens only while appends overlap: an overlap
+  turns it on for the next eight forces, and a journal with a single caller forces at once.
+  Single-threaded appends still pay one fsync per record. The first callers that overlap after a
+  quiet period can pay two forces. Checkpoints keep their own force.
 
 ## F58. Reuse backend connections where the egress model allows it
 

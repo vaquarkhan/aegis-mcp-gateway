@@ -196,13 +196,20 @@ class HashChainFileAuditSinkTest {
   /**
    * Issue #175: concurrent appends with fsync share forces. Eight writers must not pay eight
    * fsyncs; the chain still verifies.
+   *
+   * <p>Callers share a force when they queue for the writer lock while another force runs: the next
+   * leader gathers them. The first force is held until the other seven writers are queued, so the
+   * grouping does not depend on how long a force takes on the disk under the test. On a file system
+   * where a force costs nothing (tmpfs) writers released together would otherwise not overlap at
+   * all, and each would rightly force alone.
    */
   @Test
   void concurrentAppendsShareOneFsyncGroupAndTheChainStillVerifies() throws Exception {
     Path f = dir.resolve("audit.jsonl");
     int writers = 8;
     try (HashChainFileAuditSink s = new HashChainFileAuditSink(f, true)) {
-      CyclicBarrier ready = new CyclicBarrier(writers);
+      CountDownLatch firstForceReached = new CountDownLatch(1);
+      holdTheFirstForceUntilQueued(s, writers - 1, firstForceReached, false);
       CountDownLatch done = new CountDownLatch(writers);
       AtomicInteger failures = new AtomicInteger();
       ExecutorService pool = Executors.newFixedThreadPool(writers);
@@ -213,7 +220,6 @@ class HashChainFileAuditSinkTest {
             pool.submit(
                 () -> {
                   try {
-                    ready.await(5, TimeUnit.SECONDS);
                     s.append(Map.of("event", "ALLOW_INTENT", "n", (long) n));
                   } catch (Exception e) {
                     failures.incrementAndGet();
@@ -221,17 +227,25 @@ class HashChainFileAuditSinkTest {
                     done.countDown();
                   }
                 }));
+        if (i == 0) {
+          // The other writers start once the first holds the writer lock inside its force.
+          assertTrue(
+              firstForceReached.await(10, TimeUnit.SECONDS), "the first writer never forced");
+        }
       }
       assertTrue(done.await(30, TimeUnit.SECONDS));
       pool.shutdown();
+      s.forceHook(null);
       assertEquals(0, failures.get());
       for (Future<?> fut : futures) {
         fut.get(1, TimeUnit.SECONDS);
       }
+      assertTrue(s.gatherCount() >= 1, "overlapping callers must have opened a window");
       assertTrue(
           s.forceCount() < writers,
           "group commit should coalesce forces; got " + s.forceCount() + " for " + writers);
       assertTrue(s.forceCount() >= 1);
+      assertEquals(0, s.inFlight());
       assertTrue(s.verify().ok());
       assertEquals(writers, s.verify().records());
     }
@@ -303,5 +317,163 @@ class HashChainFileAuditSinkTest {
     AuditChainVerifier.Report r = AuditChainVerifier.verify(f);
     assertTrue(r.ok(), r.error());
     assertEquals(2, r.records());
+  }
+
+  /**
+   * A journal with a single caller has nobody to gather: every record is forced at once. Before
+   * this was so, every record of a single caller waited out the gather window before its fsync.
+   */
+  @Test
+  void aLoneCallerForcesAtOnceAndOpensNoGatherWindow() throws Exception {
+    Path f = dir.resolve("audit.jsonl");
+    int records = 20;
+    try (HashChainFileAuditSink s = new HashChainFileAuditSink(f, true)) {
+      for (int i = 0; i < records; i++) {
+        s.append(Map.of("event", "ALLOW_INTENT", "n", (long) i));
+      }
+      assertEquals(0, s.gatherCount(), "a single caller must not open a gather window");
+      assertEquals(records, s.forceCount(), "every record of a lone caller has its own force");
+      assertEquals(0, s.inFlight());
+      assertEquals(records, s.verify().records());
+    }
+    AuditChainVerifier.Report r = AuditChainVerifier.verify(f);
+    assertTrue(r.ok(), r.error());
+    assertEquals(records, r.records());
+  }
+
+  /**
+   * The window is tied to overlap, not switched on for good: after callers have overlapped, a
+   * caller that is alone again pays the window for at most GATHER_MEMORY_FORCES more forces and
+   * then forces at once.
+   */
+  @Test
+  void theGatherWindowClosesAgainOnceCallersStopOverlapping() throws Exception {
+    Path f = dir.resolve("audit.jsonl");
+    int writers = 4;
+    try (HashChainFileAuditSink s = new HashChainFileAuditSink(f, true)) {
+      CountDownLatch firstForceReached = new CountDownLatch(1);
+      holdTheFirstForceUntilQueued(s, writers - 1, firstForceReached, false);
+      CountDownLatch done = new CountDownLatch(writers);
+      AtomicInteger failures = new AtomicInteger();
+      ExecutorService pool = Executors.newFixedThreadPool(writers);
+      Runnable writer =
+          () -> {
+            try {
+              s.append(Map.of("event", "ALLOW_INTENT"));
+            } catch (Exception e) {
+              failures.incrementAndGet();
+            } finally {
+              done.countDown();
+            }
+          };
+      pool.submit(writer);
+      assertTrue(firstForceReached.await(10, TimeUnit.SECONDS), "the first writer never forced");
+      for (int i = 1; i < writers; i++) {
+        pool.submit(writer);
+      }
+      assertTrue(done.await(30, TimeUnit.SECONDS), "a writer hung");
+      pool.shutdown();
+      assertTrue(pool.awaitTermination(10, TimeUnit.SECONDS));
+      s.forceHook(null);
+      assertEquals(0, failures.get());
+      assertEquals(0, s.inFlight());
+      assertTrue(s.gatherCount() >= 1, "overlapping callers must have opened a window");
+
+      // Alone again: whatever is still owed is used up by this many forces at the latest.
+      int afterOverlap = s.gatherCount();
+      for (int i = 0; i < HashChainFileAuditSink.GATHER_MEMORY_FORCES; i++) {
+        s.append(Map.of("event", "ALLOW_INTENT", "phase", "drain"));
+      }
+      int drained = s.gatherCount();
+      assertTrue(
+          drained - afterOverlap <= HashChainFileAuditSink.GATHER_MEMORY_FORCES,
+          "a lone caller pays at most GATHER_MEMORY_FORCES windows after an overlap");
+      for (int i = 0; i < 10; i++) {
+        s.append(Map.of("event", "ALLOW_INTENT", "phase", "alone"));
+      }
+      assertEquals(drained, s.gatherCount(), "a caller that stays alone opens no further window");
+      assertEquals(
+          writers + HashChainFileAuditSink.GATHER_MEMORY_FORCES + 10, s.verify().records());
+    }
+    AuditChainVerifier.Report r = AuditChainVerifier.verify(f);
+    assertTrue(r.ok(), r.error());
+  }
+
+  /**
+   * Fail closed with the shorter path: callers that queued behind a force that succeeded, and then
+   * meet forces that fail, are all denied, whether they led a group, joined one or forced alone.
+   * None returns on an undurable record and none hangs.
+   */
+  @Test
+  void aFailedForceDeniesEveryCallerThatQueuedBehindASuccessfulOne() throws Exception {
+    Path f = dir.resolve("audit.jsonl");
+    int writers = 7;
+    try (HashChainFileAuditSink s = new HashChainFileAuditSink(f, true)) {
+      CountDownLatch firstForceReached = new CountDownLatch(1);
+      holdTheFirstForceUntilQueued(s, writers - 1, firstForceReached, true);
+      CountDownLatch done = new CountDownLatch(writers);
+      AtomicInteger returned = new AtomicInteger();
+      AtomicInteger denied = new AtomicInteger();
+      ExecutorService pool = Executors.newFixedThreadPool(writers);
+      Runnable writer =
+          () -> {
+            try {
+              s.append(Map.of("event", "ALLOW_INTENT"));
+              returned.incrementAndGet();
+            } catch (IOException expected) {
+              denied.incrementAndGet();
+            } finally {
+              done.countDown();
+            }
+          };
+      pool.submit(writer);
+      assertTrue(firstForceReached.await(10, TimeUnit.SECONDS), "the first writer did not force");
+      for (int i = 1; i < writers; i++) {
+        pool.submit(writer);
+      }
+      assertTrue(done.await(15, TimeUnit.SECONDS), "a caller hung on a failed force");
+      pool.shutdownNow();
+      assertEquals(1, returned.get(), "only the record whose force succeeded may return");
+      assertEquals(writers - 1, denied.get(), "every caller behind a failed force is denied");
+      AuditChainVerifier.Report live = s.verify();
+      assertTrue(live.ok(), live.error());
+      assertEquals(1, live.records(), "nothing undurable is published");
+
+      s.forceHook(null);
+      s.append(Map.of("event", "ALLOW_INTENT", "tool", "recovered"));
+      assertEquals(2, s.verify().records());
+    }
+    AuditChainVerifier.Report r = AuditChainVerifier.verify(f);
+    assertTrue(r.ok(), r.error());
+    assertEquals(2, r.records());
+  }
+
+  /**
+   * Installs a force hook that holds the first force, with the writer lock taken, until {@code
+   * queued} other callers are inside {@code append} and waiting for that lock. Later forces pass,
+   * or fail when {@code failLater} is set.
+   */
+  private static void holdTheFirstForceUntilQueued(
+      HashChainFileAuditSink s, int queued, CountDownLatch firstForceReached, boolean failLater) {
+    AtomicInteger forces = new AtomicInteger();
+    s.forceHook(
+        () -> {
+          if (forces.getAndIncrement() > 0) {
+            if (failLater) {
+              throw new IOException("simulated fsync failure");
+            }
+            return;
+          }
+          firstForceReached.countDown();
+          long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+          // inFlight counts this caller, which holds the writer lock, and those waiting for it.
+          while (s.inFlight() < queued + 1) {
+            if (System.nanoTime() > deadline) {
+              throw new IOException(
+                  "only " + (s.inFlight() - 1) + " of " + queued + " callers queued");
+            }
+            Thread.onSpinWait();
+          }
+        });
   }
 }

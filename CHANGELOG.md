@@ -16,6 +16,10 @@
 # Changelog
 
 ## 2.0.0 (unreleased)
+- **Audit journal, single caller (#227):** with `audit.fsync` on, the group-commit gather window
+  now opens only while appends overlap. A journal with a single caller forces each record at once
+  instead of waiting one millisecond first, which took about 2.2 ms off an allowed READ and 1.1 ms
+  off a denied or held call for one caller on Linux. Concurrent callers group as before. See F59.
 - Responsible AI agent harness defaults to open-source `oss-llama` (Ollama + LiteLLM in
   `docs/responsible-ai/docker/`). Override with `AEGIS_RAI_MODEL`. No Amazon Bedrock dependency.
   Docker smoke: `docs/responsible-ai/docker/validate.ps1`. Provider recipes:
