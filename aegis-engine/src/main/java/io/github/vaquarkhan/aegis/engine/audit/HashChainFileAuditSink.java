@@ -35,6 +35,7 @@ import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Tamper-evident audit journal: one canonical JSON record per line, each carrying the SHA-256 of
@@ -59,6 +60,12 @@ import java.util.concurrent.TimeUnit;
  * writer lock, then waits for one {@code force} that covers its offset. Concurrent callers that
  * arrive during the gather window share that force, so S7 still holds (append returns only after
  * the caller's own record is durable) while concurrency no longer pays one fsync per record.
+ *
+ * <p>The gather window is for concurrent callers, so it opens only while the journal has them. Two
+ * appends that overlap turn it on for the next {@link #GATHER_MEMORY_FORCES} forces, and every
+ * further overlap renews that. A caller that is alone, with no overlap in that many forces, forces
+ * at once: there is nobody to gather, and the window would only add its length to every record.
+ * While callers overlap the behaviour is the one described above, unchanged.
  */
 public final class HashChainFileAuditSink implements AuditSink {
 
@@ -82,6 +89,26 @@ public final class HashChainFileAuditSink implements AuditSink {
 
   /** Brief wait so concurrent appenders can join the same fsync group. */
   private static final long GROUP_COMMIT_GATHER_MS = 1L;
+
+  /**
+   * Forces that still open a gather window after two appends last overlapped. Counted in forces and
+   * not in time, so it does not depend on how long a force takes on the disk in use.
+   */
+  static final int GATHER_MEMORY_FORCES = 8;
+
+  /**
+   * Callers inside {@link #append}, from entry to return. Counted outside the monitor, because a
+   * caller that is blocked on the monitor cannot be seen from inside it.
+   */
+  private final AtomicInteger inFlight = new AtomicInteger();
+
+  /**
+   * Forces that will still open a gather window. Set to {@link #GATHER_MEMORY_FORCES} by a caller
+   * that enters {@link #append} while another caller is inside, and counted down by each leader.
+   * Zero means the journal has had a single caller for that many forces. It only decides whether a
+   * leader waits before its force. It never lets a caller return before its record is durable.
+   */
+  private final AtomicInteger gathersOwed = new AtomicInteger();
 
   private final Path file;
   private final boolean fsync;
@@ -121,6 +148,9 @@ public final class HashChainFileAuditSink implements AuditSink {
   private long flushEpoch;
 
   private int forceCount;
+
+  /** Times a leader opened a gather window before its force. */
+  private int gatherCount;
 
   /** Optional test hook invoked immediately before {@code channel.force}. */
   @FunctionalInterface
@@ -338,7 +368,20 @@ public final class HashChainFileAuditSink implements AuditSink {
   }
 
   @Override
-  public synchronized void append(Map<String, Object> record) throws IOException {
+  public void append(Map<String, Object> record) throws IOException {
+    // Another caller is inside append right now, so the journal has concurrent callers: the next
+    // forces gather. Seen before the monitor, where a caller that is about to block still counts.
+    if (inFlight.getAndIncrement() > 0) {
+      gathersOwed.set(GATHER_MEMORY_FORCES);
+    }
+    try {
+      appendLocked(record);
+    } finally {
+      inFlight.decrementAndGet();
+    }
+  }
+
+  private synchronized void appendLocked(Map<String, Object> record) throws IOException {
     if (closed) {
       throw new IOException("audit journal " + file.toAbsolutePath() + " is closed");
     }
@@ -421,20 +464,25 @@ public final class HashChainFileAuditSink implements AuditSink {
           flushLeader = Thread.currentThread();
         }
         if (flushLeader == Thread.currentThread()) {
-          // Release the monitor briefly so other appenders can write into this group.
-          try {
-            wait(GROUP_COMMIT_GATHER_MS);
-          } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            flushLeader = null;
-            notifyAll();
-            throw new IOException("interrupted while waiting to fsync the audit journal", e);
-          }
-          if (flushedThrough >= end) {
-            break;
-          }
-          if (flushLeader != Thread.currentThread()) {
-            continue;
+          // Release the monitor briefly so other appenders can write into this group. Only while
+          // the journal has concurrent callers: with a single caller there is nobody to wait for,
+          // and the window would add its length to every record.
+          if (gathersOwed.getAndUpdate(owed -> owed > 0 ? owed - 1 : 0) > 0) {
+            gatherCount++;
+            try {
+              wait(GROUP_COMMIT_GATHER_MS);
+            } catch (InterruptedException e) {
+              Thread.currentThread().interrupt();
+              flushLeader = null;
+              notifyAll();
+              throw new IOException("interrupted while waiting to fsync the audit journal", e);
+            }
+            if (flushedThrough >= end) {
+              break;
+            }
+            if (flushLeader != Thread.currentThread()) {
+              continue;
+            }
           }
           try {
             ForceHook hook = forceHook;
@@ -489,6 +537,18 @@ public final class HashChainFileAuditSink implements AuditSink {
   /** Number of successful {@code force} calls since open (tests assert group commit coalescing). */
   synchronized int forceCount() {
     return forceCount;
+  }
+
+  /** Number of gather windows opened since open (tests assert a lone caller opens none). */
+  synchronized int gatherCount() {
+    return gatherCount;
+  }
+
+  /**
+   * Callers inside {@code append}, holding the writer lock or waiting for it (tests wait on it).
+   */
+  int inFlight() {
+    return inFlight.get();
   }
 
   public synchronized String head() {
