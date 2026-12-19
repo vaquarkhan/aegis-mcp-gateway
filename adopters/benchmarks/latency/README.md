@@ -116,6 +116,7 @@ python adopters/benchmarks/latency/bench.py --jar aegis-gateway/target/aegis-gat
 | `--port-base` | `19100` | First of the consecutive ports used on `127.0.0.1`: the backend, the gateway and, with `--litellm`, the proxy. Each port is checked to be free before anything starts |
 | `--samples` | `2000` | Measured requests per case, split evenly over the workers. `held_new` has at most 400 |
 | `--warmup` | `5000` | Calls of each kind (allowed, denied, held) that are sent and discarded after every gateway start, to warm the JVM |
+| `--settle-seconds` | `180` | After the warm-up calls, the longest time to go on warming until the JIT compiler of the gateway is quiet. Linux only. `0` turns it off |
 | `--block-warmup` | `200` | Requests discarded at the start of every block, split over the workers, at least 50 each |
 | `--concurrency` | `1,8` | Concurrency levels. Each worker is one process with one connection. Level 1 is required |
 | `--runs` | `3` | Full runs. A full run starts a new backend and, for each `audit.fsync` setting, a new gateway with a new journal |
@@ -150,6 +151,17 @@ publish figures from such a run: the JVM is not warm after 500 calls.
   the next. Measured in two blocks, that change would end up in the difference.
 - **Warm-up.** The calls named under `--warmup` and `--block-warmup` are discarded. The report
   shows what the discarded calls right after a start cost, because a cold JVM is much slower.
+- **Waiting for the JIT compiler.** A count of calls does not say that the JVM is warm. The JIT
+  compiler runs on threads of its own and goes on compiling for some time after the warm-up
+  calls. On a machine with few processors its threads share them with the thread that answers a
+  request, and the tail figures of a run then depend on how far that work has got. After the warm-up
+  calls, `bench.py` therefore sends rounds of 1000 calls of each kind until the compiler threads
+  of the gateway used less than 1 % of one processor in three rounds in a row, for at most
+  `--settle-seconds`. It reads the processor time of those threads from `/proc`, so this works on
+  Linux only. The report says how long it took, whether the compiler was quiet at the end, and
+  the highest share the compiler used in a measured block; the result file has the share of every
+  block as `jit_cpu_share`. Blocks with a new approval request per call and blocks at a higher
+  concurrency run code the warm-up did not, so their share can be above 1 %.
 - **Samples and runs.** 2000 measured samples per case and three full runs by default. Figures are
   computed per run. The report gives the median of the runs with the lowest and the highest run.
 - **Percentiles.** Nearest rank. n, min, p50, p90, p99, max and mean are reported per case and
