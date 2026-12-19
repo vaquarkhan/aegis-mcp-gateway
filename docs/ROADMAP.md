@@ -107,6 +107,22 @@ a regenerated tutorial, and the catalog row marked **passed**
 | Paimon | A production Paimon REST catalog. Apache does not ship one. The published API is `/v1/{prefix}/databases`; the profile calls `/v1/databases`. |
 | AsterixDB | A running AsterixDB cluster on its API port (default 19002). The profile calls `/admin/version`, `/admin/cluster`, `/query/service` and `/admin/shutdown`. |
 
+## Future roadmap: vendor-neutral adoption outside Apache
+
+The core modules (`aegis-engine`, `aegis-mcp`, `aegis-config`, `aegis-gateway`, `aegis-mcp-security`)
+have zero `org.apache.*` dependencies and already govern any MCP server (`type: mcp`), any REST API
+(`type: http`, including OpenAPI draft generation), JDBC databases, or custom `ToolSource` plugins.
+Tracked in [#234](https://github.com/vaquarkhan/aegis-mcp-gateway/issues/234); no SPI, deny-code, or
+config-key changes are required.
+
+| Item | What it adds |
+| --- | --- |
+| Docs and positioning | Present Aegis as a vendor-neutral governance gateway for any MCP tool or REST API, with Apache projects as one set of reference adopters |
+| Non-Apache quickstarts | Runnable quickstarts for an internal REST API (`type: http` + OpenAPI), a SaaS API (e.g. Jira/Stripe/GitHub), and wrapping any existing MCP server (`type: mcp`) |
+| Plugin author guide | Step-by-step guide for external products implementing `ToolSource` and `ToolExecutor` without forking |
+| Maven Central publishing ([#233](https://github.com/vaquarkhan/aegis-mcp-gateway/issues/233)) | Publish core libraries (`aegis-engine`, `aegis-mcp`, `aegis-config`, `aegis-gateway`) so products can depend on or embed Aegis directly |
+| Adopter catalog organization | Distinguish generic profiles (`existing-mcp-server`, `template`, `ci-cd-review`, `security-scans`, `issue-triage`) from Apache-specific adapter profiles while keeping existing config paths stable |
+
 ## Next: release-candidate evidence
 
 The validation report records the runs already completed. This pass repeats them on the release candidate and finishes the distribution work around them. Atlas, AsterixDB, Cassandra, Impala, and Paimon are the only profiles still waiting on a product process; they are on the [future roadmap](#future-roadmap-remaining-target-verification). Arrow Flight, Beam JobService, Hudi, Kudu, and Ozone are under [Later: sources and engine operations](#later-sources-and-engine-operations).
