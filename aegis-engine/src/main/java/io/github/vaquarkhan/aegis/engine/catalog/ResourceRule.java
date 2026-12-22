@@ -139,8 +139,8 @@ public record ResourceRule(String type, List<JsonPointer> pointers, String join,
     if (s.length() > 512) {
       return "resource value too long";
     }
-    if (s.contains("..")) {
-      return "resource value contains '..'";
+    if (hasParentTraversalSegment(s)) {
+      return "resource value contains '..' path segment";
     }
     for (int i = 0; i < s.length(); i++) {
       char c = s.charAt(i);
@@ -152,5 +152,18 @@ public record ResourceRule(String type, List<JsonPointer> pointers, String join,
       return "resource value contains a wildcard character";
     }
     return null;
+  }
+  private static boolean hasParentTraversalSegment(String s) {
+    int start = 0;
+    int len = s.length();
+    for (int i = 0; i <= len; i++) {
+      if (i == len || s.charAt(i) == '/' || s.charAt(i) == '\\') {
+        if (i - start == 2 && s.charAt(start) == '.' && s.charAt(start + 1) == '.') {
+          return true;
+        }
+        start = i + 1;
+      }
+    }
+    return false;
   }
 }
