@@ -153,6 +153,7 @@ public record ResourceRule(String type, List<JsonPointer> pointers, String join,
     }
     return null;
   }
+
   private static boolean hasParentTraversalSegment(String s) {
     int start = 0;
     int len = s.length();
