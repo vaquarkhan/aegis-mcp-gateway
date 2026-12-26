@@ -29,14 +29,14 @@ real engine through both Aegis front doors:
 Every retained run folder contains the exact Aegis YAML used by both doors, the actual Knox topology, a
 `HOW-TO-RUN.md` with engine and front-door commands, a sample MCP request, and retained result logs.
 `engine/` is present only where the test wrote configuration files: ActiveMQ, BookKeeper, Flume, Ignite,
-Kafka, Pulsar, and ZooKeeper. The other **4** folders (Atlas, Cassandra, Impala,
-Paimon) contain `aegis/canonical.yaml`: an exact reference copy of the profile covered by
+Kafka, Pulsar, and ZooKeeper. The other **6** folders (Atlas, Cassandra, Impala,
+Paimon, AsterixDB, and SkyWalking) contain `aegis/canonical.yaml`: an exact reference copy of the profile covered by
 `AdapterConfigsTest`, clearly labeled as not captured from a real-engine run. Tokens, approval receipts
 and credentials are not kept.
 
 At this point: **29 retained runs** (28 adopter profiles plus the Spark and Iceberg tutorial scenario) have real two-door evidence (including Docker-backed Airflow, CouchDB, Doris,
 Druid, Hadoop, HBase, Hive, NiFi, Pinot, Ranger, Storm, and Superset); **5 more** are profile/contract supported and still
-need a product Keep (Atlas, AsterixDB, Cassandra, Impala, Paimon; see [adopter real-engine status](../../docs/evidence/ADOPTER-REAL-ENGINE-STATUS.md)):
+need a product Keep (Atlas, AsterixDB, Cassandra, Impala, Paimon, SkyWalking; see [adopter real-engine status](../../docs/evidence/ADOPTER-REAL-ENGINE-STATUS.md)):
 Paimon and Cassandra are HTTP like other Docker Keeps; Impala still needs a coordinator; Atlas needs
 its full stack; AsterixDB needs a running cluster on its API port. Spark Connect does not substitute for Atlas, Cassandra, Paimon, or for Arrow Flight / Beam. Release-process items
 are tracked separately in [release assurance](../../docs/evidence/RELEASE-ASSURANCE.md#release-process-items);
@@ -51,6 +51,7 @@ Iceberg, Flink), see [break-glass MCP servers](../break-glass-mcp-servers/README
 | --- | --- | --- | --- | --- | --- |
 | [ActiveMQ Classic](activemq/) | supported | 6.3.2 | passed | passed | real Jolokia; profile corrected for POST-only Jolokia, Origin and basic auth |
 | [Airflow](airflow/) | supported | 2.9.3 | passed | passed | official `apache/airflow` Docker standalone; `/api/v1` with basic auth; Keep 2026-10-05 |
+| [AsterixDB](asterixdb/) | supported | not run | not run | not run | Configuration-only; not yet run |
 | [Atlas](atlas/) | supported | not run | not run | not run | HTTP v2 profile OK; Keep needs Atlas + Kafka + Solr + HBase (not closable via JDBC or Spark Connect) |
 | [BookKeeper](bookkeeper/) | supported | 4.18.1 | passed | passed | real bookie HTTP admin plus real ZooKeeper metadata and ledgers |
 | [Burr](burr/) | supported | 0.42.0 | passed | passed | real Apache Burr (incubating) tracking server and traces recorded by Burr itself |
@@ -91,6 +92,8 @@ Iceberg, Flink), see [break-glass MCP servers](../break-glass-mcp-servers/README
 **What “passed” means:** Surefire reports 0 failures, 0 errors and 0 skipped for the two parameterized
 front doors; the retained audit journals pass `--verify-audit`; and a secret scan of retained inputs and
 logs is clean. A Knox case skipped because `AEGIS_KNOX_HOME` is unset is never reported as passed.
+
+> **Note:** A2A is an opt-in test and has no retained `results/` folder.
 
 **What “not run” means:** Aegis parses and governs the profile in the deterministic default build, but this
 repository does not contain an end-to-end result log for that real engine. No YAML snapshot or result log is

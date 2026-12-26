@@ -181,8 +181,8 @@ not hand-written protocol fixtures.
 
 The detailed target-status source is
 [`examples/adopters/README.md`](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/examples/adopters/README.md): it distinguishes 28 retained runs
-(27 adopter profiles plus the Spark and Iceberg tutorial scenario) from 4 configuration-only profiles
-(Atlas, Cassandra, Impala, Paimon). The table below is
+(27 adopter profiles plus the Spark and Iceberg tutorial scenario) from 6 configuration-only profiles
+(Atlas, Cassandra, Impala, Paimon, AsterixDB, SkyWalking). The table below is
 supplemental source/converter detail.
 
 | Target | Recorded evidence | Qualification |

@@ -188,7 +188,7 @@ A project does not modify its code. An operator selects the backend boundary tha
 
 ### Retained adopter state
 
-The repository includes **28 retained runs**: the 27 profiles ActiveMQ Classic, Airflow, BookKeeper, Apache Burr (incubating), Calcite/Avatica, CouchDB, Doris, Druid, an existing MCP server, Flink, Flume, Hadoop HDFS, HBase, Hive, Iceberg REST catalog, Ignite, Kafka and Kafka Connect, NiFi, Pinot, Pulsar, Ranger, Solr, Spark, Spark Connect, Storm, Superset, and ZooKeeper, plus the Spark and Iceberg tutorial scenario. Each run used own-host Aegis and a stock Apache Knox 3.0.0 process, with run materials in its adopter folder and an IDE-ready tutorial under [tutorials/](tutorials/).
+The repository includes **28 retained runs**: the 27 profiles ActiveMQ Classic, Airflow, BookKeeper, Apache Burr (incubating), Calcite/Avatica, CouchDB, Doris, Druid, an existing MCP server, Flink, Flume, Hadoop HDFS, HBase, Hive, Iceberg REST catalog, Ignite, Kafka and Kafka Connect, NiFi, Pinot, Pulsar, Ranger, Solr, Spark, Spark Connect, Storm, Superset, and ZooKeeper, plus the Spark and Iceberg tutorial scenario. Each run used own-host Aegis and a stock Apache Knox 3.0.0 process, with run materials in its adopter folder with 27 generated project tutorials plus the spark-iceberg tutorial under [tutorials/](tutorials/).
 
 Four more profiles ship as configuration for their product-stack run: Atlas, Cassandra, Impala, and Paimon. Each folder has the canonical YAML. The product each one still needs is on the [future roadmap](ROADMAP.md#future-roadmap-remaining-target-verification).
 
