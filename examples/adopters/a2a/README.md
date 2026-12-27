@@ -17,6 +17,8 @@ This example runs the shipped profile
 agent served by the official Python `a2a-sdk` 1.2.1, through Aegis's own server and inside a stock
 Apache Knox 3.0.0 gateway. Only the card URL and the egress host are substituted.
 
+> **Note:** A2A is an opt-in test and has no retained `results/` folder.
+
 ## Files in this folder
 
 | File | What it is |

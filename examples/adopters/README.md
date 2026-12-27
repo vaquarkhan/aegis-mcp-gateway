@@ -29,18 +29,16 @@ real engine through both Aegis front doors:
 Every retained run folder contains the exact Aegis YAML used by both doors, the actual Knox topology, a
 `HOW-TO-RUN.md` with engine and front-door commands, a sample MCP request, and retained result logs.
 `engine/` is present only where the test wrote configuration files: ActiveMQ, BookKeeper, Flume, Ignite,
-Kafka, Pulsar, and ZooKeeper. The other **7** folders (Atlas, Cassandra, CI/CD review, Impala, Issue triage,
-Paimon, Security scans) contain `aegis/canonical.yaml`: an exact reference copy of the profile covered by
-`AdapterConfigsTest`, clearly labeled as not captured from a real-engine run. The issue-triage, security-scans and ci-cd-review folders
-each have a `HOW-TO-RUN.md` and an `aegis/own-host.yaml` that were written by hand; none was captured
-from a run, and the profiles are exercised by `IssueTriageProfileTest`, `SecurityScansProfileTest` and `CiCdReviewProfileTest`. Tokens, approval receipts
+Kafka, Pulsar, and ZooKeeper. The other **6** folders (Atlas, Cassandra, Impala,
+Paimon, AsterixDB, and SkyWalking) contain `aegis/canonical.yaml`: an exact reference copy of the profile covered by
+`AdapterConfigsTest`, clearly labeled as not captured from a real-engine run. Tokens, approval receipts
 and credentials are not kept.
 
 At this point: **29 retained runs** (28 adopter profiles plus the Spark and Iceberg tutorial scenario) have real two-door evidence (including Docker-backed Airflow, CouchDB, Doris,
-Druid, Hadoop, HBase, Hive, NiFi, Pinot, Ranger, Storm, and Superset); **8 more** are profile/contract supported and still
-need a product Keep (Atlas, AsterixDB, Cassandra, Impala, Paimon, and the issue-triage, security-scans and ci-cd-review workload profiles; see [adopter real-engine status](../../docs/evidence/ADOPTER-REAL-ENGINE-STATUS.md)):
+Druid, Hadoop, HBase, Hive, NiFi, Pinot, Ranger, Storm, and Superset); **5 more** are profile/contract supported and still
+need a product Keep (Atlas, AsterixDB, Cassandra, Impala, Paimon, SkyWalking; see [adopter real-engine status](../../docs/evidence/ADOPTER-REAL-ENGINE-STATUS.md)):
 Paimon and Cassandra are HTTP like other Docker Keeps; Impala still needs a coordinator; Atlas needs
-its full stack; AsterixDB needs a running cluster on its API port; issue triage needs a GitHub token with issues scope on a test repository; security scans needs a GitHub token with the code scanning, Dependabot and secret scanning alert permissions on a test repository; CI/CD review needs a GitHub token with Actions read and write on a test repository. Spark Connect does not substitute for Atlas, Cassandra, Paimon, or for Arrow Flight / Beam. Release-process items
+its full stack; AsterixDB needs a running cluster on its API port. Spark Connect does not substitute for Atlas, Cassandra, Paimon, or for Arrow Flight / Beam. Release-process items
 are tracked separately in [release assurance](../../docs/evidence/RELEASE-ASSURANCE.md#release-process-items);
 product work is in [docs/ROADMAP.md](../../docs/ROADMAP.md).
 
@@ -53,12 +51,11 @@ Iceberg, Flink), see [break-glass MCP servers](../break-glass-mcp-servers/README
 | --- | --- | --- | --- | --- | --- |
 | [ActiveMQ Classic](activemq/) | supported | 6.3.2 | passed | passed | real Jolokia; profile corrected for POST-only Jolokia, Origin and basic auth |
 | [Airflow](airflow/) | supported | 2.9.3 | passed | passed | official `apache/airflow` Docker standalone; `/api/v1` with basic auth; Keep 2026-10-05 |
-| [Atlas](atlas/) | supported | not run | not run | not run | HTTP v2 profile OK; Keep needs Atlas + Kafka + Solr + HBase (not closable via JDBC or Spark Connect) |
+| [AsterixDB](../../adopters/configurations/adapters/asterixdb/) | supported | not run | not run | not run | Configuration-only; not yet run || [Atlas](atlas/) | supported | not run | not run | not run | HTTP v2 profile OK; Keep needs Atlas + Kafka + Solr + HBase (not closable via JDBC or Spark Connect) |
 | [BookKeeper](bookkeeper/) | supported | 4.18.1 | passed | passed | real bookie HTTP admin plus real ZooKeeper metadata and ledgers |
 | [Burr](burr/) | supported | 0.42.0 | passed | passed | real Apache Burr (incubating) tracking server and traces recorded by Burr itself |
 | [Calcite](calcite/) | supported | Calcite 1.42.0 / Avatica 1.28.0 | passed | passed | real Avatica server; read-only profile refusal tested |
 | [Cassandra](cassandra/) | supported | not run | not run | not run | Sidecar HTTP profile; Keep needs Sidecar + cluster (CQL would be a separate jdbc profile) |
-| [CI/CD review (GitHub Actions)](ci-cd-review/) | supported | not run | not run | not run | GitHub Actions REST profile for a CI/CD review agent; contract-tested by `CiCdReviewProfileTest`; a real run needs a GitHub token with Actions read and write on a test repository |
 | [CouchDB](couchdb/) | supported | 3.4.2 | passed | passed | official `couchdb` Docker image; admin basic auth; rerun 2026-10-05 |
 | [Doris](doris/) | supported | 4.1.3 | passed | passed | official Doris all-in-one Docker; HTTP SQL with set password; Keep 2026-10-05 |
 | [Druid](druid/) | supported | 28.0.1 | passed | passed | Druid nano-quickstart Docker with bash launcher; Keep 2026-10-05 |
@@ -70,7 +67,6 @@ Iceberg, Flink), see [break-glass MCP servers](../break-glass-mcp-servers/README
 | [Iceberg REST catalog](iceberg/) | supported | 1.10.1 | passed | passed | official REST catalog server with a JDBC catalog |
 | [Ignite](ignite/) | supported | 2.18.0 | passed | passed | real Ignite node with REST v1 |
 | [Impala](impala/) | supported | not run | not run | not run | Coordinator HTTP ops today; SQL should use jdbc like Hive when an Impala endpoint exists |
-| [Issue triage (GitHub Issues)](issue-triage/) | supported | not run | not run | not run | GitHub Issues REST profile for a triage agent; contract-tested by `IssueTriageProfileTest`; a real run needs a GitHub token with issues scope on a test repository |
 | [Kafka and Kafka Connect](kafka/) | supported | 3.9.1 | passed | passed | real KRaft broker and standalone Connect worker |
 | [Existing MCP server](existing-mcp-server/) | supported | MCP SDK 2.2.0 plus filesystem server | passed | passed | real HTTP/stdio downstream MCP; 2026 stateless and 2025 session paths recorded |
 | [NiFi](nifi/) | supported | 1.28.1 | passed | passed | official NiFi Docker; HTTP + revision-aware calls; Keep 2026-10-05 |
@@ -78,7 +74,6 @@ Iceberg, Flink), see [break-glass MCP servers](../break-glass-mcp-servers/README
 | [Pinot](pinot/) | supported | 1.2.0 | passed | passed | official `apachepinot/pinot` QuickStart Docker image; disposable sample tables; rerun 2026-10-05 |
 | [Pulsar](pulsar/) | supported | 4.0.13 | passed | passed | real broker/bookie with external real ZooKeeper metadata on Windows |
 | [Ranger](ranger/) | supported | 2.9.0 | passed | passed | official `apache/ranger` Admin and `apache/ranger-db`; public v2 API; Keep 2026-10-11 |
-| [Security scans (GitHub Code Scanning, Dependabot, Secret Scanning)](security-scans/) | supported | not run | not run | not run | GitHub security REST profile for a security-alert triage agent; contract-tested by `SecurityScansProfileTest`; a real run needs a GitHub token with the code scanning, Dependabot and secret scanning alert permissions on a test repository |
 | [SkyWalking](skywalking/) | supported | 9.7.0 | passed | passed | official `apache/skywalking-oap-server:9.7.0` Docker with H2; GraphQL reads; Keep 2026-11-09 |
 | [Solr](solr/) | supported | 9.10.1 | passed | passed | real SolrCloud node with embedded ZooKeeper |
 | [Spark](spark/) | supported | 4.0.1 | passed | passed | real application UI REST and standalone Master REST server |
@@ -96,6 +91,8 @@ Iceberg, Flink), see [break-glass MCP servers](../break-glass-mcp-servers/README
 **What “passed” means:** Surefire reports 0 failures, 0 errors and 0 skipped for the two parameterized
 front doors; the retained audit journals pass `--verify-audit`; and a secret scan of retained inputs and
 logs is clean. A Knox case skipped because `AEGIS_KNOX_HOME` is unset is never reported as passed.
+
+> **Note:** A2A is an opt-in test and has no retained `results/` folder.
 
 **What “not run” means:** Aegis parses and governs the profile in the deterministic default build, but this
 repository does not contain an end-to-end result log for that real engine. No YAML snapshot or result log is

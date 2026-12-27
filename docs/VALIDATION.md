@@ -84,7 +84,7 @@ See [evidence/SECURITY-VALIDATION.md](evidence/SECURITY-VALIDATION.md) for the f
 | `A2aAgentFrontDoorsTest` (`-Preal-engines`, `AEGIS_A2A_PYTHON`) | 2 of 2 passed, 0 skipped (recorded, no saved results) | an agent on the official `a2a-sdk` 1.2.1, own host and stock Knox 3.0.0 |
 | `OpenApiDraftIcebergTest` (`-Preal-engines`) | 1 of 1 passed | the Iceberg 1.10.1 REST document and the official `RESTCatalogServer` |
 | `examples/adopters/token-exchange/keycloak_e2e.py` | 5 of 5 checks passed | Keycloak 26.8.0 ([evidence](evidence/TOKEN-EXCHANGE-KEYCLOAK.md)) |
-| `adopters/hooks/e2e_gateway.py` | 7 of 7 checks passed | the gateway jar as a process, CPython `http.server`, the three reference hooks |
+| `adopters/hooks/e2e_gateway.py` | 7 of 7 checks passed | the gateway jar as a process, CPython `http.server`, the four reference hooks (with Bastion `bastion_guard.py` optional) |
 | `adopters/hooks/test_hooks.py` | 12 of 12 passed | the hook services over real HTTP |
 | Helm chart checks | lint 0 failures, kubeconform 7 of 7 valid, rendered configuration reached `/readyz` | [chart README](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/charts/aegis/README.md) |
 
@@ -221,8 +221,8 @@ not hand-written protocol fixtures.
 
 The detailed target-status source is
 [`examples/adopters/README.md`](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/examples/adopters/README.md): it distinguishes 28 retained runs
-(27 adopter profiles plus the Spark and Iceberg tutorial scenario) from 4 configuration-only profiles
-(Atlas, Cassandra, Impala, Paimon). The table below is
+(27 adopter profiles plus the Spark and Iceberg tutorial scenario) from 6 configuration-only profiles
+(Atlas, Cassandra, Impala, Paimon, AsterixDB, SkyWalking). The table below is
 supplemental source/converter detail.
 
 | Target | Recorded evidence | Qualification |

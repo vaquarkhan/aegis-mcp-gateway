@@ -145,7 +145,7 @@ The gateway finding is `org.apache.derby:derby:10.16.1.1` (`GHSA-rcjc-c4pj-xxrp`
 
 ## Real-engine record
 
-A 2026-10-04 local suite with Knox, Pulsar, Solr, A2A, Burr, MCP, and Node reported 32 tests with zero failures, errors, or skips, including own-host and stock Knox paths, the A2A agent path, and the Iceberg OpenAPI-draft path. The release-candidate repeat, and the PostgreSQL, OpenBao, Vault, Keycloak, collector, image, and Kubernetes runs, are on the [roadmap](../ROADMAP.md#next-release-candidate-evidence).
+A 2026-10-04 local suite with Knox, Pulsar, Solr, A2A, Burr, MCP, and Node reported 32 tests with zero failures, errors, or skips, including own-host and stock Knox paths, the A2A agent path (opt-in; no retained `results/` folder), and the Iceberg OpenAPI-draft path. The release-candidate repeat, and the PostgreSQL, OpenBao, Vault, Keycloak, collector, image, and Kubernetes runs, are on the [roadmap](../ROADMAP.md#next-release-candidate-evidence).
 
 ## Release process items
 

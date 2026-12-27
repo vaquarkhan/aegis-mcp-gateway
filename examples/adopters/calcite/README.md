@@ -105,7 +105,6 @@ Without `AEGIS_KNOX_HOME` the Knox run is reported as skipped, never as passed.
 | --- | --- |
 | `results/own-host-transcript.log`, `results/knox-transcript.log` | every request and response, including the real rows Calcite returned |
 | `results/own-host-audit.jsonl`, `results/knox-audit.jsonl` | the Aegis journals; verify with `--verify-audit` |
-| `results/knox-ext-plugins.log` | the jars added to Knox `ext/` |
 | `results/test-report.txt` | the Surefire summary |
 
 ## Limits and one finding

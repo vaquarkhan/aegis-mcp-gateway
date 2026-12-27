@@ -32,7 +32,7 @@ java -cp "aegis-gateway/target/aegis-gateway-2.0.0-SNAPSHOT-all.jar;$src;$plugin
   io.github.vaquarkhan.aegis.gateway.Main --config <path to your copy of own-host.yaml>
 ```
 
-`plugin.classpath` is the dependency list. The source jar is separate, and both are in the "Plugin jars this run used" list in `examples/adopters/zookeeper/HOW-TO-RUN.md`. Copy the source jar and each jar in that file into `$AEGIS_KNOX_HOME/ext/` for the Knox door. The kept `results/knox-ext-plugins.log` marks which jars the test added.
+`plugin.classpath` is the dependency list. The source jar is separate, and both are in the "Plugin jars this run used" list in `examples/adopters/zookeeper/HOW-TO-RUN.md`. Copy the source jar and each jar in that file into `$AEGIS_KNOX_HOME/ext/` for the Knox door. `results/knox-ext-plugins.log` (if retained from a local run) marks which jars the test added.
 
 The log line `Aegis gateway listening on http://127.0.0.1:8080/mcp` is the URL the editor calls. `examples/adopters/run-example.ps1 zookeeper -Keep` re-checks both doors and then stops them. `-Keep` overwrites the retained evidence. It is not the way to leave a gateway up.
 

@@ -113,7 +113,7 @@ inside the topology, set `gateway.port` to `8443` and `gateway.host` to `127.0.0
 `java -jar bin/knoxcli.jar create-cert --hostname localhost`, `java -jar bin/ldap.jar conf`, and
 `java -jar bin/gateway.jar`. For Hive, Calcite, and ZooKeeper, also copy each jar listed under
 "Plugin jars this run used" in `HOW-TO-RUN.md` into `$AEGIS_KNOX_HOME/ext/`. The kept
-`results/knox-ext-plugins.log` marks which of those jars the test added.
+`results/knox-ext-plugins.log` (if retained from a local run) marks which of those jars the test added.
 
 Atlas, AsterixDB, Cassandra, Impala, Paimon, and SkyWalking have a profile in this catalog and no kept
 run, so they have no `HOW-TO-RUN.md` and no `ide/` folder. Do not invent a server for them. Their
