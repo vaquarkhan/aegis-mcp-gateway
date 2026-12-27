@@ -403,15 +403,20 @@ class GovernanceEngineTest {
   @Test
   void newApprovalRequestsPerCallerAreBounded() throws Exception {
     EngineFixture f = new EngineFixture();
-    String last = null;
+    CallOutcome last = null;
     for (int i = 0; i <= ApprovalService.MAX_NEW_REQUESTS_PER_HOUR; i++) {
-      last =
-          f.engine
-              .call(OPERATOR, call("create_topic", "{\"topic\":\"t" + i + "\"}"))
-              .decision()
-              .reason();
+      last = f.engine.call(OPERATOR, call("create_topic", "{\"topic\":\"t" + i + "\"}"));
     }
-    assertTrue(last.contains("too many new approval requests"), last);
+    assertNotNull(last);
+    // Distinct from a normal hold: clients key on RATE_LIMITED and back off (#176).
+    assertEquals(DenyCodes.RATE_LIMITED, last.decision().code());
+    assertEquals(DenyCodes.STEP_RATE, last.decision().step());
+    assertTrue(
+        last.decision().reason().contains("too many new approval requests"),
+        last.decision().reason());
+    assertFalse(
+        last.governance().containsKey("approvalRequestId"),
+        "a full queue must not open a request id");
   }
 
   @Test

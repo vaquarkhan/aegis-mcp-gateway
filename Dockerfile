@@ -21,11 +21,24 @@
 # audit journal under /var/lib/aegis, the only writable directory. Source plugins go in
 # /opt/aegis/plugins (the a2a source is included); their dependencies go there too.
 # Base images are pinned by digest; update the digest and the tag together.
+#
+# Cross-platform note: Docker Desktop on Windows still runs a Linux build. A Windows checkout may
+# copy CRLF sources into that stage. Before Maven we strip CR so Spotless and the compile see LF on
+# every host OS. .gitattributes also keeps source LF in new checkouts.
 
 FROM maven:3.9.11-eclipse-temurin-21-noble@sha256:6fdc855a6ed81d288ca7ca37ac6ff5e9308b612485c0801d70b25a858c83d237 AS build
 WORKDIR /src
 COPY . .
-RUN mvn -B -q -DskipTests -Djacoco.skip=true -pl aegis-gateway,aegis-source-a2a -am package \
+# Normalize CRLF → LF for text sources (no-op when already LF). Keeps Spotless green from Windows.
+# Use find -exec (no pipe) so hadolint DL4006 stays clean in CI.
+RUN find . -type f \( \
+      -name '*.java' -o -name '*.xml' -o -name '*.md' -o -name '*.html' \
+      -o -name '*.yml' -o -name '*.yaml' -o -name '*.properties' \
+      -o -name '*.sh' -o -name '*.ps1' -o -name '*.py' -o -name '*.json' \
+      -o -name '*.svg' -o -name 'Dockerfile' -o -name '.gitattributes' -o -name '.gitignore' \
+    \) ! -path '*/target/*' ! -path '*/.git/*' -exec sed -i 's/\r$//' {} +
+RUN mvn -B -q -DskipTests -Djacoco.skip=true \
+      -pl aegis-gateway,aegis-source-a2a -am package \
  && mkdir -p /out/plugins \
  && cp aegis-gateway/target/aegis-gateway-*-all.jar /out/aegis-gateway.jar \
  && cp aegis-source-a2a/target/aegis-source-a2a-*.jar /out/plugins/

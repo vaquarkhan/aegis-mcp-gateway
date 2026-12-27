@@ -1,0 +1,381 @@
+# Copyright 2026 Viquar Khan and the Aegis MCP Gateway contributors
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# HAND-WRITTEN, NOT CAPTURED FROM A RUN. This is the shipped profile with a host section added at
+# the end, as a starting point for running the profile by hand. See ../HOW-TO-RUN.md.
+#
+# CI/CD review: governed MCP tools over the GitHub Actions REST API, configuration only. A
+# Responsible AI workload profile for an agent that lists workflows and runs, inspects jobs,
+# re-runs or cancels a run, reviews a pending deployment, and deletes a workflow run.
+# New in Aegis 2.0. There was no Aegis 0.1 adapter for it.
+#
+# ENDPOINTS
+# GitHub REST API, version 2022-11-28, host api.github.com. Every tool is one of these and nothing
+# else; there is no generic passthrough.
+#   GET    /repos/{owner}/{repo}/actions/runs                                      list runs
+#   GET    /repos/{owner}/{repo}/actions/runs/{run_id}                             one run (delete preview)
+#   GET    /repos/{owner}/{repo}/actions/runs/{run_id}/jobs                         jobs of one run
+#   GET    /repos/{owner}/{repo}/actions/workflows                                 list workflows
+#   GET    /repos/{owner}/{repo}/actions/runs/{run_id}/attempts/{attempt_number}    one attempt
+#   POST   /repos/{owner}/{repo}/actions/runs/{run_id}/rerun                       re-run all jobs
+#   POST   /repos/{owner}/{repo}/actions/runs/{run_id}/rerun-failed-jobs           re-run failed jobs
+#   POST   /repos/{owner}/{repo}/actions/runs/{run_id}/cancel                      cancel a run
+#   POST   /repos/{owner}/{repo}/actions/runs/{run_id}/pending_deployments         approve or reject
+#   DELETE /repos/{owner}/{repo}/actions/runs/{run_id}                             delete a run
+#
+# CLASSES
+#   READ         the five GET tools.
+#   MUTATE       re-run a workflow, re-run failed jobs, cancel a run, review pending deployments.
+#                A person can undo or redo each of these on GitHub. Every call needs an approval
+#                from someone else.
+#   DESTRUCTIVE  delete a workflow run. GitHub cannot restore a deleted run, so the call needs an
+#                approval and a dry-run receipt, and the dry run reads that exact run first.
+#
+# RESOURCE
+# Every tool turns its owner and repo arguments into the typed resource github:repo:<owner>/<repo>.
+# Policy decides on that resource, so a caller reaches the repositories you list and no others,
+# whatever the GitHub token itself could reach.
+#
+# WHAT THE GATEWAY CHECKS IN THE ARGUMENTS
+# Type, required, additionalProperties, enum, string length, numeric range and array size are
+# enforced. The gateway does not evaluate "pattern": the patterns below tell a client which shape
+# is accepted, and they are not a control. What stops a hostile owner or repo is the HTTP source,
+# which refuses a path argument that is empty or contains a slash, a backslash, a percent sign or
+# "..", and the resource rule, which refuses a part that contains a slash, "..", "*" or "?".
+#
+# NOT EXPOSED ON PURPOSE
+# Downloading workflow run logs or job logs: GitHub answers those with a redirect to a short-lived
+# binary archive. The gateway's declarative HTTP tools are for JSON over a fixed path, and a model
+# that can fetch a log archive can also exfiltrate build secrets that leaked into the log. Also not
+# exposed: creating or updating workflows, dispatching a workflow, downloading artifacts, managing
+# secrets, variables, environments, self-hosted runners, or caches. The pending-deployments tool
+# takes only approved or rejected as the state, so it cannot set any other review outcome.
+
+gateway:
+  name: aegis-ci-cd-review
+
+# Example groups. project:<name> (the committers of one project) and pmc:<name> (its PMC members)
+# are group shapes an ASF sign-in mapping can issue. ci-cd-review-readers and
+# ci-cd-review-maintainers are plain local groups. None of these names is ASF policy. Replace all
+# four with the groups your identity provider issues.
+access:
+  writeGroups: ["project:example", ci-cd-review-maintainers]   # operators: may call MUTATE tools
+  destructiveGroups: [ci-cd-review-maintainers]                 # may call the DESTRUCTIVE tool
+  approverGroups: ["pmc:example"]                                 # decide approvals, never their own
+
+approval:
+  keyEnv: AEGIS_SIGNING_KEY          # >= 32 bytes; shared by every replica
+
+policy:
+  rules:
+    # One project's repositories and nothing else: apache/example itself and its example-* family
+    # (example-site, example-docs). A whole organisation would be github:repo:apache/*.
+    # GitHub compares owner and repository names without regard to case and these globs are case
+    # sensitive, so an ALLOW rule fails closed for another spelling. Do not add a DENY rule that
+    # names a repository: another spelling of the same repository would not match it.
+    - id: read
+      groups: [ci-cd-review-readers, "project:example", ci-cd-review-maintainers]
+      classes: [READ]
+      resources: ["github:repo:apache/example", "github:repo:apache/example-*"]
+    - id: operate
+      groups: ["project:example", ci-cd-review-maintainers]
+      classes: [MUTATE]
+      resources: ["github:repo:apache/example", "github:repo:apache/example-*"]
+    - id: moderate
+      groups: [ci-cd-review-maintainers]
+      classes: [DESTRUCTIVE]
+      resources: ["github:repo:apache/example", "github:repo:apache/example-*"]
+
+# Per caller. A READ costs 1 unit of the hourly budget, a MUTATE 5 and a DESTRUCTIVE 20. All
+# callers share one GitHub token and GitHub limits that token as a whole, so size these for the
+# number of callers you expect.
+rateLimits:
+  perCallerPerMinute: 60
+  perCallerPerToolPerMinute: 30
+  budgetPerHour: 1000
+
+egress:
+  # The only destination, over TLS only. No private network range is allowed, so an answer for
+  # this host that points at a private, loopback or link-local address is refused.
+  allowHosts: [api.github.com]
+  schemes: [https]
+  # Argument URL checking stays on (the default). No argument here carries free text, so a link to
+  # any other host is refused as well.
+
+audit:
+  file: audit/aegis-ci-cd-review.jsonl
+
+sources:
+  - id: ci-cd-review
+    type: http
+    baseUrl: https://api.github.com
+    # The gateway holds the GitHub token and callers never see it. Use a fine-grained personal
+    # access token or a GitHub App installation token that is limited to the repositories in the
+    # policy above, with Actions read and write and no other permission. The variable name belongs
+    # to this profile, so a GITHUB_TOKEN that happens to be in the environment is never picked up.
+    credentials: {type: bearer, tokenEnv: CI_CD_REVIEW_GITHUB_TOKEN}
+    # Headers on every tool: the GitHub media type, the pinned API version, and a User-Agent.
+    # GitHub rejects a request without a User-Agent, and the gateway sends only the headers named
+    # here plus its own Accept, Content-Type, credential and trace headers.
+    tools:
+      - name: ci_cd_list_workflow_runs
+        description: "List the workflow runs of one repository."
+        class: READ
+        inputSchema:
+          type: object
+          properties:
+            owner: {type: string, minLength: 1, maxLength: 39, pattern: "^[A-Za-z0-9._-]+$"}
+            repo: {type: string, minLength: 1, maxLength: 100, pattern: "^[A-Za-z0-9._-]+$"}
+            branch: {type: string, minLength: 1, maxLength: 255}
+            # GitHub's documented status filter for list runs.
+            status:
+              type: string
+              enum: [completed, action_required, cancelled, failure, neutral, skipped, stale, success, timed_out, in_progress, queued, requested, waiting, pending]
+            # An event that started the run, for example push or pull_request.
+            event: {type: string, minLength: 1, maxLength: 100}
+            # GitHub allows 100 per page. 50 keeps a page inside the default 1 MiB response bound
+            # for ordinary runs; raise response.maxBytes if you raise this.
+            perPage: {type: integer, minimum: 1, maximum: 50}
+            page: {type: integer, minimum: 1, maximum: 1000}
+          required: [owner, repo]
+          additionalProperties: false
+        request:
+          method: GET
+          path: "/repos/{owner}/{repo}/actions/runs"
+          query: {branch: "{branch}", status: "{status}", event: "{event}", per_page: "{perPage}", page: "{page}"}
+          headers:
+            Accept: application/vnd.github+json
+            User-Agent: aegis-ci-cd-review
+            X-GitHub-Api-Version: "2022-11-28"
+        resources: [{type: "github:repo", pointers: [/owner, /repo], join: "/"}]
+
+      - name: ci_cd_get_workflow_run
+        description: "One workflow run by id. Also the dry-run preview for deleting that run."
+        class: READ
+        inputSchema:
+          type: object
+          properties:
+            owner: {type: string, minLength: 1, maxLength: 39, pattern: "^[A-Za-z0-9._-]+$"}
+            repo: {type: string, minLength: 1, maxLength: 100, pattern: "^[A-Za-z0-9._-]+$"}
+            runId: {type: integer, minimum: 1, maximum: 9007199254740991}
+          required: [owner, repo, runId]
+          additionalProperties: false
+        request:
+          method: GET
+          path: "/repos/{owner}/{repo}/actions/runs/{runId}"
+          headers:
+            Accept: application/vnd.github+json
+            User-Agent: aegis-ci-cd-review
+            X-GitHub-Api-Version: "2022-11-28"
+        resources: [{type: "github:repo", pointers: [/owner, /repo], join: "/"}]
+
+      - name: ci_cd_list_run_jobs
+        description: "List the jobs of one workflow run."
+        class: READ
+        inputSchema:
+          type: object
+          properties:
+            owner: {type: string, minLength: 1, maxLength: 39, pattern: "^[A-Za-z0-9._-]+$"}
+            repo: {type: string, minLength: 1, maxLength: 100, pattern: "^[A-Za-z0-9._-]+$"}
+            runId: {type: integer, minimum: 1, maximum: 9007199254740991}
+            # Filter by job conclusion or in-progress state when set.
+            filter: {type: string, enum: [latest, all]}
+            perPage: {type: integer, minimum: 1, maximum: 50}
+            page: {type: integer, minimum: 1, maximum: 1000}
+          required: [owner, repo, runId]
+          additionalProperties: false
+        request:
+          method: GET
+          path: "/repos/{owner}/{repo}/actions/runs/{runId}/jobs"
+          query: {filter: "{filter}", per_page: "{perPage}", page: "{page}"}
+          headers:
+            Accept: application/vnd.github+json
+            User-Agent: aegis-ci-cd-review
+            X-GitHub-Api-Version: "2022-11-28"
+        resources: [{type: "github:repo", pointers: [/owner, /repo], join: "/"}]
+
+      - name: ci_cd_list_workflows
+        description: "List the workflows of one repository."
+        class: READ
+        inputSchema:
+          type: object
+          properties:
+            owner: {type: string, minLength: 1, maxLength: 39, pattern: "^[A-Za-z0-9._-]+$"}
+            repo: {type: string, minLength: 1, maxLength: 100, pattern: "^[A-Za-z0-9._-]+$"}
+            perPage: {type: integer, minimum: 1, maximum: 50}
+            page: {type: integer, minimum: 1, maximum: 1000}
+          required: [owner, repo]
+          additionalProperties: false
+        request:
+          method: GET
+          path: "/repos/{owner}/{repo}/actions/workflows"
+          query: {per_page: "{perPage}", page: "{page}"}
+          headers:
+            Accept: application/vnd.github+json
+            User-Agent: aegis-ci-cd-review
+            X-GitHub-Api-Version: "2022-11-28"
+        resources: [{type: "github:repo", pointers: [/owner, /repo], join: "/"}]
+
+      - name: ci_cd_get_workflow_run_attempt
+        description: "One attempt of a workflow run by run id and attempt number."
+        class: READ
+        inputSchema:
+          type: object
+          properties:
+            owner: {type: string, minLength: 1, maxLength: 39, pattern: "^[A-Za-z0-9._-]+$"}
+            repo: {type: string, minLength: 1, maxLength: 100, pattern: "^[A-Za-z0-9._-]+$"}
+            runId: {type: integer, minimum: 1, maximum: 9007199254740991}
+            attemptNumber: {type: integer, minimum: 1, maximum: 2147483647}
+          required: [owner, repo, runId, attemptNumber]
+          additionalProperties: false
+        request:
+          method: GET
+          path: "/repos/{owner}/{repo}/actions/runs/{runId}/attempts/{attemptNumber}"
+          headers:
+            Accept: application/vnd.github+json
+            User-Agent: aegis-ci-cd-review
+            X-GitHub-Api-Version: "2022-11-28"
+        resources: [{type: "github:repo", pointers: [/owner, /repo], join: "/"}]
+
+      - name: ci_cd_rerun_workflow
+        description: "Re-run all jobs of one workflow run."
+        class: MUTATE
+        inputSchema:
+          type: object
+          properties:
+            owner: {type: string, minLength: 1, maxLength: 39, pattern: "^[A-Za-z0-9._-]+$"}
+            repo: {type: string, minLength: 1, maxLength: 100, pattern: "^[A-Za-z0-9._-]+$"}
+            runId: {type: integer, minimum: 1, maximum: 9007199254740991}
+          required: [owner, repo, runId]
+          additionalProperties: false
+        request:
+          method: POST
+          path: "/repos/{owner}/{repo}/actions/runs/{runId}/rerun"
+          body: {}
+          headers:
+            Accept: application/vnd.github+json
+            User-Agent: aegis-ci-cd-review
+            X-GitHub-Api-Version: "2022-11-28"
+        resources: [{type: "github:repo", pointers: [/owner, /repo], join: "/"}]
+
+      - name: ci_cd_rerun_failed_jobs
+        description: "Re-run only the failed jobs of one workflow run."
+        class: MUTATE
+        inputSchema:
+          type: object
+          properties:
+            owner: {type: string, minLength: 1, maxLength: 39, pattern: "^[A-Za-z0-9._-]+$"}
+            repo: {type: string, minLength: 1, maxLength: 100, pattern: "^[A-Za-z0-9._-]+$"}
+            runId: {type: integer, minimum: 1, maximum: 9007199254740991}
+          required: [owner, repo, runId]
+          additionalProperties: false
+        request:
+          method: POST
+          path: "/repos/{owner}/{repo}/actions/runs/{runId}/rerun-failed-jobs"
+          body: {}
+          headers:
+            Accept: application/vnd.github+json
+            User-Agent: aegis-ci-cd-review
+            X-GitHub-Api-Version: "2022-11-28"
+        resources: [{type: "github:repo", pointers: [/owner, /repo], join: "/"}]
+
+      - name: ci_cd_cancel_workflow_run
+        description: "Cancel one in-progress or queued workflow run."
+        class: MUTATE
+        inputSchema:
+          type: object
+          properties:
+            owner: {type: string, minLength: 1, maxLength: 39, pattern: "^[A-Za-z0-9._-]+$"}
+            repo: {type: string, minLength: 1, maxLength: 100, pattern: "^[A-Za-z0-9._-]+$"}
+            runId: {type: integer, minimum: 1, maximum: 9007199254740991}
+          required: [owner, repo, runId]
+          additionalProperties: false
+        request:
+          method: POST
+          path: "/repos/{owner}/{repo}/actions/runs/{runId}/cancel"
+          body: {}
+          headers:
+            Accept: application/vnd.github+json
+            User-Agent: aegis-ci-cd-review
+            X-GitHub-Api-Version: "2022-11-28"
+        resources: [{type: "github:repo", pointers: [/owner, /repo], join: "/"}]
+
+      - name: ci_cd_review_pending_deployments
+        description: "Approve or reject the pending deployments of one workflow run."
+        class: MUTATE
+        inputSchema:
+          type: object
+          properties:
+            owner: {type: string, minLength: 1, maxLength: 39, pattern: "^[A-Za-z0-9._-]+$"}
+            repo: {type: string, minLength: 1, maxLength: 100, pattern: "^[A-Za-z0-9._-]+$"}
+            runId: {type: integer, minimum: 1, maximum: 9007199254740991}
+            # GitHub's environment ids. Mapped to environment_ids in the JSON body.
+            environmentIds:
+              type: array
+              items: {type: integer, minimum: 1, maximum: 9007199254740991}
+              minItems: 1
+              maxItems: 20
+            state: {type: string, enum: [approved, rejected]}
+            comment: {type: string, minLength: 1, maxLength: 1024}
+          required: [owner, repo, runId, environmentIds, state]
+          additionalProperties: false
+        request:
+          method: POST
+          path: "/repos/{owner}/{repo}/actions/runs/{runId}/pending_deployments"
+          # GitHub's field names: environment_ids and state. comment is optional.
+          body: {environment_ids: "{environmentIds}", state: "{state}", comment: "{comment}"}
+          headers:
+            Accept: application/vnd.github+json
+            User-Agent: aegis-ci-cd-review
+            X-GitHub-Api-Version: "2022-11-28"
+        resources: [{type: "github:repo", pointers: [/owner, /repo], join: "/"}]
+
+      - name: ci_cd_delete_workflow_run
+        description: "Delete one workflow run. GitHub cannot restore a deleted run."
+        class: DESTRUCTIVE
+        inputSchema:
+          type: object
+          properties:
+            owner: {type: string, minLength: 1, maxLength: 39, pattern: "^[A-Za-z0-9._-]+$"}
+            repo: {type: string, minLength: 1, maxLength: 100, pattern: "^[A-Za-z0-9._-]+$"}
+            runId: {type: integer, minimum: 1, maximum: 9007199254740991}
+          required: [owner, repo, runId]
+          additionalProperties: false
+        request:
+          method: DELETE
+          path: "/repos/{owner}/{repo}/actions/runs/{runId}"
+          headers:
+            Accept: application/vnd.github+json
+            User-Agent: aegis-ci-cd-review
+            X-GitHub-Api-Version: "2022-11-28"
+        resources: [{type: "github:repo", pointers: [/owner, /repo], join: "/"}]
+        # The dry run reads the exact run, so the approver sees what would be deleted.
+        dryRun: {mode: TOOL, previewTool: ci_cd_get_workflow_run}
+
+# Appended by hand for the own-host front door. This file was NOT captured from a run: no run of
+# this profile has been kept. Apart from the note at the top, everything above this line is the
+# shipped profile, unchanged.
+# Loopback listener and one static token per person, each read from the environment. The first
+# four variable names are the ones the other adopter examples use. The maintainer token is
+# specific to this profile, because it has a role the other profiles do not have.
+host:
+  listen: {host: 127.0.0.1, port: 8080}
+  identity:
+    type: static
+    static:
+      tokens:
+        - {tokenEnv: AEGIS_VALIDATION_TOKEN_READER, actor: guest, groups: [ci-cd-review-readers]}
+        - {tokenEnv: AEGIS_VALIDATION_TOKEN_OPERATOR, actor: sam, groups: ["project:example"]}
+        - {tokenEnv: AEGIS_VALIDATION_TOKEN_MAINTAINER, actor: maya, groups: [ci-cd-review-maintainers]}
+        - {tokenEnv: AEGIS_VALIDATION_TOKEN_APPROVER, actor: tom, groups: ["pmc:example"]}
+        - {tokenEnv: AEGIS_VALIDATION_TOKEN_OUTSIDER, actor: admin, groups: []}

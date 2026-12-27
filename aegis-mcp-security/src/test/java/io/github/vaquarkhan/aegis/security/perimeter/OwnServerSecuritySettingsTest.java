@@ -26,8 +26,10 @@ import io.github.vaquarkhan.aegis.engine.model.Digests;
 import io.github.vaquarkhan.aegis.mcp.http.McpHttpRequest;
 import java.nio.file.Path;
 import java.time.Clock;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -133,6 +135,69 @@ class OwnServerSecuritySettingsTest {
             .contains(
                 "config.host.oauth.authorizationServers has no effect without config.host.oauth.resource"),
         e.getMessage());
+  }
+
+  /** A host section with a CORS block whose keys after the origin are {@code corsKeys}. */
+  private OwnServerSecuritySettings withCors(String corsKeys) {
+    String host =
+        "{\"identity\":{\"type\":\"static\",\"static\":{\"tokens\":[{\"tokenEnv\":\"DEV_TOKEN\",\"actor\":\"a\"}]}},"
+            + "\"cors\":{"
+            + corsKeys
+            + "}}";
+    return OwnServerSecuritySettings.parse(
+        Json.parseObject(host), dir, ENV::get, Clock.systemUTC());
+  }
+
+  @Test
+  void corsRoutesAreAClosedSetAndABadValueStopsStartupWithTheKeyPath() {
+    String origin = "\"allowedOrigins\":[\"https://console.example\"]";
+
+    // Absent: the policy is not scoped. Present: exactly the routes named.
+    assertEquals(Set.of(), withCors(origin).cors().routes());
+    assertEquals(
+        Set.of(OwnServerPerimeter.RouteGroup.ADMIN),
+        withCors(origin + ",\"routes\":[\"admin\"]").cors().routes());
+    assertEquals(
+        Set.of(OwnServerPerimeter.RouteGroup.MCP),
+        withCors(origin + ",\"routes\":[\"mcp\"]").cors().routes());
+    assertEquals(
+        Set.of(OwnServerPerimeter.RouteGroup.MCP, OwnServerPerimeter.RouteGroup.ADMIN),
+        withCors(origin + ",\"routes\":[\"admin\",\"mcp\",\"admin\"]").cors().routes());
+
+    Map<String, String> refused = new LinkedHashMap<>();
+    // A value outside the closed set, whatever it looks like.
+    refused.put(
+        origin + ",\"routes\":[\"metrics\"]",
+        "config.host.cors.routes must list mcp and/or admin; got 'metrics'");
+    refused.put(
+        origin + ",\"routes\":[\"admin\",\"Admin\"]",
+        "config.host.cors.routes must list mcp and/or admin; got 'Admin'");
+    refused.put(
+        origin + ",\"routes\":[\"/aegis/v1\"]",
+        "config.host.cors.routes must list mcp and/or admin; got '/aegis/v1'");
+    refused.put(
+        origin + ",\"routes\":[\"*\"]",
+        "config.host.cors.routes must list mcp and/or admin; got '*'");
+    // A list that names nothing would read as "no route" and mean "every route".
+    refused.put(
+        origin + ",\"routes\":[]",
+        "config.host.cors.routes must list mcp and/or admin; remove the key to cover every route");
+    // Not a list of strings.
+    refused.put(
+        origin + ",\"routes\":\"admin\"", "config.host.cors.routes must be a list of strings");
+    refused.put(origin + ",\"routes\":[1]", "config.host.cors.routes must be a list of strings");
+    // Without an origin CORS is off, so the key would do nothing.
+    refused.put(
+        "\"routes\":[\"admin\"]", "config.host.cors.routes has no effect without allowedOrigins");
+    // A misspelt key is unknown, like every other key of the section.
+    refused.put(origin + ",\"route\":[\"admin\"]", "config.host.cors: unknown key(s) [route]");
+    refused.put(origin + ",\"adminOnly\":true", "config.host.cors: unknown key(s) [adminOnly]");
+    refused.forEach(
+        (corsKeys, message) -> {
+          ConfigException e =
+              assertThrows(ConfigException.class, () -> withCors(corsKeys), corsKeys);
+          assertEquals(message, e.getMessage(), corsKeys);
+        });
   }
 
   private static McpHttpRequest bearer(String token) {

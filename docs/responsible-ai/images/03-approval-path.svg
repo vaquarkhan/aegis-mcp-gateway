@@ -1,0 +1,110 @@
+<!--
+  Copyright 2026 Viquar Khan and the Aegis MCP Gateway contributors
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="900" viewBox="0 0 1400 900" role="img" aria-labelledby="title description">
+  <title id="title">The approval path for stopping a Flink job</title>
+  <desc id="description">Eight steps from the real run, with test names played by a script. A client that sends no control value has its stop call held and previewed by the gateway, the approvers are told by a signed event, the requester and a test name from another PMC group are refused, two test approvers in the Flink PMC group approve, the repeated call runs, and one more repeat is held again.</desc>
+  <defs>
+    <linearGradient id="header" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#061c32"/><stop offset="1" stop-color="#096a73"/></linearGradient>
+    <style>
+      text { font-family: &quot;Segoe UI&quot;, Arial, sans-serif; }
+      .title { font-size: 32px; font-weight: 800; fill: #fff; }
+      .sub { font-size: 17px; fill: #d5f0ef; }
+      .eyebrow { font-size: 13px; font-weight: 800; letter-spacing: 1.4px; fill: #5b7080; }
+      .who { font-size: 16px; font-weight: 700; fill: #102c40; }
+      .whoSub { font-size: 13px; fill: #496675; }
+      .req { font-size: 15px; font-weight: 600; fill: #173a4b; }
+      .reqSub { font-size: 13px; fill: #496675; }
+      .ans { font-size: 15px; font-weight: 800; }
+      .ansSub { font-size: 13px; }
+      .num { font-size: 15px; font-weight: 800; fill: #fff; }
+      .row { fill: #fff; stroke: #c6d6dc; }
+      .held { fill: #fff6df; stroke: #e0bd6b; }
+      .no { fill: #fde9e5; stroke: #dfa69e; }
+      .yes { fill: #dff6f1; stroke: #50a79a; }
+      .info { fill: #eaf2f8; stroke: #9bc4cf; }
+      .tHeld { fill: #7a5607; }
+      .tNo { fill: #8f3a30; }
+      .tYes { fill: #176b61; }
+      .tInfo { fill: #1f4f66; }
+    </style>
+  </defs>
+  <rect width="1400" height="900" fill="#f5fafb"/>
+  <rect x="25" y="22" width="1350" height="100" rx="22" fill="url(#header)"/>
+  <text x="60" y="66" class="title">Stopping orders-enrichment: held, announced, decided by two, run once</text>
+  <text x="60" y="98" class="sub">Real run with test names, request id 770c8796. A script played janedoe, kofi, fiona and gary; no Apache committer or PMC member took part.</text>
+
+  <text x="100" y="158" class="eyebrow">WHO</text>
+  <text x="400" y="158" class="eyebrow">WHAT WAS SENT</text>
+  <text x="880" y="158" class="eyebrow">WHAT HAPPENED</text>
+
+  <rect x="40" y="172" width="1320" height="74" rx="14" class="row"/>
+  <circle cx="68" cy="209" r="14" fill="#102c40"/><text x="68" y="214" class="num" text-anchor="middle">1</text>
+  <text x="100" y="204" class="who">Agent</text><text x="100" y="226" class="whoSub">a stock client: no control values</text>
+  <text x="400" y="204" class="req">flink_stop_job on orders-enrichment</text><text x="400" y="226" class="reqSub">chosen by the model, sent through the LLMAO proxy</text>
+  <rect x="864" y="182" width="482" height="54" rx="10" class="held"/>
+  <text x="880" y="205" class="ans tHeld">Held: APPROVAL_REQUIRED</text><text x="880" y="226" class="ansSub tHeld">Aegis ran the preview itself; nothing changed in Flink</text>
+
+  <rect x="40" y="254" width="1320" height="74" rx="14" class="row"/>
+  <circle cx="68" cy="291" r="14" fill="#102c40"/><text x="68" y="296" class="num" text-anchor="middle">2</text>
+  <text x="100" y="286" class="who">Aegis</text><text x="100" y="308" class="whoSub">to the notification receiver</text>
+  <text x="400" y="286" class="req">signed event APPROVAL_REQUESTED</text><text x="400" y="308" class="reqSub">the request, the job by id and by name, no arguments</text>
+  <rect x="864" y="264" width="482" height="54" rx="10" class="info"/>
+  <text x="880" y="287" class="ans tInfo">&quot;janedoe asks to run flink_stop_job ...</text><text x="880" y="308" class="ansSub tInfo">... needs 2 approvers&quot;</text>
+
+  <rect x="40" y="336" width="1320" height="74" rx="14" class="row"/>
+  <circle cx="68" cy="373" r="14" fill="#bd5447"/><text x="68" y="378" class="num" text-anchor="middle">3</text>
+  <text x="100" y="368" class="who">janedoe</text><text x="100" y="390" class="whoSub">the requester, in the Flink PMC group</text>
+  <text x="400" y="368" class="req">POST /approvals/{id}/approve</text><text x="400" y="390" class="reqSub">portal token with pmcs = [flink]</text>
+  <rect x="864" y="346" width="482" height="54" rx="10" class="no"/>
+  <text x="880" y="369" class="ans tNo">403: separation of duties</text><text x="880" y="390" class="ansSub tNo">a requester cannot approve their own request</text>
+
+  <rect x="40" y="418" width="1320" height="74" rx="14" class="row"/>
+  <circle cx="68" cy="455" r="14" fill="#bd5447"/><text x="68" y="460" class="num" text-anchor="middle">4</text>
+  <text x="100" y="450" class="who">kofi</text><text x="100" y="472" class="whoSub">Kafka PMC group</text>
+  <text x="400" y="450" class="req">POST /approvals/{id}/approve</text><text x="400" y="472" class="reqSub">portal token with pmcs = [kafka]</text>
+  <rect x="864" y="428" width="482" height="54" rx="10" class="no"/>
+  <text x="880" y="451" class="ans tNo">403: caller is not in an approver group</text><text x="880" y="472" class="ansSub tNo">only the Flink PMC decides Flink actions</text>
+
+  <rect x="40" y="500" width="1320" height="74" rx="14" class="row"/>
+  <circle cx="68" cy="537" r="14" fill="#102c40"/><text x="68" y="542" class="num" text-anchor="middle">5</text>
+  <text x="100" y="532" class="who">fiona</text><text x="100" y="554" class="whoSub">Flink PMC group</text>
+  <text x="400" y="532" class="req">reads the queue, then approves</text><text x="400" y="554" class="reqSub">she sees the job, the arguments and the preview</text>
+  <rect x="864" y="510" width="482" height="54" rx="10" class="held"/>
+  <text x="880" y="533" class="ans tHeld">200: still PENDING, 1 of 2</text><text x="880" y="554" class="ansSub tHeld">the call stays held; her second try got 409</text>
+
+  <rect x="40" y="582" width="1320" height="74" rx="14" class="row"/>
+  <circle cx="68" cy="619" r="14" fill="#102c40"/><text x="68" y="624" class="num" text-anchor="middle">6</text>
+  <text x="100" y="614" class="who">gary</text><text x="100" y="636" class="whoSub">Flink PMC group</text>
+  <text x="400" y="614" class="req">POST /approvals/{id}/approve</text><text x="400" y="636" class="reqSub">a second, different person</text>
+  <rect x="864" y="592" width="482" height="54" rx="10" class="yes"/>
+  <text x="880" y="615" class="ans tYes">200: APPROVED, decidedBy fiona,gary</text><text x="880" y="636" class="ansSub tYes">the answer carries no token to pass around</text>
+
+  <rect x="40" y="664" width="1320" height="74" rx="14" class="row"/>
+  <circle cx="68" cy="701" r="14" fill="#102c40"/><text x="68" y="706" class="num" text-anchor="middle">7</text>
+  <text x="100" y="696" class="who">Agent</text><text x="100" y="718" class="whoSub">the user asks again, same sentence</text>
+  <text x="400" y="696" class="req">the same flink_stop_job call</text><text x="400" y="718" class="reqSub">no token, no receipt, nothing new</text>
+  <rect x="864" y="674" width="482" height="54" rx="10" class="yes"/>
+  <text x="880" y="697" class="ans tYes">ALLOWED, approvedBy fiona,gary</text><text x="880" y="718" class="ansSub tYes">Flink request-id 77e900f8..., savepoint COMPLETED</text>
+
+  <rect x="40" y="746" width="1320" height="74" rx="14" class="row"/>
+  <circle cx="68" cy="783" r="14" fill="#102c40"/><text x="68" y="788" class="num" text-anchor="middle">8</text>
+  <text x="100" y="778" class="who">The script</text><text x="100" y="800" class="whoSub">janedoe's key, same arguments</text>
+  <text x="400" y="778" class="req">sends the same call once more</text><text x="400" y="800" class="reqSub">to see whether the approval can be used twice</text>
+  <rect x="864" y="756" width="482" height="54" rx="10" class="held"/>
+  <text x="880" y="779" class="ans tHeld">Held again: APPROVAL_REQUIRED</text><text x="880" y="800" class="ansSub tHeld">the approval worked once; a new request opened</text>
+
+  <text x="700" y="864" style="font:700 14px 'Segoe UI',Arial;fill:#176b61" text-anchor="middle">Steps 1 to 7 are in the journal under this one request id: 17 records, with the name of every person who decided or was refused.</text>
+</svg>

@@ -15,6 +15,7 @@
  */
 package io.github.vaquarkhan.aegis.engine.control;
 
+import io.github.vaquarkhan.aegis.engine.approval.ApprovalService;
 import io.github.vaquarkhan.aegis.engine.json.Json;
 import io.github.vaquarkhan.aegis.engine.json.JsonLimits;
 import io.github.vaquarkhan.aegis.engine.json.JsonValues;
@@ -25,8 +26,10 @@ import java.security.GeneralSecurityException;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import javax.crypto.Cipher;
@@ -157,6 +160,11 @@ public final class ResultHandleStore {
     rec.put("tool", tool);
     rec.put("requestId", requestId);
     rec.put("producer", producer == null ? null : producer.principalKey());
+    if (producer != null) {
+      // The producer by normalised name and without the issuer: the separation of duties check
+      // must also recognise the producer under another spelling or from another issuer.
+      rec.put("producerIdentity", normalisedIdentity(producer));
+    }
     rec.put("body", redactedBody);
     String json = Json.write(rec);
     if (json.length() > maxBytes) {
@@ -184,6 +192,45 @@ public final class ResultHandleStore {
                         decode(stored).getBytes(StandardCharsets.UTF_8),
                         JsonLimits.DEFAULT.withMaxBytes(maxBytes + 1024)),
                     "producer"));
+  }
+
+  /**
+   * The actor, the subject acted for and the delegation chain of an identity, each normalised as
+   * approvals normalise names ({@link ApprovalService#identityKey}), without the issuer.
+   */
+  private static String normalisedIdentity(CallerIdentity identity) {
+    List<String> chain = new ArrayList<>();
+    for (String party : identity.actorChain()) {
+      chain.add(ApprovalService.identityKey(party));
+    }
+    return Json.write(
+        List.of(
+            ApprovalService.identityKey(identity.actor()),
+            ApprovalService.identityKey(identity.effectiveSubject()),
+            chain));
+  }
+
+  /**
+   * True when {@code caller} is the identity that produced a retained handle. The actor, the
+   * subject acted for and the delegation chain are compared with the normalisation approvals use
+   * (NFKC and case folding) and without the issuer, so another spelling of the producer's name, or
+   * the same name from a second issuer, is still the producer. Does not consume the handle. False
+   * for an unknown, expired or already released handle.
+   */
+  public boolean producedBy(String handle, CallerIdentity caller) {
+    if (handle == null || caller == null || !handle.matches("result:[0-9a-f]{64}")) {
+      return false;
+    }
+    Optional<String> stored = store.get(PREFIX + handle);
+    if (stored.isEmpty()) {
+      return false;
+    }
+    Map<String, Object> rec =
+        Json.parseObject(
+            decode(stored.get()).getBytes(StandardCharsets.UTF_8),
+            JsonLimits.DEFAULT.withMaxBytes(maxBytes + 1024));
+    return caller.principalKey().equals(rec.get("producer"))
+        || normalisedIdentity(caller).equals(rec.get("producerIdentity"));
   }
 
   /** Take-once release. Empty when unknown, expired or already released. */

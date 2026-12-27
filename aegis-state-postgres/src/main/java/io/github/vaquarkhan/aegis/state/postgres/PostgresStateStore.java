@@ -159,6 +159,36 @@ public final class PostgresStateStore implements HighWaterStateStore, AutoClosea
   }
 
   @Override
+  public boolean compareAndSet(String key, String expected, String newValue, Instant expiresAt) {
+    if (expected == null || newValue == null) {
+      return false;
+    }
+    long now = clock.instant().toEpochMilli();
+    Long expiry = expiresAt == null ? null : expiresAt.toEpochMilli();
+    return transaction(
+        connection -> {
+          String sql =
+              "UPDATE "
+                  + STATE_TABLE
+                  + " SET state_value = ?, expires_at_ms = ? "
+                  + "WHERE namespace = ? AND state_key = ? AND state_value = ? "
+                  + "AND (expires_at_ms IS NULL OR expires_at_ms > ?) "
+                  + "RETURNING state_key";
+          try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setString(1, newValue);
+            nullableLong(statement, 2, expiry);
+            statement.setString(3, namespace);
+            statement.setString(4, key);
+            statement.setString(5, expected);
+            statement.setLong(6, now);
+            try (ResultSet result = statement.executeQuery()) {
+              return result.next();
+            }
+          }
+        });
+  }
+
+  @Override
   public Optional<String> get(String key) {
     long now = clock.instant().toEpochMilli();
     return transaction(
@@ -310,7 +340,9 @@ public final class PostgresStateStore implements HighWaterStateStore, AutoClosea
                   + "used_value = CASE WHEN existing.window_start_ms = EXCLUDED.window_start_ms "
                   + "THEN existing.used_value + EXCLUDED.used_value ELSE EXCLUDED.used_value END "
                   + "WHERE CASE WHEN existing.window_start_ms = EXCLUDED.window_start_ms "
-                  + "THEN existing.used_value <= ? - EXCLUDED.used_value ELSE EXCLUDED.used_value <= ? END "
+                  + "THEN existing.used_value >= 0 AND existing.used_value <= ? "
+                  + "AND existing.used_value <= ? - EXCLUDED.used_value "
+                  + "ELSE EXCLUDED.used_value <= ? END "
                   + "RETURNING used_value";
           try (PreparedStatement statement = connection.prepareStatement(sql)) {
             statement.setString(1, namespace);
@@ -321,6 +353,7 @@ public final class PostgresStateStore implements HighWaterStateStore, AutoClosea
             statement.setLong(6, capacity);
             statement.setLong(7, capacity);
             statement.setLong(8, capacity);
+            statement.setLong(9, capacity);
             try (ResultSet result = statement.executeQuery()) {
               return result.next();
             }

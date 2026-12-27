@@ -99,7 +99,7 @@ final class PolicyTestCommand {
                               : "policy-test-non-secret-placeholder"))) {
         for (Map<String, Object> c : cases) {
           String name = c.get("name") instanceof String s ? s : "case " + (checked + failed + 1);
-          GovernanceEngine.Explanation x = g.engine().explain(caller(c), call(c));
+          GovernanceEngine.Explanation x = g.engine().explain(caller(c), call(c), lookups(c));
           String outcome =
               !x.decision().allowed()
                   ? x.decision().code()
@@ -238,6 +238,29 @@ final class PolicyTestCommand {
         "policy-test",
         List.copyOf(strings(m.get("actorChain"))),
         strings(m.get("scopes")));
+  }
+
+  /**
+   * {@code "lookups": {"flink:job-name": "orders-enrichment"}}: what a resource lookup would read
+   * from the backend for this case, by resource type. The test touches no backend, so a tool with a
+   * lookup needs the value here; without it the case is denied like a failed lookup.
+   */
+  private static Map<String, String> lookups(Map<String, Object> c) throws IOException {
+    if (c.get("lookups") == null) {
+      return Map.of();
+    }
+    if (!(c.get("lookups") instanceof Map<?, ?> m)) {
+      throw new IOException(
+          "lookups must be an object of resource type to value in " + c.get("name"));
+    }
+    Map<String, String> out = new LinkedHashMap<>();
+    for (Map.Entry<?, ?> e : m.entrySet()) {
+      if (!(e.getValue() instanceof String v)) {
+        throw new IOException("lookups values must be strings in " + c.get("name"));
+      }
+      out.put(String.valueOf(e.getKey()), v);
+    }
+    return out;
   }
 
   @SuppressWarnings("unchecked")

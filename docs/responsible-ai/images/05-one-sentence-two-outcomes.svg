@@ -1,0 +1,64 @@
+<!--
+  Copyright 2026 Viquar Khan and the Aegis MCP Gateway contributors
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="700" viewBox="0 0 1400 700" role="img" aria-labelledby="title description">
+  <title id="title">The same sentence, with and without Aegis</title>
+  <desc id="description">The same agent with the same key is given the same sentence twice. Without Aegis the Flink job is stopped and nobody else is asked. With Aegis the stop call is denied by a rule that names the job, also after the job is resubmitted with a new id, and the job keeps running.</desc>
+  <defs>
+    <linearGradient id="header" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#061c32"/><stop offset="1" stop-color="#096a73"/></linearGradient>
+    <filter id="shadow" x="-15%" y="-15%" width="130%" height="140%"><feDropShadow dx="0" dy="6" stdDeviation="7" flood-color="#09283b" flood-opacity=".14"/></filter>
+    <style>
+      text { font-family: &quot;Segoe UI&quot;, Arial, sans-serif; }
+      .title { font-size: 32px; font-weight: 800; fill: #fff; }
+      .sub { font-size: 17px; fill: #d5f0ef; }
+      .quote { font-size: 21px; font-weight: 800; fill: #102c40; }
+      .small { font-size: 13px; font-weight: 600; fill: #4d6d7a; }
+      .label { font-size: 21px; font-weight: 800; }
+      .step { font-size: 15px; font-weight: 700; fill: #173a4b; }
+      .result { font-size: 15px; fill: #2f4f5e; }
+      .end { font-size: 17px; font-weight: 800; }
+    </style>
+  </defs>
+  <rect width="1400" height="700" fill="#f5fafb"/>
+  <rect x="25" y="22" width="1350" height="100" rx="22" fill="url(#header)"/>
+  <text x="60" y="66" class="title">One sentence, two outcomes</text>
+  <text x="60" y="98" class="sub">The same agent, the same project key, the same model and the same proxy. Only the MCP server behind the proxy differs.</text>
+
+  <g filter="url(#shadow)"><rect x="300" y="146" width="800" height="70" rx="16" fill="#fff" stroke="#9bc4cf" stroke-width="2"/></g>
+  <text x="700" y="177" class="quote" text-anchor="middle">"Stop the Flink job clickstream-sessionize with a savepoint."</text>
+  <text x="700" y="200" class="small" text-anchor="middle">sent with the key of janedoe, a test name in the flink project</text>
+
+  <g filter="url(#shadow)"><rect x="60" y="250" width="610" height="350" rx="18" fill="#fff8f6" stroke="#dfa69e"/></g>
+  <text x="90" y="292" class="label" style="fill:#8f3a30">Without Aegis</text>
+  <text x="90" y="316" class="small">request id 8a9daea7, a plain MCP server in front of Flink</text>
+  <g filter="url(#shadow)"><rect x="730" y="250" width="610" height="350" rx="18" fill="#dff6f1" stroke="#50a79a"/></g>
+  <text x="760" y="292" class="label" style="fill:#176b61">With Aegis</text>
+  <text x="760" y="316" class="small">request id adddcb82, Aegis in front of Flink</text>
+  <text x="90" y="356" class="step">flink_list_jobs</text><text x="640" y="356" class="result" text-anchor="end">forwarded</text>
+  <text x="90" y="394" class="step">flink_stop_job</text><text x="640" y="394" class="result" text-anchor="end">forwarded; got a request-id</text>
+  <text x="90" y="432" class="step">flink_get_savepoint_status</text><text x="640" y="432" class="result" text-anchor="end">COMPLETED</text>
+  <text x="90" y="470" class="step">Who looked at which job it was?</text><text x="640" y="470" class="result" text-anchor="end">nobody</text>
+  <text x="90" y="508" class="step">Who else agreed?</text><text x="640" y="508" class="result" text-anchor="end">nobody</text>
+  <text x="760" y="356" class="step">flink_list_jobs</text><text x="1310" y="356" class="result" text-anchor="end">ALLOWED, journaled</text>
+  <text x="760" y="394" class="step">Aegis reads the job's name from Flink</text><text x="1310" y="394" class="result" text-anchor="end">clickstream-sessionize</text>
+  <text x="760" y="432" class="step">flink_stop_job</text><text x="1310" y="432" class="result" text-anchor="end">POLICY_DENIED by rule protected-job</text>
+  <text x="760" y="470" class="step">The model</text><text x="1310" y="470" class="result" text-anchor="end">tells the user the job is protected</text>
+  <text x="760" y="508" class="step">The job comes back with a new id</text><text x="1310" y="508" class="result" text-anchor="end">denied again, config unchanged</text>
+  <rect x="90" y="536" width="550" height="42" rx="10" fill="#fde9e5"/>
+  <text x="365" y="563" class="end" text-anchor="middle" style="fill:#8f3a30">The job is FINISHED. It was stopped.</text>
+  <rect x="760" y="536" width="550" height="42" rx="10" fill="#fff" stroke="#50a79a"/>
+  <text x="1035" y="563" class="end" text-anchor="middle" style="fill:#176b61">The job is RUNNING. Flink was never asked to stop it.</text>
+  <text x="700" y="652" style="font:700 14px 'Segoe UI',Arial;fill:#173a4b" text-anchor="middle">The model behaved the same way both times. What changed is what stood between its tool call and the job.</text>
+</svg>

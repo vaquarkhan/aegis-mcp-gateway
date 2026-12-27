@@ -34,6 +34,7 @@ import java.util.function.Function;
  *   userEnv: HIVE_USER                            # optional, read from the environment
  *   passwordEnv: HIVE_PASSWORD                    # optional, read from the environment
  *   maxRows: 200                                  # hard cap on rows returned to the model
+ *   maxMetadataRows: 10000                        # upper bound on metadata rows scanned; fails closed if exceeded
  *   maxCellChars: 4096                            # hard cap on one rendered value
  *   loginTimeoutSeconds: 15
  *   allowWrites: false                            # true also offers jdbc_execute_statement
@@ -74,13 +75,17 @@ public final class JdbcToolSourceFactory implements ToolSourceFactory {
     String password = resolve(s, "passwordEnv", environment);
     JdbcSettings settings;
     try {
+      int maxRows = (int) s.integer("maxRows", 200);
+      int maxMetadataRows =
+          (int) s.integer("maxMetadataRows", JdbcSettings.defaultMaxMetadataRows(maxRows));
       settings =
           new JdbcSettings(
               url,
               driverClass,
               user,
               password,
-              (int) s.integer("maxRows", 200),
+              maxRows,
+              maxMetadataRows,
               (int) s.integer("maxCellChars", 4096),
               (int) s.integer("loginTimeoutSeconds", 15),
               s.bool("allowWrites", false));

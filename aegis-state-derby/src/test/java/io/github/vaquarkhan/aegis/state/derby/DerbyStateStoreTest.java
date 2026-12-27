@@ -134,6 +134,42 @@ class DerbyStateStoreTest {
   }
 
   @Test
+  void compareAndSetWinsOnceAndMismatchesFail() throws Exception {
+    try (DerbyStateStore store = open()) {
+      Instant exp = NOW.plusSeconds(60);
+      assertTrue(store.putIfAbsent("cas/k", "v0", exp));
+      assertTrue(store.compareAndSet("cas/k", "v0", "v1", exp));
+      assertFalse(store.compareAndSet("cas/k", "v0", "nope", exp));
+      assertEquals("v1", store.get("cas/k").orElseThrow());
+      CountDownLatch start = new CountDownLatch(1);
+      AtomicInteger winners = new AtomicInteger();
+      Thread[] threads = new Thread[16];
+      for (int i = 0; i < threads.length; i++) {
+        final int n = i;
+        threads[i] =
+            new Thread(
+                () -> {
+                  try {
+                    start.await();
+                    if (store.compareAndSet("cas/k", "v1", "w" + n, exp)) {
+                      winners.incrementAndGet();
+                    }
+                  } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                  }
+                });
+        threads[i].start();
+      }
+      start.countDown();
+      for (Thread thread : threads) {
+        thread.join();
+      }
+      assertEquals(1, winners.get());
+      assertTrue(store.get("cas/k").orElseThrow().startsWith("w"));
+    }
+  }
+
+  @Test
   void rejectedRateCostIsNotChargedAndWindowRollsOver() throws Exception {
     try (DerbyStateStore store = open()) {
       store.put("value", "one", null);
@@ -188,5 +224,26 @@ class DerbyStateStoreTest {
     String[] after = secondProcess(path);
     assertEquals("0", after[0], after[1]);
     assertTrue(after[1].contains("OPENED"), after[1]);
+  }
+
+  @Test
+  void tryAcquirePreventsLongOverflowAtMaxValueBoundaries() throws Exception {
+    Instant now = Instant.parse("2026-06-01T10:00:00Z");
+    Duration hour = Duration.ofHours(1);
+
+    try (DerbyStateStore store = open()) {
+      // 1. Exact Long.MAX_VALUE admission, followed by cost=1 denial (capacity - used == 0)
+      assertTrue(store.tryAcquire("k1", Long.MAX_VALUE, Long.MAX_VALUE, hour, now));
+      assertFalse(store.tryAcquire("k1", 1L, Long.MAX_VALUE, hour, now));
+      // Zero-cost probe still succeeds when used == capacity
+      assertTrue(store.tryAcquire("k1", 0L, Long.MAX_VALUE, hour, now));
+
+      // 2. Addition-wrap boundary: used = 10, cost = Long.MAX_VALUE (used + cost wraps negative!)
+      assertTrue(store.tryAcquire("k2", 10L, Long.MAX_VALUE, hour, now));
+      assertFalse(store.tryAcquire("k2", Long.MAX_VALUE, Long.MAX_VALUE, hour, now));
+      // Remaining capacity is Long.MAX_VALUE - 10; exact remaining succeeds, +1 fails
+      assertTrue(store.tryAcquire("k2", Long.MAX_VALUE - 10L, Long.MAX_VALUE, hour, now));
+      assertFalse(store.tryAcquire("k2", 1L, Long.MAX_VALUE, hour, now));
+    }
   }
 }

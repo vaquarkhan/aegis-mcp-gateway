@@ -154,7 +154,7 @@ class, resources, groups, scopes and dry-run mode come from operator configurati
 | `spi.ContentSource` | Resources, prompts and completion of an existing MCP server |
 | `spi.PolicyDecisionPoint` | Allow or deny over the full `Action` |
 | `spi.GovernanceHook` | Before and after controls for all four governed operations |
-| `spi.StateStore` | Atomic nonces, approval requests and rate windows |
+| `spi.StateStore` | Atomic nonces, approval requests, compare-and-set and rate windows |
 | `spi.AuditSink` | Append-only journal; `append` returns only once the record is durable |
 | `spi.CredentialProvider` | Backend headers for a source, resolved only after commit |
 | `spi.DecisionListener` | Read-only observer of final outcomes |

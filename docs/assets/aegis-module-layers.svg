@@ -15,7 +15,7 @@
   limitations under the License.
 -->
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="780" viewBox="0 0 1200 780" role="img" aria-labelledby="title desc">
-  <title id="title">Aegis Gateway 2.0 module layers</title>
+  <title id="title">Aegis Gateway module layers</title>
   <desc id="desc">Six rows of Maven modules. Each module depends only on modules in rows below it. The engine is at the bottom with no Aegis dependencies; the MCP protocol, OTLP exporter and configuration modules sit above it; extension modules for identity, guardrails, sources and state sit above configuration; the own host and the optional Knox 3.0 extension are at the top.</desc>
   <defs>
     <marker id="up" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
@@ -23,7 +23,7 @@
     </marker>
   </defs>
   <rect width="1200" height="780" fill="#f5f8f8"/>
-  <text x="40" y="44" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="700" fill="#09243a">Aegis Gateway 2.0 modules</text>
+  <text x="40" y="44" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="700" fill="#09243a">Aegis Gateway modules</text>
   <text x="40" y="72" font-family="Arial, Helvetica, sans-serif" font-size="15" fill="#516773">Each module depends only on modules in the rows below it. Arrows point from a row to the rows it uses.</text>
 
   <!-- Row 6: hosts -->

@@ -70,6 +70,8 @@ import javax.crypto.spec.SecretKeySpec;
  *       one refresh per cool-down; when refresh fails the cached set is used only until it expires,
  *       then validation fails closed (0.1 kept a stale key after a failed refresh and read JWKS
  *       unbounded).
+ *   <li>Groups come from the groups claim and from optional claim-to-group rules ({@link
+ *       ClaimGroupRule}), which map facts such as project and committee membership to groups.
  *   <li>RFC 8693 {@code act} claims become the audit actor chain.
  *   <li>Granted scopes ({@code scope}, else {@code scp}) are retained as immutable verified caller
  *       metadata for route admission and optional operator-configured action scopes. Raw token and
@@ -94,10 +96,46 @@ public final class JwtVerifier implements IdentityResolver {
       String subjectClaim,
       long clockSkewSeconds,
       long jwksTtlSeconds,
-      long jwksRefreshCooldownSeconds) {
+      long jwksRefreshCooldownSeconds,
+      List<ClaimGroupRule> claimGroups) {
+
+    /** Without claim-to-group rules: groups come from {@code groupsClaim} only. */
+    public Settings(
+        String issuer,
+        String audience,
+        Set<String> algorithms,
+        byte[] hmacSecret,
+        URI jwksUri,
+        String groupsClaim,
+        String subjectClaim,
+        long clockSkewSeconds,
+        long jwksTtlSeconds,
+        long jwksRefreshCooldownSeconds) {
+      this(
+          issuer,
+          audience,
+          algorithms,
+          hmacSecret,
+          jwksUri,
+          groupsClaim,
+          subjectClaim,
+          clockSkewSeconds,
+          jwksTtlSeconds,
+          jwksRefreshCooldownSeconds,
+          List.of());
+    }
+
     public Settings {
       if (issuer == null || issuer.isBlank() || audience == null || audience.isBlank()) {
         throw new IllegalArgumentException("jwt issuer and audience are required");
+      }
+      claimGroups = claimGroups == null ? List.of() : List.copyOf(claimGroups);
+      Set<String> mapped = new LinkedHashSet<>();
+      for (ClaimGroupRule rule : claimGroups) {
+        if (!mapped.add(rule.claim())) {
+          throw new IllegalArgumentException(
+              "claimGroups names claim '" + rule.claim() + "' more than once");
+        }
       }
       algorithms = Set.copyOf(algorithms);
       if (algorithms.contains("HS256") && (hmacSecret == null || hmacSecret.length < 32)) {
@@ -148,6 +186,173 @@ public final class JwtVerifier implements IdentityResolver {
           + ", jwks="
           + jwksUri
           + "]";
+    }
+  }
+
+  /**
+   * Turns one verified token claim into groups, for issuers that describe a caller by facts rather
+   * than by a ready-made group list. The ASF sign-in result is the motivating shape: {@code
+   * projects} and {@code pmcs} are lists of project names and {@code isMember} is a boolean, so
+   * {@code {claim: projects, prefix: "project:"}} gives a committer of Flink the group {@code
+   * project:flink}, and {@code {claim: isMember, whenTrue: asf-members}} gives a member that group.
+   *
+   * <p>Exactly one of {@code prefix} and {@code whenTrue} is set.
+   *
+   * <ul>
+   *   <li>{@code prefix}: the claim is a string (one value, never split) or a list of strings; each
+   *       value {@code v} yields the group {@code prefix + v}. A value must be a plain name (see
+   *       {@link #plainName}); a token whose claim holds anything else is refused, so an odd value
+   *       can never become a group.
+   *   <li>{@code whenTrue}: the claim is a boolean; JSON {@code true} yields the named group,
+   *       {@code false} yields nothing, and any other type refuses the token.
+   * </ul>
+   *
+   * An absent claim yields no group. Groups are only ever added by a rule, never removed.
+   *
+   * @param claim top-level claim name
+   * @param prefix group prefix for a string or list claim, for example {@code project:}
+   * @param whenTrue group granted when a boolean claim is true
+   * @param map exact claim value to group, for issuers that name a team by an opaque id (for
+   *     example a model gateway whose token carries its team id in {@code act.sub}): a value in the
+   *     map yields its group, any other value yields nothing
+   */
+  public record ClaimGroupRule(
+      String claim, String prefix, String whenTrue, Map<String, String> map) {
+
+    /** A {@code prefix} or {@code whenTrue} rule. */
+    public ClaimGroupRule(String claim, String prefix, String whenTrue) {
+      this(claim, prefix, whenTrue, Map.of());
+    }
+
+    public ClaimGroupRule {
+      if (claim == null || claim.isBlank()) {
+        throw new IllegalArgumentException("claimGroups entry needs a claim name");
+      }
+      if (claim.startsWith("/")) {
+        // A nested claim, written as a path of object keys: /act/sub is the sub inside act.
+        for (String segment : claim.substring(1).split("/", -1)) {
+          if (segment.isEmpty() || segment.indexOf('~') >= 0) {
+            throw new IllegalArgumentException(
+                "claimGroups claim path '" + claim + "' must be /key/key with plain keys");
+          }
+        }
+      }
+      map = map == null ? Map.of() : Map.copyOf(map);
+      boolean hasPrefix = prefix != null && !prefix.isEmpty();
+      boolean hasWhenTrue = whenTrue != null && !whenTrue.isEmpty();
+      int kinds = (hasPrefix ? 1 : 0) + (hasWhenTrue ? 1 : 0) + (map.isEmpty() ? 0 : 1);
+      if (kinds != 1) {
+        throw new IllegalArgumentException(
+            "claimGroups entry for claim '"
+                + claim
+                + "' needs exactly one of prefix (string or list claim), whenTrue (boolean claim)"
+                + " and map (exact value to group)");
+      }
+      List<String> texts = new ArrayList<>(map.values());
+      texts.addAll(map.keySet());
+      if (hasPrefix) {
+        texts.add(prefix);
+      }
+      if (hasWhenTrue) {
+        texts.add(whenTrue);
+      }
+      for (String text : texts) {
+        if (text == null || text.isEmpty()) {
+          throw new IllegalArgumentException(
+              "claimGroups entry for claim '" + claim + "' has an empty value or group");
+        }
+        for (int i = 0; i < text.length(); i++) {
+          char c = text.charAt(i);
+          if (c <= 0x20 || c == 0x7f) {
+            throw new IllegalArgumentException(
+                "claimGroups entry for claim '"
+                    + claim
+                    + "' has whitespace or a control character in its group text");
+          }
+        }
+      }
+      prefix = hasPrefix ? prefix : null;
+      whenTrue = hasWhenTrue ? whenTrue : null;
+    }
+
+    /** The claim value: a top-level claim, or for a {@code /key/key} path the nested value. */
+    private Object value(Map<String, Object> claims) {
+      if (!claim.startsWith("/")) {
+        return claims.get(claim);
+      }
+      Object at = claims;
+      for (String segment : claim.substring(1).split("/", -1)) {
+        if (!(at instanceof Map<?, ?> object)) {
+          return null;
+        }
+        at = object.get(segment);
+      }
+      return at;
+    }
+
+    /**
+     * True for a value that may follow a prefix: 1 to 128 characters from {@code A-Z a-z 0-9 . _
+     * -}. Project and committee names fit; separators, spaces and wildcards do not.
+     */
+    static boolean plainName(String v) {
+      if (v == null || v.isEmpty() || v.length() > 128) {
+        return false;
+      }
+      for (int i = 0; i < v.length(); i++) {
+        char c = v.charAt(i);
+        boolean ok =
+            (c >= 'A' && c <= 'Z')
+                || (c >= 'a' && c <= 'z')
+                || (c >= '0' && c <= '9')
+                || c == '.'
+                || c == '_'
+                || c == '-';
+        if (!ok) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    /** Adds this rule's groups for {@code claims}; throws when the claim has the wrong shape. */
+    void apply(Map<String, Object> claims, Set<String> groups) {
+      Object value = value(claims);
+      if (value == null) {
+        return;
+      }
+      if (!map.isEmpty()) {
+        // An opaque id is matched exactly. An id the operator did not list grants nothing.
+        if (!(value instanceof String id)) {
+          throw new IllegalArgumentException("claim " + claim + " must be a string");
+        }
+        String group = map.get(id);
+        if (group != null) {
+          groups.add(group);
+        }
+        return;
+      }
+      if (whenTrue != null) {
+        if (!(value instanceof Boolean flag)) {
+          throw new IllegalArgumentException("claim " + claim + " must be a boolean");
+        }
+        if (flag) {
+          groups.add(whenTrue);
+        }
+        return;
+      }
+      List<?> values =
+          value instanceof String one ? List.of(one) : value instanceof List<?> l ? l : null;
+      if (values == null) {
+        throw new IllegalArgumentException(
+            "claim " + claim + " must be a string or a list of strings");
+      }
+      for (Object o : values) {
+        if (!(o instanceof String name) || !plainName(name)) {
+          throw new IllegalArgumentException(
+              "claim " + claim + " holds a value that is not a name");
+        }
+        groups.add(prefix + name);
+      }
     }
   }
 
@@ -375,6 +580,10 @@ public final class JwtVerifier implements IdentityResolver {
           groups.add(x);
         }
       }
+    }
+    // Claim-to-group rules (for example ASF projects and committees) add to the groups claim.
+    for (ClaimGroupRule rule : s.claimGroups()) {
+      rule.apply(claims, groups);
     }
     // With delegation (RFC 8693), sub is the subject acted for and act.sub is the acting party.
     String actor = chain.isEmpty() ? sub : chain.get(0);

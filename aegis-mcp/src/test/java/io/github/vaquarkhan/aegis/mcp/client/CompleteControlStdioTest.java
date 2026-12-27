@@ -118,4 +118,26 @@ class CompleteControlStdioTest {
     }
     assertTrue(launcher.started.stream().noneMatch(Process::isAlive));
   }
+
+  @Test
+  void aReplacedChildDoesNotFailTheCallOnTheNewChild() throws Exception {
+    // The previous child's reader can finish after the next child has started. That exit must not
+    // complete the new call with "stdio MCP server exited".
+    for (int i = 0; i < 8; i++) {
+      RecordingSandbox launcher = new RecordingSandbox();
+      try (StdioMcpClient client =
+          new StdioMcpClient(
+              command(), Map.of(), null, HttpMcpClient.Era.MODERN, null, 1 << 20, launcher, true)) {
+        client.listTools(Map.of(), 5_000);
+        McpClient.McpCallException timeout =
+            assertThrows(
+                McpClient.McpCallException.class,
+                () -> client.callTool("hang", Map.of(), Map.of(), 100));
+        assertTrue(timeout.timeout(), timeout.getMessage());
+        Map<String, Object> echo =
+            client.callTool("echo", Map.of("text", "after-" + i), Map.of(), 5_000);
+        assertTrue(String.valueOf(echo).contains("echo:after-" + i), String.valueOf(echo));
+      }
+    }
+  }
 }

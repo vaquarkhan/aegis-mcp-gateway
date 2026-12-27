@@ -9,7 +9,18 @@
 
 ## Why this source
 
-HiveServer2's real programmable surface is JDBC. The old HTTP `/sql`, `/sessions` and `/queries` model had no real HiveServer2 API behind it and is deliberately absent. The generic `aegis-source-jdbc` source implements JDBC while this YAML controls visibility, resources, policy and result limits.
+### Why this is a `jdbc` source and not an `http` one
+
+`hive.yaml` previously declared an `http` source against `hiveserver2:10002` with `POST /sql` and `DELETE /queries/{queryId}`. Neither endpoint exists. Port `10002` is HiveServer2's **web UI**, which serves HTML for humans; Hive has no REST control API at all. The endpoints were invented, the test harness was written from the same assumption, and the suite passed. That defect and the audit that found it are recorded in `docs/DEFECT-LOG.md`.
+
+Hive's real programmable surface is SQL over HiveServer2, reached with the Hive JDBC driver (`aegis-source-jdbc`). Using `jdbc` is structurally safer: every metadata read (`jdbc_list_catalogs`, `jdbc_list_schemas`, `jdbc_list_tables`, `jdbc_describe_table`, `jdbc_server_info`) is a typed call on `java.sql.DatabaseMetaData` checked by the compiler rather than an unvalidated URL path.
+
+### Operator security controls
+
+* **Read-only HiveServer2 credentials (`HIVE_USER` / `HIVE_PASSWORD`):** Make the gateway's HiveServer2 account **READ-ONLY** unless writes are intentionally required. The `sql-readonly` hook is an indicator, not a guarantee: `SELECT my_udf()` passes a keyword check, and a UDF can still write.
+* **Explicit SQL guard binding (`hooks`):** Free-text SQL cannot be classified by reading configuration keys alone, so `sql-readonly` is bound explicitly in `hooks` (`mode: ENFORCE`). `jdbc_run_query` also applies the same classifier inside its executor so a deployment that omits the hook section is still refused rather than silently ungoverned.
+* **Why `kill_query` is absent:** Aegis 0.1 offered `kill_query` as `DELETE /queries/{id}`, which does not exist on HiveServer2. Hive can only cancel a running statement through the JDBC `Statement` handle of the session that started it, which a separate stateless gateway call cannot reach (recorded in `docs/COVERAGE-0.1-VS-2.0.md` rather than faked).
+* **Why `list_sessions` / web UI reads are absent:** Port `10002` serves HTML, not JSON. Returning a scraped web UI page to a model turns a monitoring endpoint into a prompt-injection vector.
 
 ## Run it
 

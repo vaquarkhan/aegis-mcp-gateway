@@ -31,6 +31,7 @@ java -jar aegis-gateway/target/aegis-gateway-2.0.0-SNAPSHOT-all.jar --verify-aud
 java -jar aegis-gateway/target/aegis-gateway-2.0.0-SNAPSHOT-all.jar --verify-audit audit/aegis.jsonl --checkpoints anchor/heads.jsonl
 echo -n "$TOKEN" | java -jar aegis-gateway/target/aegis-gateway-2.0.0-SNAPSHOT-all.jar --hash-token
 java -jar aegis-gateway/target/aegis-gateway-2.0.0-SNAPSHOT-all.jar --openapi-draft openapi.yaml draft.yaml --source-id orders
+java -jar aegis-gateway/target/aegis-gateway-2.0.0-SNAPSHOT-all.jar --evidence <requestId> --audit audit/aegis.jsonl --out evidence.json
 docker build -t aegis-gateway:2.0.0-SNAPSHOT .        # non-root image; plugin jars go in /opt/aegis/plugins
 helm install aegis charts/aegis -f my-values.yaml      # StatefulSet, one audit journal volume per replica
 ```
@@ -62,6 +63,15 @@ Checklist for a new source:
 6. If the backend should see each user rather than one gateway account, use
    `credentials.type: token-exchange` (RFC 8693, own host with JWT identity; see
    [CONFIGURATION.md](CONFIGURATION.md#per-caller-credentials-rfc-8693-token-exchange)).
+7. If the backend names things by an id that changes, such as a Flink job id, add
+   `lookup: {tool, pointer, type}` to the resource rule so policy can use the stable name
+   ([resource lookups](CONFIGURATION.md#resource-lookups)). List the new resource type in your
+   ALLOW rules first.
+8. Decide how the human step works: who approves each source (`access.approverGroupsBySource`),
+   how many approvers a class needs (`approval.quorum`), whether approvers are told
+   (`approval.notify`), whether a routine request may be answered with a grant
+   (`approval.grants`), and whether a stock client completes a held call by repeating it
+   (`approval.promoteOnRetry`, `vrp.previewOnHold`).
 
 For a REST API with an OpenAPI 3.x document, `--openapi-draft` writes a starting file in which every
 tool is `DESTRUCTIVE` and policy denies everyone; work through the checklist above before use.
@@ -72,18 +82,38 @@ tool is `DESTRUCTIVE` and policy denies everyone; work through the checklist abo
   clients send `MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name` headers matching the body; 2025
   clients call `initialize` and then use the `Mcp-Session-Id` they receive.
 - **stdio**: run the jar with `--stdio`; the identity is `host.stdio`.
+- **Knox**: `https://<knox>/gateway/<topology>/aegis-mcp/v1/mcp`; Knox authenticates and admits the
+  route, Aegis governs the call.
+- **Through a model gateway**: register the own host as one MCP server in a LiteLLM proxy like the
+  one the LLMAO project runs. The agent keeps its model gateway key; Aegis takes the caller from the token the model
+  gateway signs, or from the headers a trusted client asserts. See
+  [RESPONSIBLE-AI-INTEGRATION.md](RESPONSIBLE-AI-INTEGRATION.md).
 - **Control values** go in `params._meta`: `io.github.vaquarkhan.aegis/dryRun`, `.../approvalToken`,
-  `.../dryRunReceipt`, and optionally a W3C `traceparent`.
+  `.../dryRunReceipt`, and optionally a W3C `traceparent`. With `approval.promoteOnRetry` and
+  `vrp.previewOnHold` a client sends none of them and repeats the same call once it is approved.
+- **Request id**: with `server.correlationHeader` set, the calling system's request id (for example
+  `X-Request-Id`) is written to every journal record and span of the call.
 - **Decisions** come back in `result._meta["io.github.vaquarkhan.aegis/decision"]` for tools, and as
   JSON-RPC error -32010 with the deny code for resources, prompts and completion.
 
 ## 4. Operate
 
 - Approvals: `GET /aegis/v1/approvals`, `POST /aegis/v1/approvals/{id}/approve|deny` (approver groups).
+  With `approval.quorum`, a request stays pending until that many different approvers have approved.
+  With `approval.grants`, an approver can answer with `POST /aegis/v1/approvals/{id}/grant`, list
+  grants with `GET /aegis/v1/approvals/grants` and end one with
+  `POST /aegis/v1/approvals/grants/{grantId}/revoke`. One source's queue is
+  `GET /aegis/v1/approvals/source/{source}`. Every route, status and message is in
+  [APPROVALS-API.md](APPROVALS-API.md).
+- A screen for the people who decide approvals: the reference
+  [approver console](https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/adopters/approval-console/README.md),
+  a static page that calls these routes from the approver's browser with the approver's own token.
 - Catalog: `GET /aegis/v1/catalog`, then `POST /aegis/v1/catalog/{tool}/accept` with exactly one
   `Aegis-Definition-Digest: sha256:...` header copied from the reviewed quarantined entry; prompts
   use the same header at `/aegis/v1/prompts/{prompt}/accept`.
 - Health: `/healthz`, `/readyz` (503 until at least one tool is active). Metrics: `/metrics`.
+- Evidence for one request: `--evidence <requestId> --audit <journal> [--out <file>]` verifies the
+  journal and writes that request's records, with its approval records, into one document.
 - Audit: ship the JSONL journal; verify with `--verify-audit`.
 
 ## 5. Module map and where to change what

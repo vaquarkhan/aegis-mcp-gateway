@@ -26,6 +26,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.vaquarkhan.aegis.engine.approval.ApprovalService;
 import io.github.vaquarkhan.aegis.engine.approval.VrpService;
+import io.github.vaquarkhan.aegis.engine.control.ResultHandleStore;
 import io.github.vaquarkhan.aegis.engine.json.Json;
 import io.github.vaquarkhan.aegis.engine.model.Action;
 import io.github.vaquarkhan.aegis.engine.model.CallerIdentity;
@@ -91,6 +92,102 @@ class SeparationOfDutiesTest {
     long refused =
         f.audit.records().stream().filter(r -> "APPROVAL_REFUSED".equals(r.get("event"))).count();
     assertEquals(4, refused);
+  }
+
+  @Test
+  void namesThatDifferOnlyByCaseFoldingAreOnePerson() throws Exception {
+    // Lower case alone keeps these apart; case folding does not. Different letters stay apart.
+    assertEquals(
+        ApprovalService.identityKey("j.stra\u00DFe"), ApprovalService.identityKey("J.STRASSE"));
+    assertEquals(
+        ApprovalService.identityKey("\u039F\u0394\u039F\u03A3"),
+        ApprovalService.identityKey("\u03BF\u03B4\u03BF\u03C3"),
+        "a final sigma and a medial sigma");
+    assertFalse(
+        ApprovalService.identityKey("olga").equals(ApprovalService.identityKey("olg\u00E1")));
+    assertEquals(
+        ApprovalService.identityKey("OLGA"),
+        ApprovalService.identityKey(ApprovalService.identityKey("OLGA")),
+        "the key of a key is the key");
+
+    // The requester approves under the other spelling, with a token from another issuer.
+    EngineFixture f = new EngineFixture();
+    CallerIdentity requester =
+        CallerIdentity.of("j.stra\u00DFe", Set.of("analysts", "operators"), "test-idp", "jwt");
+    String rid = openRequest(f, requester, "create_topic", "{\"topic\":\"orders\"}");
+    CallerIdentity samePerson =
+        CallerIdentity.of("J.STRASSE", Set.of("approvers"), "portal-idp", "jwt");
+    assertEquals(
+        403,
+        assertThrows(
+                ApprovalService.ApprovalException.class,
+                () -> f.approvals.decide(rid, samePerson, true))
+            .status());
+
+    // One vote per person uses the same comparison.
+    f.approvals.quorum(Map.of(ToolClass.MUTATE, 2), Map.of());
+    String voted = openRequest(f, OPERATOR, "create_topic", "{\"topic\":\"payments\"}");
+    CallerIdentity approver =
+        CallerIdentity.of("wei\u00DF", Set.of("approvers"), "test-idp", "jwt");
+    CallerIdentity approverAgain =
+        CallerIdentity.of("WEISS", Set.of("approvers"), "portal-idp", "jwt");
+    assertEquals("PENDING", f.approvals.decide(voted, approver, true).get("status"));
+    assertEquals(
+        409,
+        assertThrows(
+                ApprovalService.ApprovalException.class,
+                () -> f.approvals.decide(voted, approverAgain, true))
+            .status());
+  }
+
+  @Test
+  void everyPartyOfTheRequestIsComparedTheSameWay() throws Exception {
+    // An agent acting for olga, reached through an orchestrator: none of the three may approve,
+    // under any spelling and from any issuer.
+    EngineFixture f = new EngineFixture();
+    CallerIdentity delegated =
+        new CallerIdentity(
+            "agent-7",
+            "olga",
+            Set.of("analysts", "operators"),
+            "test-idp",
+            "jwt",
+            List.of("Orchestrator"));
+    String rid = openRequest(f, delegated, "create_topic", "{\"topic\":\"orders\"}");
+    for (String party : List.of("AGENT-7", "Olga", "ORCHESTRATOR")) {
+      CallerIdentity approver = CallerIdentity.of(party, Set.of("approvers"), "portal-idp", "jwt");
+      assertEquals(
+          403,
+          assertThrows(
+                  ApprovalService.ApprovalException.class,
+                  () -> f.approvals.decide(rid, approver, true),
+                  party)
+              .status(),
+          party);
+    }
+    assertEquals(
+        Set.of("agent-7", "olga", "orchestrator"), ApprovalService.identityKeys(delegated));
+    assertEquals("APPROVED", f.approvals.decide(rid, APPROVER, true).get("status"));
+  }
+
+  @Test
+  void theProducerOfARetainedResultIsRecognisedUnderAnotherSpellingOrIssuer() {
+    ResultHandleStore handles =
+        new ResultHandleStore(
+            new InMemoryStateStore(), Clock.systemUTC(), Duration.ofMinutes(5), 4096);
+    String handle = "result:" + "a".repeat(64);
+    assertTrue(handles.put(handle, "list_topics", "req-1", OPERATOR, Map.of("rows", "withheld")));
+
+    assertTrue(handles.producedBy(handle, OPERATOR));
+    assertTrue(
+        handles.producedBy(
+            handle, CallerIdentity.of("OLGA", Set.of("reviewers"), "portal-idp", "jwt")),
+        "the same name from a second issuer is the same producer");
+    assertFalse(handles.producedBy(handle, APPROVER));
+    assertFalse(handles.producedBy("result:" + "b".repeat(64), OPERATOR), "unknown handle");
+    assertFalse(handles.producedBy(null, OPERATOR));
+    assertFalse(handles.producedBy(handle, null));
+    assertTrue(handles.take(handle).isPresent(), "asking who produced it does not consume it");
   }
 
   @Test

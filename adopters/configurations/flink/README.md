@@ -38,6 +38,30 @@ java -jar aegis-gateway/target/aegis-gateway-2.0.0-SNAPSHOT-all.jar `
 Replace the JobManager URL, groups, approved-jar policy, egress CIDRs, audit file and credentials. Do
 not enable `flink_rescale_job` unless the target cluster actually serves rescaling.
 
+## Protect a job by name
+
+A Flink job gets a new id every time it is submitted, so a rule that names a job id protects
+nothing after the next submission. To name the job instead, add a lookup to the tools that act on
+one job, and the new resource type to the rules that allow them:
+
+```yaml
+policy:
+  rules:
+    - {id: operate-jobs, groups: [flink-operators], classes: [MUTATE, DESTRUCTIVE],
+       resources: ["flink:job:*", "flink:job-name:*"]}
+    - {id: protected-job, effect: DENY, groups: ["*"], tools: [flink_stop_job, flink_cancel_job],
+       resources: ["flink:job-name:billing-*"]}
+# and on flink_stop_job and flink_cancel_job:
+        resources:
+          - type: "flink:job"
+            pointer: /jobId
+            lookup: {tool: flink_get_job, pointer: /name, type: "flink:job-name"}
+```
+
+The profile ships without it, because an ALLOW rule that lists resources has to list the new type
+before the lookup is turned on. See
+[Resource lookups](../../../docs/CONFIGURATION.md#resource-lookups).
+
 ## Evidence
 
 `RealFlinkTest` runs the canonical profile against a real local Flink 1.20.1 MiniCluster. Rerun it when

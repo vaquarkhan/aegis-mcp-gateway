@@ -51,7 +51,7 @@
     <rect x="990" y="206" width="300" height="165" rx="18" fill="#fff" stroke="#16806e" stroke-width="2"/>
     <text x="1018" y="252" class="label">Shared Aegis MCP handling</text><text x="1018" y="280" class="body">Validates MCP protocol and builds</text><text x="1018" y="303" class="body">the canonical governed action.</text><text x="1018" y="337" class="small">The same handler serves either host choice.</text>
     <rect x="1330" y="206" width="296" height="165" rx="18" fill="#fff" stroke="#16806e" stroke-width="2"/>
-    <text x="1358" y="252" class="label">Aegis action governance</text><text x="1358" y="280" class="body">Policy, approval, receipt, catalog,</text><text x="1358" y="303" class="body">egress, evidence, and execution controls.</text><text x="1358" y="337" class="small">Allows source access only after decision commit.</text>
+    <text x="1358" y="252" class="label">Aegis action governance</text><text x="1358" y="280" class="body">Policy, approval, receipt, catalog,</text><text x="1358" y="303" class="body">egress, evidence, and execution controls.</text><text x="1358" y="337" class="small">Source access only after decision commit.</text>
   </g>
   <path d="M290 289 H330" class="flow"/><path d="M640 289 H680" class="flow"/><path d="M950 289 H990" class="govern"/><path d="M1290 289 H1330" class="govern"/>
 
@@ -62,14 +62,14 @@
     <text x="78" y="558" class="label">Topology services</text><text x="78" y="583" class="body">Deployment, listener, TLS, provider order, and service-route lifecycle.</text>
     <text x="78" y="630" class="label">Caller context</text><text x="78" y="655" class="body">Authentication, identity assertion, groups, route admission, and perimeter audit context.</text>
     <text x="78" y="702" class="label">Deployment choice</text><text x="78" y="727" class="body">Organizations can add Aegis to an existing Knox topology when that operational model fits.</text>
-    <rect x="78" y="735" width="704" height="18" rx="9" fill="#f1ecfa"/><text x="430" y="749" class="small" text-anchor="middle">PRIMARY CONTEXT: TOPOLOGY HTTP REQUEST AND ESTABLISHED SUBJECT</text>
+    <rect x="78" y="739" width="704" height="18" rx="9" fill="#f1ecfa"/><text x="430" y="753" class="small" text-anchor="middle">PRIMARY CONTEXT: TOPOLOGY HTTP REQUEST AND ESTABLISHED SUBJECT</text>
 
     <rect x="850" y="472" width="800" height="290" rx="22" fill="#f9fefd" stroke="#8cbfc8" stroke-width="2"/>
     <rect x="850" y="472" width="800" height="53" rx="22" fill="#0f6976"/><text x="878" y="507" class="white">Aegis MCP semantic-governance layer</text>
     <text x="878" y="558" class="label">MCP action context</text><text x="878" y="583" class="body">Tool or content operation, schema, typed resources, arguments, and definition digest.</text>
     <text x="878" y="630" class="label">Action controls</text><text x="878" y="655" class="body">Default-deny policy, approvals, receipts, catalog integrity, egress, bounds, and screening.</text>
     <text x="878" y="702" class="label">Decision evidence</text><text x="878" y="727" class="body">Intent-first journal, action binding, outcome evidence, and source execution after governance allows it.</text>
-    <rect x="878" y="735" width="744" height="18" rx="9" fill="#e8f6f3"/><text x="1250" y="749" class="small" text-anchor="middle">PRIMARY CONTEXT: CALLER + MCP ACTION + RESOURCE + DECISION EVIDENCE</text>
+    <rect x="878" y="739" width="744" height="18" rx="9" fill="#e8f6f3"/><text x="1250" y="753" class="small" text-anchor="middle">PRIMARY CONTEXT: CALLER + MCP ACTION + RESOURCE + DECISION EVIDENCE</text>
   </g>
 
   <g filter="url(#shadow)">

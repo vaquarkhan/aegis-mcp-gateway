@@ -40,6 +40,13 @@ public interface StateStore {
   /** Stores or replaces a value. */
   void put(String key, String value, Instant expiresAt);
 
+  /**
+   * Atomically replaces the live value when it equals {@code expected}. Absent or expired keys do
+   * not match (returns false); use {@link #putIfAbsent} to create. True when this call stored
+   * {@code newValue}.
+   */
+  boolean compareAndSet(String key, String expected, String newValue, Instant expiresAt);
+
   Optional<String> get(String key);
 
   /** Removes and returns the value atomically (take-once semantics). */

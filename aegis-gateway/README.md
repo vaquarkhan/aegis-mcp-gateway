@@ -48,7 +48,9 @@ drafts.
    `AuditChainVerifier`, or `AuditCheckpointVerifier` when `--checkpoints` is given, and prints
    `OK records=... head=...` or `BROKEN ...`.
 3. **Configuration.** With `--config`, `Main` first calls `AegisServer.applyServerTimeLimits()`, which
-   sets the JDK properties `sun.net.httpserver.maxReqTime` (30 s) and `maxRspTime` (120 s) unless the
+   sets the JDK properties `sun.net.httpserver.maxReqTime` (30 s), `maxRspTime` (120 s) and
+   `sun.net.httpserver.nodelay` (`true`, so a kept-open connection does not wait about 40 ms per call
+   for a delayed acknowledgement on Linux) unless the
    operator already set them, before any JDK HTTP server class loads. It then calls
    `GatewayFactory.build(cfg, BuildContext.defaults(cfgDir).withEnv(env))`; relative paths resolve
    against the configuration file's directory.

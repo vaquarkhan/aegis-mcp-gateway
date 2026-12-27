@@ -15,7 +15,7 @@
 -->
 <svg xmlns="http://www.w3.org/2000/svg" width="1480" height="980" viewBox="0 0 1480 980" role="img" aria-labelledby="title description">
   <title id="title">Aegis MCP threat model: trust zones, STRIDE, and gateway boundary</title>
-  <desc id="description">Untrusted agent context and authenticated callers reach Aegis through a host perimeter. The governance core applies identity, catalog, policy, egress, approval, receipt, hooks, and audit before resolving backend credentials. STRIDE threats map to gateway controls; residual risks remain with IdP, network, backend, and operator duties.</desc>
+  <desc id="description">Untrusted agent context and authenticated callers reach Aegis through a host perimeter. The governance core applies identity, catalog, policy, egress, approval, receipt, hooks, and audit before resolving backend credentials. STRIDE threats map to gateway controls; residual risks remain with IdP, network, backend, and operator duties. A client connects directly or through a model gateway; in both cases it is in the untrusted client zone.</desc>
   <defs>
     <linearGradient id="header" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#061e35"/><stop offset="1" stop-color="#0a6b66"/></linearGradient>
     <linearGradient id="core" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e5f7f2"/><stop offset="1" stop-color="#f7fffc"/></linearGradient>
@@ -56,7 +56,8 @@
   <text x="190" y="230" class="body" text-anchor="middle">May be prompt-injected</text>
   <rect x="68" y="250" width="244" height="44" rx="10" fill="#fdeceb"/><text x="190" y="277" class="label" text-anchor="middle">Untrusted context</text>
   <rect x="68" y="308" width="244" height="44" rx="10" fill="#eef7fa"/><text x="190" y="335" class="label" text-anchor="middle">Authenticated caller JWT</text>
-  <text x="190" y="385" class="tiny" text-anchor="middle">Never trusted for authorization</text>
+  <text x="190" y="378" class="tiny" text-anchor="middle">Never trusted for authorization</text>
+  <text x="190" y="400" class="tiny" text-anchor="middle">Direct, or through a model gateway</text>
 
   <path d="M340 295 H385" class="safe"/>
 

@@ -81,7 +81,7 @@
   <path d="M725 472 H780" stroke="#67e8f9" stroke-width="4" marker-end="url(#arrow)"/>
   <path d="M1105 472 H1160" stroke="#67e8f9" stroke-width="4" marker-end="url(#arrow)"/>
 
-  <rect x="375" y="650" width="730" height="92" rx="16" fill="#12243a" stroke="#34d399" stroke-width="2"/>
+  <rect x="375" y="650" width="830" height="92" rx="16" fill="#12243a" stroke="#34d399" stroke-width="2"/>
   <text x="405" y="685" fill="#a7f3d0" font-family="Segoe UI, Arial" font-size="20" font-weight="700">Model-visible release rule</text>
   <text x="405" y="716" fill="#e2e8f0" font-family="Segoe UI, Arial" font-size="17">Only typed, allowlisted, declassified output crosses. Raw or uncertain text becomes an opaque handle.</text>
   <path d="M550 595 V640" stroke="#34d399" stroke-width="4" marker-end="url(#arrow)"/>

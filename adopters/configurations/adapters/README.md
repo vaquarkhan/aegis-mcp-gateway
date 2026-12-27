@@ -15,7 +15,7 @@
 -->
 # Aegis 2.0 adopter catalog
 
-This directory contains **27 deployable adapter configurations and 123 tools**. Each configuration now has
+This directory contains **30 deployable adapter configurations and 153 tools**. Each configuration now has
 one named directory, one executable YAML profile and one developer README:
 
 ```text
@@ -117,7 +117,9 @@ inside the topology, set `gateway.port` to `8443` and `gateway.host` to `127.0.0
 
 Atlas, AsterixDB, Cassandra, Impala, Paimon, and SkyWalking have a profile in this catalog and no kept
 run, so they have no `HOW-TO-RUN.md` and no `ide/` folder. Do not invent a server for them. Their
-READMEs say why.
+READMEs say why. The issue-triage, security-scans and ci-cd-review workload profiles have no kept run either. Their `HOW-TO-RUN.md` and
+`own-host.yaml` under `examples/adopters/issue-triage/`, `examples/adopters/security-scans/` and `examples/adopters/ci-cd-review/` are written by hand, not captured from a run,
+and they have no `ide/` folder.
 
 ## Inventory and developer entry points
 
@@ -131,6 +133,7 @@ READMEs say why.
 | [Burr](burr/README.md) | [`burr.yaml`](burr/burr.yaml) | Apache Burr (incubating) tracking API | http | 10 | both doors passed against Burr 0.42.0 |
 | [Calcite](calcite/README.md) | [`calcite.yaml`](calcite/calcite.yaml) | Avatica JDBC | jdbc | 6 | both doors passed against Avatica |
 | [Cassandra](cassandra/README.md) | [`cassandra.yaml`](cassandra/cassandra.yaml) | Cassandra Sidecar | http | 4 | contract route test; profile paths are not the Sidecar API |
+| [CI/CD review](ci-cd-review/README.md) | [`ci-cd-review.yaml`](ci-cd-review/ci-cd-review.yaml) | GitHub Actions REST API | http | 10 | contract-tested by `CiCdReviewProfileTest`; real two-door run not yet done |
 | [CouchDB](couchdb/README.md) | [`couchdb.yaml`](couchdb/couchdb.yaml) | CouchDB API | http | 4 | both doors passed against CouchDB 3.4.2 |
 | [Doris](doris/README.md) | [`doris.yaml`](doris/doris.yaml) | Doris Frontend | http | 4 | both doors passed against Doris 4.1.3 |
 | [Druid](druid/README.md) | [`druid.yaml`](druid/druid.yaml) | Druid APIs | http | 4 | both doors passed against Druid 28.0.1 |
@@ -140,11 +143,13 @@ READMEs say why.
 | [Hive](hive/README.md) | [`hive.yaml`](hive/hive.yaml) | HiveServer2 JDBC | jdbc | 6 | both doors passed against HiveServer2 4.0.1 |
 | [Ignite](ignite/README.md) | [`ignite.yaml`](ignite/ignite.yaml) | Ignite REST | http | 4 | both doors passed; `examples/adopters/ignite/` |
 | [Impala](impala/README.md) | [`impala.yaml`](impala/impala.yaml) | Impala coordinator | http | 4 | contract route test; no coordinator in this tree |
+| [Issue triage](issue-triage/README.md) | [`issue-triage.yaml`](issue-triage/issue-triage.yaml) | GitHub Issues REST API | http | 10 | contract-tested by `IssueTriageProfileTest`; real two-door run not yet done |
 | [NiFi](nifi/README.md) | [`nifi.yaml`](nifi/nifi.yaml) | NiFi API | http | 5 | both doors passed against NiFi 1.28.1 |
 | [Paimon](paimon/README.md) | [`paimon.yaml`](paimon/paimon.yaml) | Paimon REST catalog | http | 4 | contract route test; Apache ships no REST catalog server |
 | [Pinot](pinot/README.md) | [`pinot.yaml`](pinot/pinot.yaml) | Pinot controller | http | 4 | both doors passed against Pinot 1.2.0 |
 | [Pulsar](pulsar/README.md) | [`pulsar.yaml`](pulsar/pulsar.yaml) | Pulsar admin API | http | 6 | both doors passed; `examples/adopters/pulsar/` |
 | [Ranger](ranger/README.md) | [`ranger.yaml`](ranger/ranger.yaml) | Ranger Admin public v2 | http | 4 | both doors passed against Ranger Admin 2.9.0 |
+| [Security scans](security-scans/README.md) | [`security-scans.yaml`](security-scans/security-scans.yaml) | GitHub Code Scanning, Dependabot and Secret Scanning REST APIs | http | 10 | contract-tested by `SecurityScansProfileTest`; real two-door run not yet done |
 | [SkyWalking](skywalking/README.md) | [`skywalking.yaml`](skywalking/skywalking.yaml) | SkyWalking OAP GraphQL | http | 3 | contract route test; no SkyWalking OAP in this tree |
 | [Solr](solr/README.md) | [`solr.yaml`](solr/solr.yaml) | Solr APIs | http | 4 | both doors passed; `examples/adopters/solr/` |
 | [Storm](storm/README.md) | [`storm.yaml`](storm/storm.yaml) | Storm UI API | http | 4 | both doors passed against Storm 2.6.2 |
@@ -153,11 +158,12 @@ READMEs say why.
 
 ## What the tests prove
 
-`AdapterConfigsTest` loads all **27 deployable adopter profiles and 123 tools**. It verifies the
+`AdapterConfigsTest` loads all **30 deployable adopter profiles and 153 tools**. It verifies the
 configuration surface, access classes, approval flow, dry-run flow, resource extraction, policy denials
 and audit-chain integrity. HTTP profiles run through a contract route harness. That proves Aegis renders
 and governs the configured operation; it does not establish that a target product release implements
-that route.
+that route. The issue-triage, security-scans and ci-cd-review profiles are counted by `AdapterConfigsTest` and driven tool by tool by
+`IssueTriageProfileTest`, `SecurityScansProfileTest` and `CiCdReviewProfileTest`, because their sample policies have three roles and their address is a public API host.
 
 The generic converter tests use actual Apache software rather than hand-written protocol fixtures:
 

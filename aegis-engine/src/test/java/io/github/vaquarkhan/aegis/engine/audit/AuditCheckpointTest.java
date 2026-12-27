@@ -83,6 +83,40 @@ class AuditCheckpointTest {
   }
 
   @Test
+  void aVisitorSeesEachRecordOnceAsItIsVerifiedAndNothingAfterABreak() throws Exception {
+    Path journal = dir.resolve("audit.jsonl");
+    Path cp = dir.resolve("checkpoints.jsonl");
+    try (HashChainFileAuditSink s =
+        new HashChainFileAuditSink(journal, true, policy(cp, 2, Duration.ZERO))) {
+      write(s, 5, "t");
+    }
+    // One read verifies and hands over the records: what a caller collects is what was verified.
+    List<Object> chainOnly = new java.util.ArrayList<>();
+    AuditChainVerifier.Report chain =
+        AuditChainVerifier.verify(journal, (seq, record) -> chainOnly.add(record.get("tool")));
+    assertTrue(chain.ok(), chain.error());
+    assertEquals(List.of("t0", "t1", "t2", "t3", "t4"), chainOnly);
+
+    List<Long> withCheckpoints = new java.util.ArrayList<>();
+    AuditCheckpointVerifier.Report anchored =
+        AuditCheckpointVerifier.verify(
+            journal, cp, null, (seq, record) -> withCheckpoints.add(seq));
+    assertTrue(anchored.ok(), anchored.error());
+    assertEquals(List.of(1L, 2L, 3L, 4L, 5L), withCheckpoints);
+    assertEquals(anchored.records(), withCheckpoints.size());
+
+    // A record changed after the fact: the visitor is given the records before it and no more.
+    List<String> all = Files.readAllLines(journal, StandardCharsets.UTF_8);
+    all.set(2, all.get(2).replace("\"t2\"", "\"x2\""));
+    Files.write(journal, all, StandardCharsets.UTF_8);
+    List<Long> seen = new java.util.ArrayList<>();
+    AuditChainVerifier.Report broken =
+        AuditChainVerifier.verify(journal, (seq, record) -> seen.add(seq));
+    assertFalse(broken.ok());
+    assertEquals(List.of(1L, 2L), seen);
+  }
+
+  @Test
   void aJournalWrittenWithoutCheckpointsIsAnchoredWhenCheckpointingStarts() throws Exception {
     Path journal = dir.resolve("audit.jsonl");
     Path cp = dir.resolve("checkpoints.jsonl");

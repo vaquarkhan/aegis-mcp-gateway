@@ -97,7 +97,7 @@
     <rect x="808" y="270" width="226" height="174" rx="18" fill="#ffffff" stroke="#83c3b3"/>
     <rect x="808" y="270" width="226" height="9" rx="4" fill="#16806e"/>
     <circle cx="840" cy="309" r="18" fill="#16806e"/><text x="840" y="315" class="number" text-anchor="middle">4</text>
-    <text x="868" y="315" class="stepTitle">Independent review</text>
+    <text x="868" y="315" class="stepTitle" style="font-size:17px">Independent review</text>
     <text x="834" y="348" class="body">Show redacted arguments</text>
     <text x="834" y="370" class="body">and dry-run preview</text>
     <text x="834" y="392" class="body">Journal decision first</text>
@@ -129,7 +129,7 @@
   <path d="M164 444 V520" class="drop"/><path d="M417 444 V520" class="drop"/>
   <path d="M669 444 V520" class="drop"/><path d="M921 444 V520" class="drop"/>
   <path d="M1173 444 V520" class="drop"/>
-  <text x="50" y="506" class="eyebrow" style="fill:#9b3442">FAIL-CLOSED DENIAL LANE</text>
+  <text x="190" y="506" class="eyebrow" style="fill:#9b3442">FAIL-CLOSED DENIAL LANE</text>
   <rect x="50" y="526" width="1236" height="98" rx="18" fill="#fff1f3" stroke="#dc8b96" stroke-width="2"/>
   <circle cx="94" cy="575" r="24" fill="#bd4555"/>
   <path d="M83 564 L105 586 M105 564 L83 586" stroke="#ffffff" stroke-width="4" stroke-linecap="round"/>

@@ -25,7 +25,7 @@ and reaches it only through the `StateStore` interface in `aegis-engine` (`engin
 
 | Caller (aegis-engine) | What it keeps | Operations used |
 | --- | --- | --- |
-| `ApprovalService` | pending requests (`approval-req:`), the open-request index (`approval-open:`), decisions (`approval-decided:`), spent approval tokens (`approval-used:`), at most 100 new requests per caller per hour (`approval-rate:`) | `put`, `get`, `putIfAbsent`, `take`, `scan`, `tryAcquire` |
+| `ApprovalService` | pending requests (`approval-req:`), the open-request index (`approval-open:`), decisions (`approval-decided:`), spent approval tokens (`approval-used:`), grants (`approval-grant:`), at most 100 new requests per caller per hour (`approval-rate:`) | `put`, `get`, `putIfAbsent`, `compareAndSet`, `take`, `scan`, `tryAcquire` |
 | `VrpService` | spent dry-run receipts (`vrp-used:`) | `get`, `putIfAbsent` |
 | `RateLimiter` | per-caller and per-caller-per-tool minute windows (`rate:caller:`, `rate:tool:`), the hourly budget (`budget:`) | `tryAcquire` |
 
@@ -63,6 +63,8 @@ a restart of the gateway. No database server has to be installed.
    - `putIfAbsent`: a live row means return false. An expired row is deleted, then the new row is
      inserted and the call returns true.
    - `put`: insert, or `UPDATE` the value and expiry of the existing row.
+   - `compareAndSet`: `SELECT ... FOR UPDATE`; true only when the live value equals `expected`, then
+     `UPDATE` value and expiry.
    - `get`: return a live value. An expired row is deleted and treated as absent.
    - `take`: delete the row and return its value only if it was still live.
    - `scan`: `LIKE` on the key with `\`, `%` and `_` escaped, ordered by key, stopping at `limit`.

@@ -1,0 +1,44 @@
+<!--
+  Copyright 2026 Viquar Khan and the Aegis MCP Gateway contributors
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+-->
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <!--
+    The gateway this page talks to is named in the next two lines, and nowhere else. Change both
+    to your gateway: the origin (scheme, host, port) after connect-src, and the admin base URL.
+    Send the same policy as an HTTP response header as well, with "; frame-ancestors 'none'" at
+    the end, because a meta element cannot carry that directive. serve.py does this for a local
+    trial. See README.md, "How to host it".
+  -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src http://127.0.0.1:19201; base-uri 'none'; form-action 'none'">
+  <meta name="aegis-admin-base" content="http://127.0.0.1:19201/aegis/v1">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex">
+  <meta name="description" content="Reference approver console for the Aegis MCP Gateway Approvals API.">
+  <title>Aegis approver console</title>
+  <link rel="stylesheet" href="console.css">
+  <script src="demo.js" defer></script>
+  <script src="console.js" defer data-autostart></script>
+</head>
+<body>
+  <div id="aegis-console"></div>
+  <noscript>
+    <p class="ac-noscript">The approver console needs JavaScript. It reads the approval requests waiting for you from the gateway and sends your decisions to it.</p>
+  </noscript>
+</body>
+</html>

@@ -31,7 +31,7 @@ appropriate deployment choice.
 | MCP protocol | Carries the admitted HTTP request through the topology. | Validates MCP and JSON-RPC semantics, protocol-era rules, tools, resources, prompts, and completion requests. | The JAX-RS service adapter translates the request to the shared Aegis MCP handler. |
 | Action governance | Supplies the trusted perimeter context for the request. | Evaluates tool exposure, schema, typed resources, policy, approval, receipt, catalog integrity, egress, and content controls. | Aegis makes the action decision before backend execution. |
 | Evidence | Retains topology and perimeter access context. | Records governed decision evidence, action binding, approvals, receipts, and execution outcomes. | The evidence layers can be operated together according to the deployment's audit policy. |
-| Backend access | Hosts the service route and its provider configuration. | Resolves the configured source credential only after the action is allowed and journaled. | Native backend authorization remains an important independent control. |
+| Backend access | Hosts the service route and its provider configuration. | Resolves the configured source credential only after the action is allowed and journaled. The one exception, off unless configured, is the READ that `resources[].lookup` runs before policy (see [SECURITY.md](SECURITY.md#what-aegis-does-not-promise)). | Native backend authorization remains an important independent control. |
 
 ## Knox-hosted request flow
 

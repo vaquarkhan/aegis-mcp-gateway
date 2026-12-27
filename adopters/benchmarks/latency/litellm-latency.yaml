@@ -1,0 +1,35 @@
+# Copyright 2026 Viquar Khan and the Aegis MCP Gateway contributors
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# LiteLLM proxy configuration of the optional model gateway block of the latency benchmark
+# (bench.py --litellm in this folder). Used with litellm[proxy]==1.105.0 only; another version may
+# name these keys differently.
+#
+# This file is a template. bench.py replaces __GATEWAY_PORT__ with the port of the gateway it
+# started. It is the registration of adopters/integrations/litellm/litellm-config.yaml with
+# another port and other variable names, and without the copied client headers, because the
+# benchmark gives the proxy's own token a group in aegis-latency.yaml instead of asserting a user.
+#
+# Both secrets are read from environment variables that bench.py fills with random values for one
+# run; none is in this file.
+general_settings:
+  master_key: os.environ/BENCH_PROXY_KEY
+
+mcp_servers:
+  aegis:                                  # a server name cannot contain a hyphen
+    url: "http://127.0.0.1:__GATEWAY_PORT__/mcp"
+    transport: "http"                     # Streamable HTTP
+    auth_type: "bearer_token"
+    authentication_token: os.environ/BENCH_PROXY_TOKEN
+    description: "Aegis MCP governance gateway"

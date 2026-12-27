@@ -1,0 +1,153 @@
+# Copyright 2026 Viquar Khan and the Aegis MCP Gateway contributors
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# Gateway configuration for the approver console demo (adopters/approval-console/README.md).
+#
+# It starts from adopters/tutorials/rai-model-gateway/aegis-tutorial.yaml and adds what a console
+# needs to show every part of the Approvals API:
+#
+#   - the browser origin of the console, for the admin route only (server.allowedOrigins and
+#     host.cors with routes: [admin])
+#   - a second approver and a quorum of two for DESTRUCTIVE calls
+#   - time-boxed grants for MUTATE calls
+#   - a DESTRUCTIVE tool whose preview the gateway runs when it holds the call
+#   - a resource lookup, so a request names the job by id and by name
+#   - an operator with her own token who is also on the committee, to show that a requester
+#     cannot approve her own request
+#
+# The tools point at demo/demo_backend.py on 127.0.0.1:19202. The console is served from
+# http://127.0.0.1:19200 by serve.py. The people and the group names are examples. Every token
+# and key is read from an environment variable; none is in this file.
+gateway:
+  name: aegis-console-demo
+access:
+  writeGroups: ["project:demo"]
+  # The demo project's committee approves the demo source and nothing else.
+  approverGroupsBySource:
+    demo: ["pmc:demo"]
+approval:
+  keyEnv: AEGIS_APPROVAL_KEY          # at least 32 bytes
+  # The requester repeats the same call after the decision and the gateway applies the stored
+  # token. The console never sees a token either way.
+  promoteOnRetry: true
+  # A DESTRUCTIVE call needs two different approvers. One decline closes the request.
+  quorum: {DESTRUCTIVE: 2}
+  # An approver may answer a MUTATE request with a grant: at most one hour and five uses.
+  grants:
+    maxTtlSeconds: 3600
+    maxUses: 5
+    classes: [MUTATE]
+vrp:
+  # The gateway runs the dry run of a held DESTRUCTIVE call and shows the preview to the approvers.
+  previewOnHold: true
+policy:
+  rules:
+    - {id: demo-read, groups: ["project:demo", "demo-readers"], classes: [READ], tools: ["demo_*"]}
+    - {id: demo-write, groups: ["project:demo"], classes: [MUTATE, DESTRUCTIVE],
+       resources: ["demo:job:*", "demo:job-name:*"]}
+rateLimits:
+  perCallerPerMinute: 120
+  budgetPerHour: 2000
+egress:
+  allowCidrs: ["127.0.0.0/8"]         # the local demo backend only
+audit:
+  file: audit.jsonl
+server:
+  correlationHeader: X-Request-Id
+  # The origin admission check of the MCP and admin handlers. A request that carries any other
+  # Origin header is refused with 403. The list is shared by both handlers, so host.cors.routes
+  # below is what keeps the console origin off the MCP endpoint.
+  allowedOrigins: ["http://127.0.0.1:19200"]
+sources:
+  - id: demo
+    type: http
+    baseUrl: http://127.0.0.1:19202
+    tools:
+      - name: demo_list_jobs
+        description: List the jobs of the demo project.
+        class: READ
+        inputSchema: {type: object, properties: {}, additionalProperties: false}
+        request: {method: GET, path: "/jobs"}
+      - name: demo_get_job
+        description: Read one job of the demo project.
+        class: READ
+        inputSchema:
+          type: object
+          properties:
+            jobId: {type: string, minLength: 1, maxLength: 64}
+          required: [jobId]
+          additionalProperties: false
+        request: {method: GET, path: "/jobs/{jobId}"}
+        resources: [{type: "demo:job", pointer: /jobId}]
+      - name: demo_stop_job
+        description: Stop one job of the demo project.
+        class: MUTATE
+        inputSchema:
+          type: object
+          properties:
+            jobId: {type: string, minLength: 1, maxLength: 64}
+          required: [jobId]
+          additionalProperties: false
+        request: {method: POST, path: "/jobs/{jobId}/stop"}
+        resources:
+          - type: "demo:job"
+            pointer: /jobId
+            lookup: {tool: demo_get_job, pointer: /name, type: "demo:job-name"}
+      - name: demo_delete_job
+        description: Delete one job of the demo project and its state.
+        class: DESTRUCTIVE
+        inputSchema:
+          type: object
+          properties:
+            jobId: {type: string, minLength: 1, maxLength: 64}
+          required: [jobId]
+          additionalProperties: false
+        request: {method: DELETE, path: "/jobs/{jobId}"}
+        resources:
+          - type: "demo:job"
+            pointer: /jobId
+            lookup: {tool: demo_get_job, pointer: /name, type: "demo:job-name"}
+        dryRun: {mode: TOOL, previewTool: demo_get_job}
+host:
+  listen: {host: 127.0.0.1, port: 19201}
+  # Browser access for the console and for nothing else. The origin is exact: scheme, host and
+  # port, no path and no trailing slash. It must also be in server.allowedOrigins above.
+  cors:
+    allowedOrigins: ["http://127.0.0.1:19200"]
+    # The console calls the admin API and never the MCP endpoint. With this line the listener
+    # refuses the console origin on /mcp before it reads a credential. Without it the origin
+    # would be a browser origin on /mcp as well.
+    routes: [admin]
+    allowedMethods: [GET, POST]
+    allowedHeaders: [Authorization, Content-Type]
+    # Optional. Lets the console say how long to wait after a 429.
+    exposedHeaders: [Retry-After]
+  identity:
+    type: static
+    static:
+      tokens:
+        # A client that acts for its users, as in the tutorial. It has no groups of its own.
+        - {tokenEnv: AEGIS_MCP_TOKEN, actor: litellm, groups: []}
+        # Two committee members. Each approves with her or his own credential.
+        - {tokenEnv: AEGIS_APPROVER_TOKEN, actor: fiona, groups: ["pmc:demo"]}
+        - {tokenEnv: AEGIS_SECOND_APPROVER_TOKEN, actor: gary, groups: ["pmc:demo"]}
+        # An operator who is also on the committee. She can ask and she can approve, but never
+        # her own request.
+        - {tokenEnv: AEGIS_OPERATOR_TOKEN, actor: dana, groups: ["project:demo", "pmc:demo"]}
+    assertion:
+      trustedActors: [litellm]
+      userHeader: X-Aegis-User
+      groupsHeader: X-Aegis-Groups
+      allowedGroups: ["project:*", "demo-readers"]
+      required: false

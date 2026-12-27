@@ -64,7 +64,9 @@ Guiding rule for the choices: pick the option that closes the finding inside cod
 - **Chosen: A, proxy first.** HTTP CONNECT through a forward proxy, configured once as `egress.proxy: {host, port}`. The proxy host joins the allow list and is pinned like any destination; the target is still resolved and checked by the egress control; TLS runs end to end through the tunnel against the original name.
 - **Rejected:** B (per-source opt-out to the JDK client) reopens the rebinding window. C (document only) blocks deployments that must leave through a corporate proxy.
 - **Operator note:** the proxy's own address must be allowed by `egress.allowCidrs` (corporate proxies usually sit on private ranges), and only unauthenticated CONNECT is supported; `Proxy-Authorization` is not sent.
-- **Deferred:** the keep-alive pool and HTTP/2. Each call still does a fresh TCP and TLS handshake. This is a performance limit, not a security one; listed as remaining.
+- **Deferred then:** the keep-alive pool and HTTP/2. Keep-alive reuse later landed as opt-in
+  `egress.reuseConnections` (issue #174 / F58): pool keyed by the exact pin-approved address, still
+  re-pinning every call. HTTP/2 remains deferred.
 - **Change:** `PinnedHttp.Proxy`, `PinnedHttp.tunnel`, `EgressBinding.bind(guard, proxy)`, `BuildContext.outbound`, `GatewayFactory` egress section and the OPA, hook and OTLP transports.
 - **Proof:** `PinnedHttpTest.aForwardProxyIsUsedWithConnectAndTheTargetIsStillChecked` (SCAN-O8): request reaches the backend through an in-test CONNECT proxy; a target not on the allow list sends nothing to the proxy; a proxy not on the allow list is refused; a refused CONNECT fails the call.
 

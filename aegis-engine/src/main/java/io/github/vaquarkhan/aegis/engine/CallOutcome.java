@@ -66,10 +66,14 @@ public record CallOutcome(
               + decision.reason();
       Object approvalId = decision.data().get("approvalRequestId");
       if (approvalId != null) {
+        // With promote on retry the caller needs no token: repeating the call is all it takes, and
+        // a client (or a model) that reads this text should be told exactly that.
         text +=
             " Approval request "
                 + approvalId
-                + " is pending; retry with the approval token once approved.";
+                + (Boolean.TRUE.equals(decision.data().get("repeatToComplete"))
+                    ? " is pending; repeat the same call once it is approved."
+                    : " is pending; retry with the approval token once approved.");
       }
       body.put("content", List.of(Map.of("type", "text", "text", text)));
       body.put("isError", true);

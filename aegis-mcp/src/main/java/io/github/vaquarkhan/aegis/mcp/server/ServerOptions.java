@@ -33,6 +33,9 @@ import java.util.Set;
  *     "private", because the list is filtered per caller)
  * @param instructions optional server instructions
  * @param limits inbound JSON limits
+ * @param correlationHeader HTTP request header that carries the calling system's request id (for
+ *     example {@code X-Request-Id}); null reads no header. The value is journaled as {@code
+ *     correlationId} and exported on the span, so headers that carry credentials are refused
  */
 public record ServerOptions(
     String serverName,
@@ -42,9 +45,61 @@ public record ServerOptions(
     Set<String> allowedOrigins,
     long toolsListTtlMs,
     String instructions,
-    JsonLimits limits) {
+    JsonLimits limits,
+    String correlationHeader) {
+
+  /** Headers that must never be journaled as a correlation id, lower case. */
+  private static final Set<String> NOT_A_CORRELATION_HEADER =
+      Set.of(
+          "authorization",
+          "proxy-authorization",
+          "cookie",
+          "set-cookie",
+          "traceparent",
+          "tracestate",
+          "origin",
+          "host",
+          "content-length",
+          "content-type",
+          "mcp-session-id",
+          "mcp-protocol-version",
+          "mcp-method",
+          "mcp-name");
+
+  /** Without a correlation header: for hosts and tests written before it existed. */
+  public ServerOptions(
+      String serverName,
+      String serverVersion,
+      Set<String> enabledVersions,
+      boolean legacySessions,
+      Set<String> allowedOrigins,
+      long toolsListTtlMs,
+      String instructions,
+      JsonLimits limits) {
+    this(
+        serverName,
+        serverVersion,
+        enabledVersions,
+        legacySessions,
+        allowedOrigins,
+        toolsListTtlMs,
+        instructions,
+        limits,
+        null);
+  }
 
   public ServerOptions {
+    if (correlationHeader != null) {
+      String h = correlationHeader.strip();
+      if (!h.matches("[A-Za-z0-9-]{1,64}")
+          || NOT_A_CORRELATION_HEADER.contains(h.toLowerCase(java.util.Locale.ROOT))) {
+        throw new IllegalArgumentException(
+            "correlationHeader must be a plain header name (letters, digits, hyphen) that does not"
+                + " carry credentials or protocol state: "
+                + correlationHeader);
+      }
+      correlationHeader = h;
+    }
     serverName = serverName == null ? "aegis-gateway" : serverName;
     serverVersion = serverVersion == null ? "2.0.0-SNAPSHOT" : serverVersion;
     enabledVersions =
@@ -63,6 +118,6 @@ public record ServerOptions(
   }
 
   public static ServerOptions defaults() {
-    return new ServerOptions(null, null, null, true, null, 0, null, null);
+    return new ServerOptions(null, null, null, true, null, 0, null, null, null);
   }
 }

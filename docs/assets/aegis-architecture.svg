@@ -15,8 +15,8 @@
   limitations under the License.
 -->
 <svg xmlns="http://www.w3.org/2000/svg" width="1600" height="980" viewBox="0 0 1600 980" role="img" aria-labelledby="title description">
-  <title id="title">Aegis Gateway 2.0 architecture</title>
-  <desc id="description">Two separate host adapters, Apache Knox and the Aegis own host, normalize authenticated callers into one shared Aegis MCP protocol and governance plane. The shared plane applies policy, approval, receipts, egress and output controls before approved backend sources, while protected state and a hash-chained journal retain governance evidence.</desc>
+  <title id="title">Aegis Gateway architecture</title>
+  <desc id="description">Two separate host adapters, Apache Knox and the Aegis own host, normalize authenticated callers into one shared Aegis MCP protocol and governance plane. The shared plane applies policy, approval, receipts, egress and output controls before approved backend sources, while protected state and a hash-chained journal retain governance evidence. An MCP client connects to either host directly. A model gateway can also sit in front of the own host and forward an agent's tool calls with the caller's identity and one request id.</desc>
   <defs>
     <linearGradient id="header" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#071d33"/>
@@ -54,15 +54,16 @@
 
   <rect width="1600" height="980" fill="#f4f9fc"/>
   <rect x="26" y="24" width="1548" height="112" rx="24" fill="url(#header)"/>
-  <text x="66" y="73" class="title">Aegis Gateway 2.0</text>
-  <text x="66" y="105" class="subtitle">Two host integrations. One shared MCP governance plane. Clear deployment boundaries.</text>
+  <text x="66" y="73" class="title">Aegis Gateway</text>
+  <text x="66" y="105" class="subtitle">Two host integrations. One shared MCP governance plane. Agents connect directly or through a model gateway.</text>
   <rect x="1257" y="56" width="270" height="42" rx="21" fill="#113f58" stroke="#6fd4df"/>
   <circle cx="1284" cy="77" r="8" fill="#66dfbd"/>
   <text x="1302" y="82" style="font:700 14px 'Segoe UI',Arial;fill:#eafff9">FAIL-CLOSED BY DESIGN</text>
 
   <!-- Connection paths sit behind cards. -->
-  <path d="M274 326 H310 V262 H347" class="line"/>
-  <path d="M310 326 V452 H347" class="line"/>
+  <path d="M300 250 H347" class="line"/>
+  <path d="M300 452 H347" class="line"/>
+  <path d="M322 452 V300 H347" class="line"/>
   <path d="M695 262 H738" class="line"/>
   <path d="M695 452 H716 V309 H738" class="line"/>
   <path d="M1130 617 V673" class="greenLine"/>
@@ -72,14 +73,21 @@
   <!-- Client -->
   <text x="50" y="180" class="eyebrow">CALLER BOUNDARY</text>
   <g filter="url(#shadow)">
-    <rect x="50" y="205" width="224" height="242" rx="20" fill="#ffffff" stroke="#bdd4df"/>
+    <rect x="50" y="205" width="250" height="120" rx="18" fill="#ffffff" stroke="#5da2bb" stroke-width="2"/>
+    <rect x="50" y="345" width="250" height="174" rx="20" fill="#ffffff" stroke="#bdd4df"/>
   </g>
-  <circle cx="162" cy="262" r="34" fill="#dff2f8" stroke="#5ca6bf"/>
-  <path d="M148 263 h28 M162 249 v28" stroke="#176d8a" stroke-width="4" stroke-linecap="round"/>
-  <text x="162" y="321" class="section" text-anchor="middle">MCP client</text>
-  <text x="162" y="350" class="body" text-anchor="middle">Agent, IDE, service</text>
-  <rect x="78" y="374" width="168" height="42" rx="10" fill="#eef7fb"/>
-  <text x="162" y="400" class="small" text-anchor="middle">HTTP or local stdio</text>
+  <!-- A model gateway in front of the own host: it forwards the agent's tool calls. -->
+  <text x="74" y="240" class="label">Model gateway</text>
+  <text x="74" y="266" class="body">Agents reach tools through it</text>
+  <text x="74" y="287" class="body">Sees Aegis as one MCP server</text>
+  <text x="74" y="309" class="small">caller identity + one request id</text>
+  <!-- A client that connects directly, to either host. -->
+  <circle cx="175" cy="388" r="26" fill="#dff2f8" stroke="#5ca6bf"/>
+  <path d="M163 388 h24 M175 376 v24" stroke="#176d8a" stroke-width="4" stroke-linecap="round"/>
+  <text x="175" y="445" class="section" text-anchor="middle">MCP client</text>
+  <text x="175" y="469" class="body" text-anchor="middle">Agent, IDE, service</text>
+  <rect x="91" y="480" width="168" height="28" rx="10" fill="#eef7fb"/>
+  <text x="175" y="499" class="small" text-anchor="middle">HTTP or local stdio</text>
 
   <!-- Host adapters -->
   <text x="347" y="180" class="eyebrow">HOST-SPECIFIC ADMISSION</text>
@@ -98,7 +106,7 @@
     <text x="380" y="476" class="body">Subject becomes Aegis CallerIdentity</text>
     <text x="380" y="500" class="small">service adapter using documented Knox APIs</text>
   </g>
-  <rect x="378" y="545" width="286" height="38" rx="19" fill="#f3effb" stroke="#b6a6d8"/>
+  <rect x="356" y="545" width="330" height="38" rx="19" fill="#f3effb" stroke="#b6a6d8"/>
   <text x="521" y="569" style="font:700 12px 'Segoe UI',Arial;fill:#5a438f" text-anchor="middle">HOST INTEGRATIONS SHARE THE GOVERNANCE CORE</text>
 
   <!-- Shared governance plane -->
@@ -152,7 +160,7 @@
     <text x="416" y="731" class="label">Governance state</text>
     <text x="416" y="761" class="body">Single-use approval and receipt</text>
     <text x="416" y="784" class="body">Budgets, rate windows and pins</text>
-    <text x="416" y="807" class="body">Memory or durable local Derby</text>
+    <text x="416" y="807" class="body">Memory, local Derby or PostgreSQL</text>
     <rect x="416" y="834" width="252" height="34" rx="9" fill="#eef5fb"/>
     <text x="542" y="856" class="small" text-anchor="middle">shared provider required for replicas</text>
   </g>

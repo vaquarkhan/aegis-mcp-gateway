@@ -1,0 +1,149 @@
+# Copyright 2026 Viquar Khan and the Aegis MCP Gateway contributors
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# Second gateway configuration of the end-to-end test (tests/e2e_console.py). It is not an example
+# to copy. It exists to produce, on a real gateway, the answers that the demo configuration
+# (demo/aegis-console-demo.yaml) cannot give:
+#
+#   - a request that a grant cannot answer because a quorum applies (the demo quorum is on a class
+#     that grants already refuse)
+#   - a request that a grant cannot answer because the call names no resource
+#   - a grant that runs out of time
+#   - a 429 with Retry-After from the per-address limiter (host.limits)
+#   - a caller who approves some sources and not others, and a delegated identity that can read a
+#     queue and can never decide
+#
+# Both sources point at demo/demo_backend.py on 127.0.0.1:19202. The gateway listens on
+# 127.0.0.1:19203 and accepts the console origin http://127.0.0.1:19200 on the admin route only.
+# Every token and key is read from an environment variable; none is in this file.
+gateway:
+  name: aegis-console-refusals
+access:
+  writeGroups: ["project:demo"]
+  # Two committees. fiona is on both, gary and dana on the first only.
+  approverGroupsBySource:
+    demo: ["pmc:demo"]
+    plain: ["pmc:plain"]
+approval:
+  keyEnv: AEGIS_APPROVAL_KEY          # at least 32 bytes
+  promoteOnRetry: true
+  # A quorum on a class that grants allow, for one source. A grant is then refused for the quorum
+  # and not for the class.
+  quorumBySource:
+    demo: {MUTATE: 2}
+  grants:
+    maxTtlSeconds: 600
+    maxUses: 2
+    classes: [MUTATE]
+policy:
+  rules:
+    - {id: read, groups: ["project:demo"], classes: [READ], tools: ["demo_*"]}
+    - {id: write-typed, groups: ["project:demo"], classes: [MUTATE],
+       resources: ["demo:job:*", "demo:job-name:*", "plain:job:*"]}
+    # A tool that declares no resource. No resource pattern can match it, so it has its own rule.
+    - {id: write-untyped, groups: ["project:demo"], classes: [MUTATE], tools: ["plain_stop_job_untyped"]}
+rateLimits:
+  perCallerPerMinute: 120
+  budgetPerHour: 2000
+egress:
+  allowCidrs: ["127.0.0.0/8"]         # the local demo backend only
+audit:
+  file: audit-refusals.jsonl
+server:
+  correlationHeader: X-Request-Id
+  allowedOrigins: ["http://127.0.0.1:19200"]
+sources:
+  - id: demo
+    type: http
+    baseUrl: http://127.0.0.1:19202
+    tools:
+      - name: demo_get_job
+        description: Read one job of the demo project.
+        class: READ
+        inputSchema:
+          type: object
+          properties:
+            jobId: {type: string, minLength: 1, maxLength: 64}
+          required: [jobId]
+          additionalProperties: false
+        request: {method: GET, path: "/jobs/{jobId}"}
+        resources: [{type: "demo:job", pointer: /jobId}]
+      - name: demo_stop_job
+        description: Stop one job of the demo project. Two approvers are needed here.
+        class: MUTATE
+        inputSchema:
+          type: object
+          properties:
+            jobId: {type: string, minLength: 1, maxLength: 64}
+          required: [jobId]
+          additionalProperties: false
+        request: {method: POST, path: "/jobs/{jobId}/stop"}
+        resources:
+          - type: "demo:job"
+            pointer: /jobId
+            lookup: {tool: demo_get_job, pointer: /name, type: "demo:job-name"}
+  - id: plain
+    type: http
+    baseUrl: http://127.0.0.1:19202
+    tools:
+      - name: plain_stop_job
+        description: Stop one job. One approver is enough, and the call names its job.
+        class: MUTATE
+        inputSchema:
+          type: object
+          properties:
+            jobId: {type: string, minLength: 1, maxLength: 64}
+          required: [jobId]
+          additionalProperties: false
+        request: {method: POST, path: "/jobs/{jobId}/stop"}
+        resources: [{type: "plain:job", pointer: /jobId}]
+      - name: plain_stop_job_untyped
+        description: Stop one job. The tool declares no resource, so a call names none.
+        class: MUTATE
+        inputSchema:
+          type: object
+          properties:
+            jobId: {type: string, minLength: 1, maxLength: 64}
+          required: [jobId]
+          additionalProperties: false
+        request: {method: POST, path: "/jobs/{jobId}/stop"}
+host:
+  listen: {host: 127.0.0.1, port: 19203}
+  # More than three rejected credentials from one address in a minute lock the address out for
+  # three seconds. The refused request gets 429 with Retry-After.
+  limits:
+    authFailuresPerMinute: 3
+    lockoutSeconds: 3
+  cors:
+    allowedOrigins: ["http://127.0.0.1:19200"]
+    routes: [admin]
+    allowedMethods: [GET, POST]
+    allowedHeaders: [Authorization, Content-Type]
+    exposedHeaders: [Retry-After]
+  identity:
+    type: static
+    static:
+      tokens:
+        - {tokenEnv: AEGIS_MCP_TOKEN, actor: litellm, groups: []}
+        - {tokenEnv: AEGIS_APPROVER_TOKEN, actor: fiona, groups: ["pmc:demo", "pmc:plain"]}
+        - {tokenEnv: AEGIS_SECOND_APPROVER_TOKEN, actor: gary, groups: ["pmc:demo"]}
+        - {tokenEnv: AEGIS_OPERATOR_TOKEN, actor: dana, groups: ["project:demo", "pmc:demo"]}
+    # Here the client may also say that its user is on the first committee. Such a session is
+    # delegated: it can read that queue and can never decide.
+    assertion:
+      trustedActors: [litellm]
+      userHeader: X-Aegis-User
+      groupsHeader: X-Aegis-Groups
+      allowedGroups: ["project:*", "pmc:demo"]
+      required: false

@@ -22,11 +22,14 @@ import io.github.vaquarkhan.aegis.engine.catalog.ToolCatalog;
 import io.github.vaquarkhan.aegis.engine.content.ContentGovernor;
 import io.github.vaquarkhan.aegis.engine.control.ResultHandleStore;
 import io.github.vaquarkhan.aegis.engine.control.TokenRevocations;
+import io.github.vaquarkhan.aegis.engine.json.Json;
+import io.github.vaquarkhan.aegis.engine.json.JsonValues;
 import io.github.vaquarkhan.aegis.engine.model.CallerIdentity;
 import io.github.vaquarkhan.aegis.engine.model.Digests;
 import io.github.vaquarkhan.aegis.mcp.http.McpHttpRequest;
 import io.github.vaquarkhan.aegis.mcp.http.McpHttpResponse;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -46,10 +49,16 @@ import java.util.concurrent.Callable;
  * approver group and are refused for the requester (separation of duties).
  *
  * <pre>
+ *   GET  /whoami                         the caller's own identity and the sources it approves (any caller)
  *   GET  /approvals                      pending requests (approvers)
+ *   GET  /approvals/source/{source}      pending requests for one source (its approvers)
  *   GET  /approvals/{id}                 one request (requester sees the token once approved)
  *   POST /approvals/{id}/approve         approver decision
  *   POST /approvals/{id}/deny            approver decision
+ *   POST /approvals/{id}/grant           approver decision: a time-boxed grant (when grants are enabled)
+ *   GET  /approvals/grants               grants in force that the caller may revoke (approvers)
+ *   GET  /approvals/grants/source/{source}  grants in force for one source (its approvers)
+ *   POST /approvals/grants/{id}/revoke   end a grant before its time (approvers)
  *   GET  /audit/verify                    fixed configured journal only (audit verifier group)
  *   GET  /catalog                        tools with integrity status and digests (approvers)
  *   POST /catalog/{tool}/accept          accept the current definition of a quarantined tool (approvers)
@@ -58,7 +67,8 @@ import java.util.concurrent.Callable;
  * </pre>
  *
  * Browser-originated requests are refused unless the Origin is allowed (CSRF defence for the
- * state-changing routes), and POST bodies are ignored.
+ * state-changing routes), and POST bodies are ignored, except the small JSON body of the grant
+ * route.
  */
 public final class AdminApi {
 
@@ -200,12 +210,46 @@ public final class AdminApi {
     String[] parts = pathSegments(req.path());
     ApprovalService approvals = engine.approvals();
     try {
+      if (parts.length == 1 && "whoami".equals(parts[0]) && "GET".equals(req.method())) {
+        return whoAmI(caller, approvals);
+      }
       if (parts.length >= 1 && "approvals".equals(parts[0])) {
         if (parts.length == 1 && "GET".equals(req.method())) {
-          return McpHttpResponse.json(200, Map.of("pending", approvals.pending(caller)));
+          return pendingResponse(approvals.pending(caller, null));
+        }
+        if (parts.length == 3 && "GET".equals(req.method()) && "source".equals(parts[1])) {
+          // One project's queue, for a portal: only that source, only if the caller approves it.
+          return pendingResponse(approvals.pending(caller, parts[2]));
+        }
+        if (parts.length >= 2 && "grants".equals(parts[1])) {
+          // Grants in force: every source the caller covers, or one source.
+          if (parts.length == 2 && "GET".equals(req.method())) {
+            return grantsResponse(approvals.grantsInForce(caller, null));
+          }
+          if (parts.length == 4 && "GET".equals(req.method()) && "source".equals(parts[2])) {
+            return grantsResponse(approvals.grantsInForce(caller, parts[3]));
+          }
+          if (parts.length == 4 && "POST".equals(req.method()) && "revoke".equals(parts[3])) {
+            return McpHttpResponse.json(200, approvals.revokeGrant(parts[2], caller));
+          }
+          return McpHttpResponse.json(404, Map.of("error", "not found"));
         }
         if (parts.length == 2 && "GET".equals(req.method())) {
-          return McpHttpResponse.json(200, approvals.get(parts[1], caller));
+          Map<String, Object> request = new LinkedHashMap<>(approvals.get(parts[1], caller));
+          request.put("serverTime", serverTime());
+          return McpHttpResponse.json(200, request);
+        }
+        if (parts.length == 3 && "POST".equals(req.method()) && "grant".equals(parts[2])) {
+          // Answer the request with a time-boxed grant: {"ttlSeconds": 600, "maxUses": 3}.
+          Map<String, Object> body = smallJsonBody(req);
+          Long ttl = body == null ? null : JsonValues.integral(body.get("ttlSeconds"));
+          Long uses = body == null ? null : JsonValues.integral(body.get("maxUses"));
+          if (ttl == null || uses == null) {
+            return McpHttpResponse.json(
+                400,
+                Map.of("error", "a grant needs a JSON body with integer ttlSeconds and maxUses"));
+          }
+          return McpHttpResponse.json(200, approvals.grant(parts[1], caller, ttl, uses));
         }
         if (parts.length == 3
             && "POST".equals(req.method())
@@ -349,6 +393,69 @@ public final class AdminApi {
     }
   }
 
+  /** A JSON object body of at most 1 KiB, or null when the body is absent, larger or not that. */
+  private static Map<String, Object> smallJsonBody(McpHttpRequest req) {
+    byte[] body = req.body();
+    if (body == null || body.length == 0 || body.length > 1024) {
+      return null;
+    }
+    try {
+      return Json.parseObject(new String(body, StandardCharsets.UTF_8));
+    } catch (RuntimeException e) {
+      return null;
+    }
+  }
+
+  /**
+   * {@code truncated} is present only when true, so existing readers of the list are unaffected.
+   */
+  private McpHttpResponse pendingResponse(ApprovalService.Pending page) {
+    Map<String, Object> body = new LinkedHashMap<>();
+    body.put("pending", page.requests());
+    if (page.truncated()) {
+      body.put("truncated", true);
+    }
+    body.put("serverTime", serverTime());
+    return McpHttpResponse.json(200, body);
+  }
+
+  private McpHttpResponse grantsResponse(List<Map<String, Object>> grants) {
+    Map<String, Object> body = new LinkedHashMap<>();
+    body.put("grants", grants);
+    body.put("serverTime", serverTime());
+    return McpHttpResponse.json(200, body);
+  }
+
+  /**
+   * The gateway's time, written as {@code createdAt} and {@code expiresAt} are, so a client can
+   * count down to an expiry without trusting its own clock.
+   */
+  private String serverTime() {
+    return clock.instant().toString();
+  }
+
+  /**
+   * What the caller's own credential says about the caller, and what it lets the caller approve.
+   * Open to every authenticated caller who reaches the admin route, because it tells a caller
+   * nothing about anyone else: no group names, no other identity and no configuration beyond the
+   * ids of the sources whose approver group the caller is in. Those ids the caller can already
+   * learn from {@code GET /approvals/source/{source}}.
+   */
+  private static McpHttpResponse whoAmI(CallerIdentity caller, ApprovalService approvals) {
+    Map<String, Object> body = new LinkedHashMap<>();
+    body.put("actor", caller.actor());
+    body.put("effectiveSubject", caller.effectiveSubject());
+    // A delegated identity can read what its groups cover and can never decide.
+    body.put(
+        "delegated",
+        !caller.actorChain().isEmpty()
+            || !ApprovalService.identityKey(caller.actor())
+                .equals(ApprovalService.identityKey(caller.effectiveSubject())));
+    body.put("approvesAllSources", approvals.approvesEverySource(caller));
+    body.put("approvesSources", approvals.sourcesApprovedBy(caller));
+    return McpHttpResponse.json(200, body);
+  }
+
   private McpHttpResponse releaseResult(CallerIdentity caller, String handle) {
     if (resultReleaseGroups.isEmpty() || !caller.inAnyGroup(resultReleaseGroups)) {
       return McpHttpResponse.json(403, Map.of("error", "caller is not in a result release group"));
@@ -368,7 +475,7 @@ public final class AdminApi {
           503,
           Map.of("error", "the audit journal could not record this release, so it was not made"));
     }
-    if (engine.resultHandles().producer(handle).map(caller.principalKey()::equals).orElse(false)) {
+    if (engine.resultHandles().producedBy(handle, caller)) {
       details.put("refused", "the producer of a handle cannot release it");
       try {
         engine.journalAdministrative("RESULT_RELEASE_REFUSED", caller, details);

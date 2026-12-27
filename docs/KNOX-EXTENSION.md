@@ -30,6 +30,11 @@ For organizations that operate Apache Knox, the Aegis Knox extension connects th
 Security is layered in Knox mode. Knox owns the network perimeter, authentication, identity assertion
 and route admission. Aegis still owns MCP parsing and every per-tool governance control. The `host:`
 section of the Aegis config (JWT, TLS, listener, CORS and OAuth route scopes) is not used in Knox mode.
+The own-host identity additions (`host.identity.jwt.claimGroups`, `host.identity.secondary.jwt`,
+`host.identity.assertion`) are therefore not available in Knox mode, where Knox establishes the
+caller; map groups in the topology's identity-assertion provider. The model gateway flow of
+2026-12-11 ([THREAT-MODEL.md](THREAT-MODEL.md), section 3.4) was run on the own host only and has
+not been run behind Knox.
 Knox identities carry no OAuth scopes, so a tool with `actionScopes` is denied inside Knox. A signed
 `serverCatalog` and a break-glass order apply in Knox mode as on the own host, because Knox builds the
 gateway through the same `GatewayFactory`; the real-engine `FlinkFrontDoorsTest`, `IcebergFrontDoorsTest`,
@@ -64,7 +69,7 @@ flowchart LR
 | Listener, TLS, authentication, identity assertion, route admission | Knox topology providers | Aegis own host provides these when Knox is not used |
 | MCP protocol, tool schema, typed resources, policy, approval, receipt, catalog integrity, egress, output controls | Knox carries the admitted request through its topology service route | Aegis engine and MCP modules evaluate the MCP action after route admission |
 | Evidence | perimeter access/security audit | intent-first decision journal, approval evidence, metrics, and optional tracing |
-| Backend access | hosts and services have their own route configuration | Aegis source executor resolves its service credential after governance allows execution |
+| Backend access | hosts and services have their own route configuration | Aegis source executor resolves its service credential after governance allows execution. The one exception, off unless configured, is the READ that `resources[].lookup` runs before policy (see [SECURITY.md](SECURITY.md#what-aegis-does-not-promise)) |
 
 The extension contains the Knox-specific service bridge: a service contributor, JAX-RS resource, lifecycle integration, and `Subject` to `CallerIdentity` mapping. The shared Aegis modules supply MCP semantics for both host choices. Knox dependencies are `provided` scope, and `KnoxPackagingBoundaryTest` retains packaging-boundary evidence for the integration artifacts.
 

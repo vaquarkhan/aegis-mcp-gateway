@@ -45,7 +45,7 @@ policy:
 
 scopes: []                    # optional resource scopes per group
 
-rateLimits: {perCallerPerMinute: 120, perCallerPerToolPerMinute: 60, budgetPerHour: 2000}
+rateLimits: {perCallerPerMinute: 120, perCallerPerToolPerMinute: 60, budgetPerHour: 2000, valueBudgets: []}
 breaker: {failureThreshold: 5, openSeconds: 30}
 screening: {mode: ENFORCE, toolDefinitions: ENFORCE, decodeBase64: true}
 output: {maxBytes: 1048576, useDefaultRedactions: true, redact: []}
