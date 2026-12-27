@@ -130,6 +130,10 @@ layout: null
       <p>Use this integration only when Knox already supplies your HTTP perimeter. Knox owns edge authentication, identity assertion, and route admission. Aegis receives the Knox subject, parses the MCP body, and applies its standard per-tool governance decision.</p>
       <ol><li>Build Aegis with JDK 17+ and Maven 3.9+.</li><li>Copy the documented jars or the Knox bundle to Knox <code>ext/</code>.</li><li>Add <code>AEGIS_MCP</code> to a topology with identity assertion and authorization.</li><li>Point the service at the Aegis configuration and restart Knox.</li></ol>
       <p><a href="../KNOX-EXTENSION.html#install">Follow the exact Knox installation steps</a>. Add only the state and plugin jars required by your configuration.</p>
+      <p>Install scripts:
+        <a href="https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/examples/adopters/knox/install-knox.ps1">install-knox.ps1</a> (Windows) /
+        <a href="https://github.com/vaquarkhan/aegis-mcp-gateway/blob/{{ site.github.source.branch }}/examples/adopters/knox/install-knox.sh">install-knox.sh</a> (Linux/macOS).
+      </p>
     </section>
 
     <section id="evidence" class="band">

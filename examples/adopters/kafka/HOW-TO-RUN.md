@@ -148,7 +148,7 @@ Steps, in the order the test performed them on a stock Knox 3.0.0 (`$AEGIS_KNOX_
 cd $AEGIS_KNOX_HOME
 # 1. the Aegis extension
 cp $REPO/aegis-knox3-extension/target/aegis-knox3-extension-2.0.0-SNAPSHOT-knox-bundle.jar ext/
-# 1b. the source plugin: copy each jar marked ADD in results/knox-ext-plugins.log to ext/aegis-plugin-<jar>
+# 1b. the source plugin: copy each jar marked ADD in results/knox-ext-plugins.log (if retained from a local run) to ext/aegis-plugin-<jar>
 # 2. a master secret and a TLS certificate for localhost
 java -jar bin/knoxcli.jar create-master --master <a master secret of your choice>
 java -jar bin/knoxcli.jar create-cert --hostname localhost

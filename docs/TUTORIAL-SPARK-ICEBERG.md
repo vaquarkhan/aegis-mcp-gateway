@@ -15,6 +15,8 @@
 -->
 # Tutorial: Apache Spark and Apache Iceberg, governed by Aegis, from your IDE
 
+> **Note:** This tutorial follows the manual IDE path; its example date and journal size may differ from the retained run in `examples/adopters/spark-iceberg/results/`.
+> 
 You are a developer with a small Iceberg table and a Spark engine, and you want your IDE's agent to
 explore and change that data through MCP. This tutorial builds that setup locally, puts Aegis between
 the agent and the engines, and connects VS Code, Kiro, Cursor or Claude Desktop to it. Every step has a
