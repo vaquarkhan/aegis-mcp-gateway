@@ -51,8 +51,7 @@ Iceberg, Flink), see [break-glass MCP servers](../break-glass-mcp-servers/README
 | --- | --- | --- | --- | --- | --- |
 | [ActiveMQ Classic](activemq/) | supported | 6.3.2 | passed | passed | real Jolokia; profile corrected for POST-only Jolokia, Origin and basic auth |
 | [Airflow](airflow/) | supported | 2.9.3 | passed | passed | official `apache/airflow` Docker standalone; `/api/v1` with basic auth; Keep 2026-10-05 |
-| [AsterixDB](asterixdb/) | supported | not run | not run | not run | Configuration-only; not yet run |
-| [Atlas](atlas/) | supported | not run | not run | not run | HTTP v2 profile OK; Keep needs Atlas + Kafka + Solr + HBase (not closable via JDBC or Spark Connect) |
+| [AsterixDB](../../adopters/configurations/adapters/asterixdb/) | supported | not run | not run | not run | Configuration-only; not yet run || [Atlas](atlas/) | supported | not run | not run | not run | HTTP v2 profile OK; Keep needs Atlas + Kafka + Solr + HBase (not closable via JDBC or Spark Connect) |
 | [BookKeeper](bookkeeper/) | supported | 4.18.1 | passed | passed | real bookie HTTP admin plus real ZooKeeper metadata and ledgers |
 | [Burr](burr/) | supported | 0.42.0 | passed | passed | real Apache Burr (incubating) tracking server and traces recorded by Burr itself |
 | [Calcite](calcite/) | supported | Calcite 1.42.0 / Avatica 1.28.0 | passed | passed | real Avatica server; read-only profile refusal tested |
