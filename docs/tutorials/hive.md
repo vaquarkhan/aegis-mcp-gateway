@@ -159,14 +159,7 @@ Steps, in the order the test performed them on a stock Knox 3.0.0 (`$AEGIS_KNOX_
 cd $AEGIS_KNOX_HOME
 # 1. the Aegis extension
 cp $REPO/aegis-knox3-extension/target/aegis-knox3-extension-2.0.0-SNAPSHOT-knox-bundle.jar ext/
-# 1b. the source plugin: the module jar plus its runtime dependencies, except jars whose
-#     artifact Knox already ships in lib/ or dep/ and logging jars (the test harness's rule)
-for jar in "$REPO/aegis-source-jdbc/target/aegis-source-jdbc-2.0.0-SNAPSHOT.jar" "$HOME/.m2/repository/org/apache/hive/hive-jdbc/4.0.1/hive-jdbc-4.0.1-standalone.jar" $(tr ':' ' ' < "$REPO/aegis-source-jdbc/target/plugin.classpath"); do
-  name="$(basename "$jar")"; a="$(printf '%s' "${name%.jar}" | sed -E 's/-[0-9].*$//')"
-  case "$a" in log4j*|slf4j*|logback*|*-to-slf4j|*-over-slf4j) continue ;; esac
-  if ls lib dep | sed -E 's/\.jar$//; s/-[0-9].*$//' | grep -qxF "$a"; then continue; fi
-  cp "$jar" "ext/aegis-plugin-$name"
-done
+# 1b. the source plugin: copy each jar marked ADD in results/knox-ext-plugins.log (if retained from a local run) to ext/aegis-plugin-JAR_NAME
 # 2. a master secret and a TLS certificate for localhost
 java -jar bin/knoxcli.jar create-master
 java -jar bin/knoxcli.jar create-cert --hostname localhost
